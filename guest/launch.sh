@@ -9,9 +9,18 @@ say "===== $PROFILE_NAME: chegou ao ponto da interface ====="
 say "montagens:"; grep -E 'vd[a-z]|/mnt/' /proc/mounts
 
 # ---- rede ----
-ip link set eth0 up 2>/dev/null
-udhcpc -i eth0 -s /opt/studio/udhcpc.script -b -t 5 -T 2 >/dev/null 2>&1
-sleep 1
+# Em segundo plano e repetido: o script de rede do CFW roda em paralelo e pode limpar o eth0 depois do DHCP.
+has_ip() { ip -4 addr show eth0 2>/dev/null | grep -q 'inet '; }
+(
+  while :; do
+    if ! has_ip; then
+      ip link set eth0 up 2>/dev/null
+      udhcpc -i eth0 -s /opt/studio/udhcpc.script -n -q -t 5 -T 2 >/dev/null 2>&1
+    fi
+    sleep 5
+  done
+) &
+i=0; while [ "$i" -lt 15 ] && ! has_ip; do sleep 1; i=$((i + 1)); done
 say "rede: $(ip -4 addr show eth0 2>/dev/null | awk '/inet /{print $2}') | dns: $(awk '/nameserver/{print $2}' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
 
 # ---- gamepad com a identidade do controle do aparelho ----
