@@ -29,7 +29,8 @@ cmake --build sdl-build
 cmake --install sdl-build >/dev/null
 
 SDLSO=$(ls /tmp/sdl-inst/lib/libSDL2-2.0.so.0.* | head -n 1)
-if ! strings "$SDLSO" | grep -qx KMSDRM; then echo "ERRO: SDL compilado sem KMSDRM"; exit 1; fi
+# sem grep -q: ele sai no 1º achado, o strings leva SIGPIPE e o pipefail acusa erro falso
+if ! strings "$SDLSO" | grep -x KMSDRM >/dev/null; then echo "ERRO: SDL compilado sem KMSDRM"; exit 1; fi
 echo "== SDL: $(basename "$SDLSO"), backends: $(strings "$SDLSO" | grep -ixE 'kmsdrm|mali|x11|wayland|offscreen|dummy' | sort -u | tr '\n' ' ')"
 
 # ---------- montagem ----------
