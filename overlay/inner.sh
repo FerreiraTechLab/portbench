@@ -86,9 +86,15 @@ for pass in 1 2 3; do
     done
 done
 
-# RUNPATH: cada biblioteca acha as irmãs na própria pasta, sem LD_LIBRARY_PATH
-find "$L" -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} \;
-find "$L/dri" "$L/gbm" -type f -name '*.so' -exec patchelf --set-rpath '$ORIGIN/..' {} \;
+# libz3 vazia: o LLVM só a usa no solver SMT, e a do Debian exige CXXABI_1.3.15, mais nova que a libstdc++
+# de CFWs como o muOS. Assim programas em C++ usam a libstdc++ original do CFW.
+nm -D --undefined-only "$L"/libLLVM*.so* | grep -o 'Z3_[A-Za-z0-9_]*' | sort -u |
+  awk '{print "void " $1 "(void) { __builtin_trap(); }"}' > /tmp/z3stub.c
+[ -s /tmp/z3stub.c ] || { echo "ERRO: LLVM sem símbolos Z3; reveja a libz3 vazia"; exit 1; }
+gcc -shared -fPIC -nostdlib -Wl,-soname,libz3.so.4 -o "$L/libz3.so.4" /tmp/z3stub.c
+
+# RUNPATH absoluto: com $ORIGIN, uma biblioteca aberta pelo link /usr/lib/libEGL.so.1 procuraria as irmãs em /usr/lib
+find "$L" -type f -name '*.so*' -exec patchelf --set-rpath /usr/lib/aarch64-linux-gnu {} \;
 for f in "$B"/*; do
   if file "$f" | grep -q ELF; then patchelf --set-rpath /usr/lib/aarch64-linux-gnu "$f"; fi
 done
