@@ -17,7 +17,7 @@ tentar emular o hardware de cada aparelho.
 
 | Perfil | Boot | Rede | Gráfico (SDL/GL) | Gamepad |
 |---|---|---|---|---|
-| `muos` (RG40XX-H, H700) | ✅ primeiro boot e reset de fábrica completos | ⏳ em teste | ⏳ em teste | ⏳ em teste |
+| `muos` (RG40XX-H, H700) | ✅ primeiro boot e reset de fábrica completos | ✅ DHCP, gateway e DNS (download ⏳) | ✅ SDL KMSDRM + GLES 3.2 (virgl) | ✅ SDL recebe botões, direcional, gatilhos e analógicos |
 | `arkos` (R36H, RK3326) | planejado (perfil de calibração com aparelho real) | | | |
 
 Leia [docs/fidelidade.md](docs/fidelidade.md) antes de confiar num resultado: o userland é o original,
