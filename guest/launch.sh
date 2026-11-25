@@ -52,3 +52,9 @@ if [ -n "$AUTORUN" ] && [ -x "$AUTORUN" ]; then
   say "rodando $AUTORUN"
   "$AUTORUN"
 fi
+
+# ---- fim: sem isto a janela fica só com o console do kernel e parece travada ----
+MSG="portbench: fim do boot. Nada para abrir: crie $AUTORUN (executável) ou use o shell no terminal."
+[ -n "$AUTORUN" ] && [ -x "$AUTORUN" ] && MSG="portbench: $AUTORUN terminou. O shell está no terminal."
+say "$MSG"
+printf '\n%s\n' "$MSG" > /dev/tty0 2>/dev/null
