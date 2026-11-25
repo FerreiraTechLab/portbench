@@ -27,7 +27,7 @@ Explicam por que cada passo de `profiles/muos/provision.sh` existe.
 * SDL **2.28.5 compilado só com o backend `mali`** (sem KMSDRM, X11 ou Wayland). Na VM ele não abre
   janela; por isso o overlay traz um SDL 2.28.5 com KMSDRM.
 * `libEGL`/`libGLES*` apontam para o blob `libmali`. Substituídos pelo Mesa (virgl) no overlay.
-* Nenhuma Love2D na imagem: o PortMaster baixa o runtime (squashfs) sob demanda.
+* Nenhuma Love2D no sistema, mas o PortMaster traz o Love 11.5 em `runtimes/love_11.5` (ver PortMaster).
 * exFAT: o muOS traz o `mount.exfat-fuse` (`FUSE exfat 1.4.0`), mas prefere o driver do kernel quando ele
   existe (`EXFAT_NATIVE_READY` em `var/storage.sh`). Como o kernel da VM tem `CONFIG_EXFAT_FS=y`, o
   `factory.sh` remove o auxiliar FUSE no reset de fábrica (`EXFAT_NATIVE_BUILTIN`); no disco já instalado,
@@ -84,7 +84,8 @@ tem o mesmo efeito de confirmar "Instalar"**, e é o que `profiles/muos/autoinst
   (`controlfolder`), sem precisar de rede.
 * O `control.txt` que vale é o do zip (mais novo que o de `/roms/ports/PortMaster/` no rootfs).
 * `directory` dos ports = `mnt/mmc`.
-* `libs/` vem vazio: runtimes (Love etc.) são baixados sob demanda.
+* `libs/` vem vazio: os runtimes squashfs são baixados sob demanda. O Love 11.5 já vem no zip, em
+  `runtimes/love_11.5`, e não precisa de rede.
 
 ## Controles
 
