@@ -28,7 +28,11 @@ Explicam por que cada passo de `profiles/muos/provision.sh` existe.
   janela; por isso o overlay traz um SDL 2.28.5 com KMSDRM.
 * `libEGL`/`libGLES*` apontam para o blob `libmali`. Substituídos pelo Mesa (virgl) no overlay.
 * Nenhuma Love2D na imagem: o PortMaster baixa o runtime (squashfs) sob demanda.
-* exFAT montado via **FUSE** (`FUSE exfat 1.4.0`), não pelo driver do kernel.
+* exFAT: o muOS traz o `mount.exfat-fuse` (`FUSE exfat 1.4.0`), mas prefere o driver do kernel quando ele
+  existe (`EXFAT_NATIVE_READY` em `var/storage.sh`). Como o kernel da VM tem `CONFIG_EXFAT_FS=y`, o
+  `factory.sh` remove o auxiliar FUSE no reset de fábrica (`EXFAT_NATIVE_BUILTIN`); no disco já instalado,
+  `/mnt/mmc` aparece em `/proc/mounts` como `exfat` (driver do kernel). Antes do reset, o FUSE ainda está na imagem.
+  No aparelho deve ser igual: o `modules.builtin` do kernel 4.9.170 lista o exFAT como embutido.
 
 ## Boot
 
