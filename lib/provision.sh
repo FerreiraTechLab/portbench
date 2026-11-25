@@ -45,6 +45,7 @@ mkdir -p "$S/bin"
 # ---------- arquivos comuns da VM ----------
 install -m 0755 "$ROOT/guest/launch.sh" "$ROOT/guest/udhcpc.script" "$S/"
 [ -e "$S/keymap.conf" ] || install -m 0644 "$ROOT/guest/keymap.conf" "$S/"   # mantém suas edições
+rm -rf "$S/examples"; cp -r --no-preserve=ownership "$ROOT/examples" "$S/"   # ports de exemplo
 cat > "$S/profile.env" <<EOF
 PROFILE_NAME="$NAME"
 PAD_NAME="$PAD_NAME"

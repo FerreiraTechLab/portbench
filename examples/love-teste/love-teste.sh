@@ -1,0 +1,16 @@
+#!/bin/bash
+# Port mínimo em Love, no formato do PortMaster. Usa o Love 11.5 que vem com o PortMaster.
+for controlfolder in /mnt/mmc/MUOS/PortMaster /opt/system/Tools/PortMaster /opt/tools/PortMaster /roms/ports/PortMaster; do
+  [ -f "$controlfolder/control.txt" ] && break
+done
+source "$controlfolder/control.txt"
+[ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
+get_controls
+
+GAMEDIR="/$directory/ports/love-teste"
+source "$controlfolder/runtimes/love_11.5/love.txt"
+export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+export XDG_DATA_HOME="$GAMEDIR/saves"
+mkdir -p "$XDG_DATA_HOME"
+cd "$GAMEDIR" || exit 1
+$LOVE_RUN "$GAMEDIR/game"

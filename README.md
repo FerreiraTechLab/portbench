@@ -62,6 +62,14 @@ gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 Cada boot termina rodando o script indicado em `AUTORUN` no perfil, se ele existir. No muOS é
 `/mnt/mmc/portbench-autorun.sh`. Também dá para rodar qualquer coisa pelo shell no terminal.
 
+Para um exemplo pronto em Love, rode no shell da VM muOS e ligue-a de novo:
+
+```bash
+sh /opt/studio/examples/love-teste/install.sh
+```
+
+Para desfazer: `rm /mnt/mmc/portbench-autorun.sh`.
+
 ## Como funciona
 
 ```
