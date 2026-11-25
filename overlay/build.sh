@@ -1,0 +1,28 @@
+#!/bin/bash
+# overlay/build.sh — gera <build>/overlay: o que a VM instala por cima do rootfs do CFW
+#   * SDL 2.28.5 com backend KMSDRM (no lugar de SDLs compilados só para Mali)
+#   * Mesa (driver virtio_gpu / virgl) + libglvnd + dependências, no lugar do libmali
+#   * studio-pad (gamepad uinput) e kmscube/testgles2/testgamecontroller para diagnóstico
+# Compila num container Debian 13 arm64 (glibc 2.41): roda em CFWs com glibc igual ou mais nova.
+# Emulado via qemu-user: de 20 a 40 min na primeira vez.
+#
+# uso: overlay/build.sh <pasta-build>   (normalmente via: portbench overlay)
+# Fedora: sudo dnf install podman qemu-user-static
+#         ("exec format error" no podman: sudo systemctl restart systemd-binfmt)
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+BUILD=${1:?informe a pasta build}
+WORK="$BUILD/overlay-work"     # só esta pasta é montada no container (o :Z reetiqueta só ela)
+
+rm -rf "$WORK"
+mkdir -p "$WORK"
+cp "$HERE/src/studio-pad.c" "$HERE/inner.sh" "$WORK/"
+
+podman run --rm --platform linux/arm64 -v "$WORK":/work:Z \
+  docker.io/library/debian:trixie bash /work/inner.sh
+
+rm -rf "$BUILD/overlay"
+mv "$WORK/overlay" "$BUILD/overlay"
+rm -rf "$WORK"
+echo "OK: $BUILD/overlay — agora: portbench provision <perfil> <imagem>"

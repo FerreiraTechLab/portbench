@@ -1,0 +1,103 @@
+# muOS na VM: o que foi descoberto
+
+Notas da inspeção da imagem `MustardOS_RG40XX-H_2606.0_ANDROMEDA` e dos primeiros boots no QEMU.
+Explicam por que cada passo de `profiles/muos/provision.sh` existe.
+
+## Imagem
+
+| Partição | Rótulo | Tipo | Conteúdo |
+|---|---|---|---|
+| p1 | spare | exFAT, 8 MiB | vazia |
+| p2 | boot-resource | FAT16, 32 MiB | bootlogo, ícones |
+| p3 | env | cru | ambiente do U-Boot (sem sistema de arquivos) |
+| p4 | boot | cru | boot image com o kernel BSP 4.9.170 do H700 |
+| p5 | rootfs | ext4, 8 GiB | o sistema (~4 GiB usados) |
+| p6 | roms | exFAT, **4 MiB** | quase vazia; expandida no 1º boot |
+
+* **p3 e p4 não servem para a VM.** O kernel é genérico (`kernel/`); só o rootfs (p5) é reaproveitado.
+* **`/etc/os-release` está desatualizado** ("2410 Banana" numa imagem 2606.0). A versão real está em
+  `/opt/muos/share/info/integrity/release.txt` (`Release`, `Build`, `Device`).
+
+## Userland
+
+* aarch64 com multilib armhf (`/usr/lib32`, `ld-linux-armhf.so.3`): o kernel precisa de `CONFIG_COMPAT`.
+* glibc **2.44** (Buildroot). Bem mais nova que a do ArkOS: binários compilados contra uma glibc antiga
+  rodam nos dois, o contrário não.
+* OpenSSL 3 (o ArkOS usa 1.1.1).
+* SDL **2.28.5 compilado só com o backend `mali`** (sem KMSDRM, X11 ou Wayland). Na VM ele não abre
+  janela; por isso o overlay traz um SDL 2.28.5 com KMSDRM.
+* `libEGL`/`libGLES*` apontam para o blob `libmali`. Substituídos pelo Mesa (virgl) no overlay.
+* Nenhuma Love2D na imagem: o PortMaster baixa o runtime (squashfs) sob demanda.
+* exFAT montado via **FUSE** (`FUSE exfat 1.4.0`), não pelo driver do kernel.
+
+## Boot
+
+```
+/sbin/init (BusyBox) → /etc/inittab → /opt/muos/script/init/sysinit
+  ├─ muvarctl build (cache de configuração; ~0,2 s na VM)
+  ├─ async: S06mount.sh → storage.sh rom/sdcard → bind.sh → mount_ready
+  ├─ udev, dbus, pipewire, bluetooth, S81mode
+  └─ S99muos.sh → espera mount_ready → manutenção → HOTKEY start → FRONTEND start
+```
+
+* **O BusyBox init só abre as linhas `respawn` depois que todos os `sysinit` terminam.** Se o boot do muOS
+  travar, um shell em `respawn` nunca aparece. Por isso o shell do serial entra como `sysinit` em
+  segundo plano, antes do sysinit do muOS.
+* `FRONTEND start` sobe o muX, que usa o display do Allwinner (`/dev/disp`). Na VM essa linha vira
+  `/opt/studio/launch.sh &`; o resto do `S99muos.sh` roda original.
+
+## Configuração do aparelho
+
+Fica em árvore de arquivos, um valor por arquivo: `/opt/muos/device/config/<grupo>/<chave>`, lida por
+`GET_VAR "device" "<grupo>/<chave>"` (`/opt/muos/script/var/config.sh`).
+Configuração do sistema: `/opt/muos/config/...` com `GET_VAR "config" ...`.
+
+Armazenamento: `storage/{root,rom,boot,sdcard,usb}/{dev,sep,num,mount,type}`. No aparelho,
+`rom = mmcblk0` + `p` + `6` → `/dev/mmcblk0p6` em `/mnt/mmc`. Na VM: `vda` + `` + `6` → `/dev/vda6`.
+
+Referências fixas a `mmcblk` que ignoram a configuração: `checkmsd.sh` (modo de armazenamento USB) e
+`tegridy.sh` (integridade). Nenhuma impede o boot.
+
+## Primeiro boot = reset de fábrica
+
+Uma imagem nova tem `/opt/muos/config/boot/factory_reset = 1`. Nesse caso:
+
+1. `S06mount.sh` **sai sem montar nada** (`[ "$FACTORY_RESET" -eq 1 ] && exit 0`).
+2. `S99muos.sh` roda `system/factory.sh`, que chama `mux/install.sh`.
+3. `install.sh` espera uma ação no arquivo `$ACT_GO` (`/run/muos/action`), que no aparelho é gravada
+   pela tela de instalação. Sem frontend, ele espera para sempre.
+4. Depois dele, o reset expande a p6 (`reset.sh`: `parted resizepart`, usando `GET_VAR`), extrai
+   `/opt/muos/share/archive/muos.init.zip`, roda os créditos (`mucredits`, que morre sem display) e
+   grava `factory_reset = 0`. A VM reinicia sozinha.
+
+Gravar `install` no `$ACT_GO` à mão não destravou o processo original (uma cópia rastreada do
+`install.sh` lia a ação normalmente; o motivo exato não foi investigado). **Encerrar o `install.sh`
+tem o mesmo efeito de confirmar "Instalar"**, e é o que `profiles/muos/autoinstall.sh` faz.
+
+## PortMaster
+
+* Vem em `/opt/muos/share/archive/muos.portmaster.zip` e é instalado em **`/mnt/mmc/MUOS/PortMaster`**
+  (`controlfolder`), sem precisar de rede.
+* O `control.txt` que vale é o do zip (mais novo que o de `/roms/ports/PortMaster/` no rootfs).
+* `directory` dos ports = `mnt/mmc`.
+* `libs/` vem vazio: runtimes (Love etc.) são baixados sob demanda.
+
+## Controles
+
+* **`Deeplay-keys`** é o controle do hardware do H700. É o que o `control.txt` procura no
+  gamecontrollerdb (`SDL_CTRL_NAME`), e o que os ports usam.
+* **`muOS-Keys`** é uma cópia virtual criada pelo `muinput` para o frontend.
+  GUID `060000006d7500000a0700006f730000` = bus `0x0006` (virtual), vendor `0x756d` ("mu"),
+  product `0x070a`, version `0x736f` ("os").
+* O `/usr/lib32/gamecontrollerdb.txt` não existe na imagem; é gerado em tempo de execução.
+* Na VM, o `studio-pad` cria um `Deeplay-keys` com a identidade lida da própria linha do gamecontrollerdb.
+
+## Mensagens de boot esperadas na VM (inofensivas)
+
+| Mensagem | Motivo |
+|---|---|
+| `bright.sh … /sys/kernel/debug/dispdbg/…` | brilho pelo debugfs do display Allwinner |
+| `rtl_btlpm: Exec format error`, `.gnu.linkonce.this_module…` | módulos do kernel 4.9 não carregam no 6.12 |
+| `no supported LED backend found` | não há LED |
+| `amixer: Unable to find simple control 'OutputL Mixer DACL'` | controles do codec do H700 não existem na placa virtio |
+| `Invalid card number '0'`, `Translate ID error` | só aparecem se a VM rodar sem placa de som |

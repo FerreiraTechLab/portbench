@@ -1,0 +1,89 @@
+#!/bin/bash
+# overlay/inner.sh — roda DENTRO do container Debian arm64 (chamado por overlay/build.sh)
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+SDL_VERSION=2.28.5
+
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends \
+  build-essential cmake ninja-build pkg-config curl ca-certificates patchelf file binutils \
+  libdrm-dev libgbm-dev libegl-dev libgles-dev libgl-dev libudev-dev libdbus-1-dev \
+  libasound2-dev libpulse-dev libpipewire-0.3-dev \
+  libegl-mesa0 libgbm1 libgl1-mesa-dri libgles2 libegl1 kmscube >/dev/null
+echo "== Mesa no container: $(dpkg-query -W -f='${Version}' libegl-mesa0)"
+
+# ---------- SDL com KMSDRM ----------
+cd /tmp
+curl -fsSL -o SDL2.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL2-$SDL_VERSION.tar.gz"
+tar xf SDL2.tar.gz
+cmake -S "SDL2-$SDL_VERSION" -B sdl-build -G Ninja -Wno-dev \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/sdl-inst \
+  -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=ON -DSDL_TESTS=ON \
+  -DSDL_KMSDRM=ON -DSDL_KMSDRM_SHARED=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_VULKAN=OFF \
+  -DSDL_OPENGL=ON -DSDL_OPENGLES=ON \
+  -DSDL_ALSA=ON -DSDL_PULSEAUDIO=ON -DSDL_PIPEWIRE=ON -DSDL_LIBUDEV=ON -DSDL_DBUS=ON
+cmake --build sdl-build
+cmake --install sdl-build >/dev/null
+
+SDLSO=$(ls /tmp/sdl-inst/lib/libSDL2-2.0.so.0.* | head -n 1)
+if ! strings "$SDLSO" | grep -qx KMSDRM; then echo "ERRO: SDL compilado sem KMSDRM"; exit 1; fi
+echo "== SDL: $(basename "$SDLSO"), backends: $(strings "$SDLSO" | grep -ixE 'kmsdrm|mali|x11|wayland|offscreen|dummy' | sort -u | tr '\n' ' ')"
+
+# ---------- montagem ----------
+O=/work/overlay
+L=$O/usr/lib/aarch64-linux-gnu      # mesmo caminho do Debian: os caminhos internos do Mesa continuam valendo
+M=/usr/lib/aarch64-linux-gnu
+B=$O/opt/studio/bin
+mkdir -p "$L/dri" "$L/gbm" "$O/usr/share/glvnd/egl_vendor.d" "$B"
+
+cp -L "$SDLSO" "$L/"
+ln -sf "$(basename "$SDLSO")" "$L/libSDL2-2.0.so.0"
+
+for n in libEGL.so.1 libGLESv2.so.2 libGLESv1_CM.so.1 libGLdispatch.so.0 libEGL_mesa.so.0 libgbm.so.1; do
+  cp -L "$M/$n" "$L/"
+done
+ln -sf libEGL.so.1 "$L/libEGL.so"
+ln -sf libGLESv2.so.2 "$L/libGLESv2.so"
+
+for d in virtio_gpu_dri.so kms_swrast_dri.so swrast_dri.so; do
+  if [ -e "$M/dri/$d" ]; then cp -L "$M/dri/$d" "$L/dri/"; fi
+done
+if [ ! -e "$L/dri/virtio_gpu_dri.so" ]; then echo "ERRO: driver virtio_gpu do Mesa não encontrado"; exit 1; fi
+cp -L "$M"/gbm/*.so "$L/gbm/" 2>/dev/null || true
+if [ -d /usr/share/drirc.d ]; then cp -r /usr/share/drirc.d "$O/usr/share/"; fi
+
+# glvnd com caminho absoluto: não depende de busca de biblioteca
+printf '{"file_format_version":"1.0.0","ICD":{"library_path":"/usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0"}}\n' \
+  > "$O/usr/share/glvnd/egl_vendor.d/50_mesa.json"
+
+# ---------- ferramentas ----------
+cp /usr/bin/kmscube "$B/"
+for t in testgles2 testgamecontroller; do
+  f=$(find /tmp/sdl-build -name "$t" -type f -perm -u+x | head -n 1)
+  if [ -n "$f" ]; then cp "$f" "$B/"; else echo "AVISO: $t não foi compilado"; fi
+done
+cp "/tmp/SDL2-$SDL_VERSION"/test/*.bmp "$B/" 2>/dev/null || true   # imagens do testgamecontroller
+gcc -O2 -Wall -o "$B/studio-pad" /work/studio-pad.c
+
+# ---------- dependências (fecho do ldd) ----------
+# Fica de fora o que o CFW já tem e precisa ser o dele: glibc, udev, áudio, dbus.
+EXCL='^(ld-linux-aarch64\.so|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libresolv\.so|libudev\.so|libasound\.so|libpulse|libpipewire|libdbus-1\.so)'
+for pass in 1 2 3; do
+  find "$L" "$B" -type f \( -name '*.so*' -o -perm -u+x \) -print0 |
+    { xargs -0 ldd 2>/dev/null || true; } | awk '$2=="=>" && $3 ~ /^\// {print $3}' | sort -u |
+    while read -r lib; do
+      b=$(basename "$lib")
+      if echo "$b" | grep -Eq "$EXCL"; then continue; fi
+      if [ ! -e "$L/$b" ]; then cp -L "$lib" "$L/$b"; fi
+    done
+done
+
+# RUNPATH: cada biblioteca acha as irmãs na própria pasta, sem LD_LIBRARY_PATH
+find "$L" -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} \;
+find "$L/dri" "$L/gbm" -type f -name '*.so' -exec patchelf --set-rpath '$ORIGIN/..' {} \;
+for f in "$B"/*; do
+  if file "$f" | grep -q ELF; then patchelf --set-rpath /usr/lib/aarch64-linux-gnu "$f"; fi
+done
+
+echo "== overlay: $(du -sh "$O" | cut -f1), $(ls "$L" | wc -l) bibliotecas"
+echo "== GLIBC máxima exigida: $( (find "$L" "$B" -type f -exec objdump -T {} \; 2>/dev/null || true) | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -n 1)"

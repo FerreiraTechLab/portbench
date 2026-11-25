@@ -1,0 +1,39 @@
+#!/bin/bash
+# kernel/build.sh — kernel arm64 genérico para a máquina 'virt' do QEMU
+# uso: kernel/build.sh <pasta-build>   (normalmente via: portbench kernel)
+#
+# Fedora: sudo dnf install gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+#           bc bison flex perl openssl-devel elfutils-libelf-devel
+# Pesado: usa todos os núcleos. Para o PC não engasgar: nice -n 19 portbench kernel
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+BUILD=${1:?informe a pasta build}
+VER=${KERNEL_VERSION:-6.12}
+SRC="$BUILD/linux-$VER"
+
+command -v aarch64-linux-gnu-gcc >/dev/null || { echo "falta o aarch64-linux-gnu-gcc (veja o cabeçalho deste script)"; exit 1; }
+
+if [ ! -d "$SRC" ]; then
+  curl -L -o "$BUILD/linux-$VER.tar.xz" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$VER.tar.xz"
+  tar -C "$BUILD" -xf "$BUILD/linux-$VER.tar.xz"
+fi
+cd "$SRC"
+
+export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+make defconfig
+
+mapfile -t OPTS < <(grep -vE '^[[:space:]]*(#|$)' "$HERE/virt.config")
+for o in "${OPTS[@]}"; do ./scripts/config --enable "$o"; done
+make olddefconfig
+
+# o olddefconfig descarta em silêncio opções com dependência não satisfeita
+FALTANDO=0
+for o in "${OPTS[@]}"; do
+  grep -q "^CONFIG_$o=y" .config || { echo "FALTOU: CONFIG_$o"; FALTANDO=1; }
+done
+[ "$FALTANDO" -eq 0 ] || { echo "Ajuste as dependências acima antes de compilar."; exit 1; }
+
+make -j"$(nproc)" Image
+cp arch/arm64/boot/Image "$BUILD/Image-virt"
+echo "OK: $BUILD/Image-virt"

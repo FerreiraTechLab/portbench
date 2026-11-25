@@ -1,0 +1,12 @@
+# tudo que é gerado: kernel, overlay compilado, discos das VMs
+build/
+
+# imagens de firmware nunca entram no repositório (binários de terceiros)
+*.img
+*.img.gz
+*.img.xz
+*.qcow2
+*.squashfs
+Image-*
+linux-*/
+linux-*.tar.xz

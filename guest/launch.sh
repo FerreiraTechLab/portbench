@@ -1,0 +1,54 @@
+#!/bin/sh
+# guest/launch.sh — roda dentro da VM no ponto em que o CFW abriria a interface dele.
+# Comum a todos os perfis; o que muda por CFW vem de /opt/studio/profile.env.
+exec >/dev/ttyAMA0 2>&1
+. /opt/studio/profile.env
+say() { echo "[studio] $*"; }
+
+say "===== $PROFILE_NAME: chegou ao ponto da interface ====="
+say "montagens:"; grep -E 'vd[a-z]|/mnt/' /proc/mounts
+
+# ---- rede ----
+ip link set eth0 up 2>/dev/null
+udhcpc -i eth0 -s /opt/studio/udhcpc.script -b -t 5 -T 2 >/dev/null 2>&1
+sleep 1
+say "rede: $(ip -4 addr show eth0 2>/dev/null | awk '/inet /{print $2}') | dns: $(awk '/nameserver/{print $2}' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
+
+# ---- gamepad com a identidade do controle do aparelho ----
+LINE=""
+for f in $GCDB_PATHS; do
+  LINE=$(grep -m 1 "$PAD_NAME" "$f" 2>/dev/null) && { say "gamepad: mapeamento '$PAD_NAME' de $f"; break; }
+done
+if [ -n "$LINE" ] && [ -x /opt/studio/bin/studio-pad ]; then
+  /opt/studio/bin/studio-pad "$LINE" /opt/studio/keymap.conf &
+  sleep 2
+else
+  say "gamepad: sem linha '$PAD_NAME' no gamecontrollerdb ou sem studio-pad (portbench overlay)"
+fi
+say "input:"; grep '^N:' /proc/bus/input/devices
+
+# ---- gráfico ----
+say "dri: $(ls /dev/dri 2>&1 | tr '\n' ' ')"
+if [ "${PORTBENCH_SELFTEST:-1}" = 1 ] && cd /opt/studio/bin 2>/dev/null; then
+  if [ -x ./kmscube ]; then
+    say "kmscube (Mesa+KMS sem SDL), 8 s..."
+    timeout 8 ./kmscube >/dev/null 2>/tmp/kmscube.err
+    say "kmscube saiu com $? (124/143 = rodou até o tempo acabar)"
+    tail -n 5 /tmp/kmscube.err
+  fi
+  if [ -x ./testgles2 ]; then
+    say "testgles2 (SDL kmsdrm + GLES), 8 s..."
+    SDL_VIDEODRIVER=kmsdrm timeout 8 ./testgles2 --info all 2>&1 | grep -v '^ *$' | tail -n 12
+  fi
+  if [ -x ./testgamecontroller ]; then
+    say "testgamecontroller, 15 s: clique na janela do QEMU e aperte as teclas do keymap"
+    SDL_GAMECONTROLLERCONFIG="$LINE" SDL_VIDEODRIVER=kmsdrm timeout 15 ./testgamecontroller 2>&1 | tail -n 25
+  fi
+fi
+say "================================================"
+
+# ---- gancho para os seus testes (ex.: abrir um port) ----
+if [ -n "$AUTORUN" ] && [ -x "$AUTORUN" ]; then
+  say "rodando $AUTORUN"
+  "$AUTORUN"
+fi

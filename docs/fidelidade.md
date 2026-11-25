@@ -1,0 +1,34 @@
+# Fidelidade: o que a VM reproduz e o que não reproduz
+
+O portbench roda o **userland original** do CFW sobre um **kernel e uma pilha gráfica genéricos**.
+Isso define o que um teste nele prova e o que não prova.
+
+## Original do CFW
+
+* glibc, libstdc++ (quando for a mais nova), OpenSSL, Python, BusyBox, udev, PipeWire
+* scripts de boot e de configuração, incluindo o reset de fábrica
+* PortMaster instalado pelo próprio CFW: `control.txt`, `device_info.txt`, `funcs.txt`
+* caminhos de diretório, variáveis de ambiente que os ports recebem
+* identidade do aparelho (nome, resolução, número de analógicos)
+* mapeamento do controle (a linha do gamecontrollerdb do aparelho)
+
+**Um port que funciona na VM acerta caminhos, bibliotecas, dependências e controles do CFW.**
+
+## Substituído
+
+| Camada | No aparelho | Na VM | Consequência |
+|---|---|---|---|
+| Kernel | BSP antigo (4.9 no H700, 4.4 no RK3326) | 6.12 genérico | syscalls novas (`io_uring`, `statx`…) passam na VM e falham no aparelho |
+| GPU | Mali (blob ou Panfrost) | Mesa virgl na GPU do PC | bugs e limites de driver, precisão de shader e extensões diferem |
+| SDL | build do CFW (no muOS, só Mali e com patches) | 2.28.5 oficial com KMSDRM | patches do CFW (rotação, scaler) não estão presentes |
+| CPU | ARM real | ARM emulado (TCG) num PC x86 | **desempenho não representa o aparelho** |
+| Controle | gpio/adc do aparelho | teclado do PC via uinput | só os códigos de evento mudam; quem lê evdev cru (ex.: `muinput`) não reconhece |
+| Rede | Wi-Fi | NAT do QEMU (SLIRP) | conexões de entrada não chegam; NAT diferente de roteador real |
+| Interface | muX e outros frontends | não roda | testa-se o port, não o menu do CFW |
+
+## O que ainda exige o aparelho
+
+* desempenho e uso de memória real
+* código de rede sensível a socket e kernel
+* qualquer coisa que dependa do driver Mali
+* hotkeys e integrações com o frontend do CFW

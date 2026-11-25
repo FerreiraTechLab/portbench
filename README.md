@@ -1,0 +1,108 @@
+# portbench
+
+Bancada para testar ports do [PortMaster](https://portmaster.games/) em **CFWs de portáteis retro de
+verdade**, numa VM ARM64 no PC. Escolha um perfil (CFW + aparelho), aponte a imagem oficial do
+firmware e ligue: o userland original do CFW sobe no QEMU, faz o próprio primeiro boot e instala o
+próprio PortMaster.
+
+```
+portbench provision muos MustardOS_RG40XX-H_2606.0_ANDROMEDA.img
+portbench run muos
+```
+
+A ideia é a do AVD do Android Studio: **um kernel genérico + perfis declarativos por CFW**, em vez de
+tentar emular o hardware de cada aparelho.
+
+## Estado
+
+| Perfil | Boot | Rede | Gráfico (SDL/GL) | Gamepad |
+|---|---|---|---|---|
+| `muos` (RG40XX-H, H700) | ✅ primeiro boot e reset de fábrica completos | ⏳ em teste | ⏳ em teste | ⏳ em teste |
+| `arkos` (R36H, RK3326) | planejado (perfil de calibração com aparelho real) | | | |
+
+Leia [docs/fidelidade.md](docs/fidelidade.md) antes de confiar num resultado: o userland é o original,
+mas kernel, GPU e desempenho **não** são os do aparelho.
+
+## Requisitos (Fedora)
+
+```bash
+# kernel da VM
+sudo dnf install gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex perl openssl-devel elfutils-libelf-devel
+# overlay (compila em container arm64)
+sudo dnf install podman qemu-user-static
+# provisionamento
+sudo dnf install qemu-img gdisk
+# rodar a VM com GPU virgl
+sudo dnf install qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer \
+  qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
+```
+
+## Uso
+
+```bash
+./portbench kernel                 # uma vez (~10–20 min, usa todos os núcleos)
+./portbench overlay                # uma vez (~20–40 min, compila emulado)
+
+gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
+./portbench provision muos MustardOS_RG40XX-H_2606.0_ANDROMEDA.img
+./portbench run muos               # janela 640x480; logs e shell ficam no terminal
+
+./portbench snapshot muos instalado    # guarda o estado depois do 1º boot
+./portbench restore muos instalado     # volta para ele quando quiser
+```
+
+* `run` aceita `--serial` (sem janela) e `--no-audio`.
+* Sair da VM: `Ctrl-A` e depois `X`. Clique na janela para o teclado virar gamepad.
+* Teclas do gamepad: `/opt/studio/keymap.conf` dentro da VM (padrão em [guest/keymap.conf](guest/keymap.conf)).
+* Rodar `provision` de novo sobre um disco existente só atualiza os arquivos do portbench.
+* Para recomeçar do zero: apague `build/<perfil>.qcow2`.
+
+### Testar um port
+
+Cada boot termina rodando o script indicado em `AUTORUN` no perfil, se ele existir. No muOS é
+`/mnt/mmc/portbench-autorun.sh`. Também dá para rodar qualquer coisa pelo shell no terminal.
+
+## Como funciona
+
+```
+imagem oficial (.img, nunca alterada)
+ └── build/<perfil>.qcow2        disco copy-on-write com o tamanho de um cartão SD
+      rootfs original do CFW
+      + ajustes do perfil          profiles/<perfil>/provision.sh  (nomes de disco, ponto da interface…)
+      + /opt/studio                guest/  (launch.sh, DHCP, keymap)
+      + overlay                    build/overlay  (SDL KMSDRM, Mesa virgl, studio-pad)
+build/Image-virt                 kernel genérico, tudo embutido (kernel/virt.config)
+```
+
+* **Gráfico:** o QEMU expõe `virtio-gpu-gl`; dentro da VM o Mesa (virgl) desenha na GPU do PC, e o SDL
+  usa KMSDRM, como no aparelho, sem X nem Wayland.
+* **Gamepad:** o `studio-pad` lê a linha do controle do aparelho no gamecontrollerdb do próprio CFW e
+  cria um dispositivo uinput com o mesmo nome, bus, vendor, product e version. O SDL aplica o
+  mapeamento original do CFW.
+* **Interface do CFW:** não roda. No ponto em que o CFW a abriria, roda `guest/launch.sh`.
+
+## Estrutura
+
+```
+portbench               CLI
+kernel/                 build do kernel genérico + lista de opções
+overlay/                build do overlay (container Debian arm64) + studio-pad
+guest/                  arquivos comuns instalados em /opt/studio na VM
+lib/provision.sh        provisionamento comum
+profiles/<perfil>/      profile.conf (hardware, disco, gamepad) + provision.sh (o que é do CFW)
+docs/                   achados por CFW e limites de fidelidade
+```
+
+## Novo perfil
+
+1. Monte a imagem (`losetup -fP`) e inspecione: partição raiz, init, glibc, backends do SDL, onde fica
+   o PortMaster, como a configuração é lida. Veja [docs/muos.md](docs/muos.md) como exemplo.
+2. Copie `profiles/muos/` e ajuste `profile.conf`.
+3. Reescreva `profile_provision` em `provision.sh`: fazer o CFW montar os discos `vdaN`, achar o ponto
+   onde ele abre a interface e colocar `/opt/studio/launch.sh` ali, e garantir um shell no serial.
+
+## Aviso legal
+
+O repositório contém só scripts. Imagens de firmware, discos das VMs e o overlay compilado (binários
+de terceiros) **não** são distribuídos. Baixe as imagens dos sites oficiais de cada CFW.
+O portbench não é afiliado ao muOS, ao PortMaster nem a nenhum outro projeto citado.

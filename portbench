@@ -1,0 +1,115 @@
+#!/bin/bash
+# portbench — bancada para testar ports do PortMaster em CFWs reais, numa VM ARM64 (QEMU).
+#
+#   portbench kernel                          compila o kernel genérico da VM
+#   portbench overlay                         compila SDL KMSDRM + Mesa virgl + studio-pad
+#   portbench provision <perfil> <imagem> [tamanho]
+#                                             cria (ou atualiza) o disco build/<perfil>.qcow2
+#   portbench run <perfil> [--serial] [--no-audio]
+#   portbench snapshot <perfil> <nome>        guarda o estado atual do disco
+#   portbench restore <perfil> <nome>         volta para um estado guardado
+#   portbench snapshots <perfil>              lista os estados guardados
+#   portbench profiles                        lista os perfis disponíveis
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+BUILD="$ROOT/build"
+mkdir -p "$BUILD"
+
+die() { echo "portbench: $*" >&2; exit 1; }
+
+load_profile() {
+  [ -n "${1:-}" ] || die "informe o perfil (veja: portbench profiles)"
+  PROFILE=$1
+  PDIR="$ROOT/profiles/$PROFILE"
+  [ -f "$PDIR/profile.conf" ] || die "perfil '$PROFILE' não existe (veja: portbench profiles)"
+  # shellcheck source=/dev/null
+  . "$PDIR/profile.conf"
+  DISK="$BUILD/$PROFILE.qcow2"
+}
+
+need_disk() { [ -f "$DISK" ] || die "disco $DISK não existe; rode: portbench provision $PROFILE <imagem>"; }
+
+cmd=${1:-help}; shift || true
+case "$cmd" in
+  kernel)
+    exec "$ROOT/kernel/build.sh" "$BUILD"
+    ;;
+
+  overlay)
+    exec "$ROOT/overlay/build.sh" "$BUILD"
+    ;;
+
+  provision)
+    load_profile "${1:-}"
+    [ -n "${2:-}" ] || die "uso: portbench provision $PROFILE <imagem.img> [tamanho]"
+    IMG=$(realpath "$2")
+    [ -f "$IMG" ] || die "imagem não encontrada: $2"
+    case "$IMG" in *.gz|*.xz|*.zip) die "descompacte a imagem antes (ex.: gunzip -k arquivo.img.gz)";; esac
+    exec sudo ROOT="$ROOT" BUILD="$BUILD" "$ROOT/lib/provision.sh" "$PROFILE" "$IMG" "${3:-$DEFAULT_SIZE}"
+    ;;
+
+  run)
+    load_profile "${1:-}"; shift
+    need_disk
+    KERNEL="$BUILD/Image-virt"
+    [ -f "$KERNEL" ] || die "kernel não encontrado; rode: portbench kernel"
+    MODE=gl; AUDIO=pipewire
+    for a in "$@"; do
+      case "$a" in
+        --serial) MODE=serial ;;
+        --no-audio) AUDIO=none ;;
+        *) die "opção desconhecida: $a" ;;
+      esac
+    done
+    XRES=${RES%x*}; YRES=${RES#*x}
+    if [ "$MODE" = serial ]; then
+      VIDEO=(-device "virtio-gpu-pci,xres=$XRES,yres=$YRES" -nographic)
+    else
+      VIDEO=(-device "virtio-gpu-gl-pci,xres=$XRES,yres=$YRES" -display gtk,gl=on -serial mon:stdio)
+    fi
+    echo "portbench: $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
+    exec qemu-system-aarch64 \
+      -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
+      -kernel "$KERNEL" \
+      -append "root=/dev/vda$ROOT_PART rootfstype=$ROOT_FSTYPE rw console=ttyAMA0 $KERNEL_ARGS" \
+      -drive "file=$DISK,if=virtio,format=qcow2" \
+      -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+      "${VIDEO[@]}" \
+      -device virtio-keyboard-pci \
+      -audiodev "$AUDIO,id=snd0" -device virtio-sound-pci,audiodev=snd0
+    ;;
+
+  snapshot)
+    load_profile "${1:-}"; need_disk
+    [ -n "${2:-}" ] || die "uso: portbench snapshot $PROFILE <nome>"
+    qemu-img snapshot -c "$2" "$DISK" && echo "estado '$2' guardado"
+    ;;
+
+  restore)
+    load_profile "${1:-}"; need_disk
+    [ -n "${2:-}" ] || die "uso: portbench restore $PROFILE <nome>"
+    qemu-img snapshot -a "$2" "$DISK" && echo "disco voltou para '$2'"
+    ;;
+
+  snapshots)
+    load_profile "${1:-}"; need_disk
+    qemu-img snapshot -l "$DISK"
+    ;;
+
+  profiles)
+    for p in "$ROOT"/profiles/*/profile.conf; do
+      [ -f "$p" ] || continue
+      n=$(basename "$(dirname "$p")")
+      printf '%-10s %s\n' "$n" "$(. "$p"; echo "$NAME")"
+    done
+    ;;
+
+  help|-h|--help)
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    ;;
+
+  *)
+    die "comando desconhecido: $cmd (veja: portbench help)"
+    ;;
+esac

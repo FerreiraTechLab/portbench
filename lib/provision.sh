@@ -1,0 +1,93 @@
+#!/bin/bash
+# lib/provision.sh — parte comum do provisionamento (chamado por: portbench provision, como root)
+# uso: ROOT=<repo> BUILD=<repo>/build lib/provision.sh <perfil> <imagem.img> <tamanho>
+#
+# * Disco build/<perfil>.qcow2 inexistente: cria um novo (copy-on-write sobre a imagem original).
+# * Já existe: só atualiza os arquivos do portbench dentro dele.
+# A imagem original nunca é alterada.
+set -euo pipefail
+
+PROFILE=$1; IMG=$2; SIZE=$3
+: "${ROOT:?}" "${BUILD:?}"
+PDIR="$ROOT/profiles/$PROFILE"
+# shellcheck source=/dev/null
+. "$PDIR/profile.conf"
+# shellcheck source=/dev/null
+. "$PDIR/provision.sh"          # define profile_provision (e opcionalmente profile_new_disk)
+
+DISK="$BUILD/$PROFILE.qcow2"
+OVL="$BUILD/overlay"
+NBD=${NBD:-/dev/nbd0}
+MNT=/mnt/portbench-$PROFILE
+
+if [ -e "$DISK" ]; then
+  NEW=0; echo "== $DISK já existe: atualizando os arquivos do portbench"
+else
+  NEW=1; echo "== criando $DISK ($SIZE) sobre $(basename "$IMG")"
+  qemu-img create -q -f qcow2 -b "$IMG" -F raw "$DISK"
+  qemu-img resize -q "$DISK" "$SIZE"
+fi
+
+modprobe nbd max_part=8
+qemu-nbd -c "$NBD" "$DISK"
+trap 'umount "$MNT" 2>/dev/null || true; qemu-nbd -d "$NBD" >/dev/null' EXIT
+sleep 1
+if [ "$NEW" -eq 1 ]; then
+  sgdisk -e "$NBD" >/dev/null 2>&1 || true   # GPT: cabeçalho de backup no novo fim do disco
+fi
+partprobe "$NBD" 2>/dev/null || true; sleep 1
+
+mkdir -p "$MNT"
+mount "${NBD}p$ROOT_PART" "$MNT"
+S="$MNT/opt/studio"
+mkdir -p "$S/bin"
+
+# ---------- arquivos comuns da VM ----------
+install -m 0755 "$ROOT/guest/launch.sh" "$ROOT/guest/udhcpc.script" "$S/"
+[ -e "$S/keymap.conf" ] || install -m 0644 "$ROOT/guest/keymap.conf" "$S/"   # mantém suas edições
+cat > "$S/profile.env" <<EOF
+PROFILE_NAME="$NAME"
+PAD_NAME="$PAD_NAME"
+GCDB_PATHS="$GCDB_PATHS"
+AUTORUN="$AUTORUN"
+EOF
+
+# ---------- parte específica do CFW ----------
+profile_provision "$MNT" "$NEW"
+
+# ---------- overlay gráfico (SDL KMSDRM + Mesa virgl) ----------
+GL=/usr/lib/aarch64-linux-gnu
+if [ -d "$OVL" ]; then
+  echo "== instalando overlay"
+  cp -a --no-preserve=ownership "$OVL/." "$MNT/"
+  # Os nomes que o CFW usa para GL/SDL passam a apontar para o overlay.
+  # Os originais ficam em /usr/lib/portbench-orig (e intactos na imagem original).
+  mkdir -p "$MNT/usr/lib/portbench-orig"
+  for n in libSDL2-2.0.so.0 libEGL.so.1 libEGL.so libGLESv2.so.2 libGLESv2.so libGLESv1_CM.so.1 libgbm.so.1; do
+    [ -e "$MNT$GL/$n" ] || continue
+    dst="$MNT/usr/lib/$n"
+    if { [ -e "$dst" ] || [ -L "$dst" ]; } && [ "$(readlink "$dst")" != "$GL/$n" ]; then
+      if [ ! -e "$MNT/usr/lib/portbench-orig/$n" ] && [ ! -L "$MNT/usr/lib/portbench-orig/$n" ]; then
+        mv "$dst" "$MNT/usr/lib/portbench-orig/$n"
+      fi
+      rm -f "$dst"
+    fi
+    ln -sfn "$GL/$n" "$dst"
+  done
+  # libstdc++: fica a mais nova (Mesa/LLVM e a Love dividem a mesma)
+  glibcxx() { strings "$1" 2>/dev/null | grep -o 'GLIBCXX_3\.4\.[0-9]*' | sort -uV | tail -n 1; }
+  SYS=$(glibcxx "$MNT/usr/lib/libstdc++.so.6"); OUR=$(glibcxx "$MNT$GL/libstdc++.so.6")
+  echo "== libstdc++: CFW=${SYS:-?} overlay=${OUR:-?}"
+  if [ -n "$SYS" ] && [ -n "$OUR" ] && [ "$(printf '%s\n%s\n' "$SYS" "$OUR" | sort -V | tail -n 1)" = "$SYS" ]; then
+    rm -f "$MNT$GL/libstdc++.so.6" "$MNT$GL/libgcc_s.so.1"
+    echo "   usando a do CFW (mais nova ou igual)"
+  elif [ -n "$OUR" ]; then
+    echo "   AVISO: a do CFW é mais antiga; se algum programa reclamar de GLIBCXX, é isso"
+  fi
+else
+  echo "== AVISO: sem overlay em $OVL; gráfico e gamepad não instalados (rode: portbench overlay)"
+fi
+
+sync
+[ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER:" "$DISK"
+echo "OK: $DISK pronto. Ligue com: portbench run $PROFILE"
