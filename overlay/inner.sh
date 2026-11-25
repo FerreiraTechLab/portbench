@@ -16,9 +16,12 @@ echo "== Mesa no container: $(dpkg-query -W -f='${Version}' libegl-mesa0)"
 cd /tmp
 curl -fsSL -o SDL2.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL2-$SDL_VERSION.tar.gz"
 tar xf SDL2.tar.gz
+# incompatible-pointer-types: o GCC 14 tornou erro o que no SDL_pipewire.c do 2.28.5 era aviso
+# (pw_proxy* onde os headers novos do PipeWire declaram pw_node*; o ponteiro é o mesmo objeto)
 cmake -S "SDL2-$SDL_VERSION" -B sdl-build -G Ninja -Wno-dev \
+  -DCMAKE_C_FLAGS=-Wno-error=incompatible-pointer-types \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/sdl-inst \
-  -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=ON -DSDL_TESTS=ON \
+  -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=ON -DSDL_TESTS=OFF \
   -DSDL_KMSDRM=ON -DSDL_KMSDRM_SHARED=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_VULKAN=OFF \
   -DSDL_OPENGL=ON -DSDL_OPENGLES=ON \
   -DSDL_ALSA=ON -DSDL_PULSEAUDIO=ON -DSDL_PIPEWIRE=ON -DSDL_LIBUDEV=ON -DSDL_DBUS=ON
@@ -58,9 +61,13 @@ printf '{"file_format_version":"1.0.0","ICD":{"library_path":"/usr/lib/aarch64-l
 
 # ---------- ferramentas ----------
 cp /usr/bin/kmscube "$B/"
+# Fora do CMake do SDL: lá os testes só ligam com o SDL estático e não testariam a .so do overlay.
+T=/tmp/SDL2-$SDL_VERSION/test
 for t in testgles2 testgamecontroller; do
-  f=$(find /tmp/sdl-build -name "$t" -type f -perm -u+x | head -n 1)
-  if [ -n "$f" ]; then cp "$f" "$B/"; else echo "AVISO: $t não foi compilado"; fi
+  gcc -O2 -I/tmp/sdl-inst/include/SDL2 -I"$T" -DHAVE_OPENGLES2 -o "$B/$t" "$T/$t.c" "$T/testutils.c" \
+    -L/tmp/sdl-inst/lib -lSDL2_test -lSDL2 -lm
+  # o patchelf abaixo troca o rpath; aqui o ldd do fecho precisa achar a SDL compilada
+  patchelf --set-rpath "$L" "$B/$t"
 done
 cp "/tmp/SDL2-$SDL_VERSION"/test/*.bmp "$B/" 2>/dev/null || true   # imagens do testgamecontroller
 gcc -O2 -Wall -o "$B/studio-pad" /work/studio-pad.c
