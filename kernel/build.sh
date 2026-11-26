@@ -20,6 +20,16 @@ if [ ! -d "$SRC" ]; then
 fi
 cd "$SRC"
 
+# patches do portbench (kernel/patches/*.patch); idempotente: pula os já aplicados
+for p in "$HERE"/patches/*.patch; do
+  [ -f "$p" ] || continue
+  if git apply --check -R "$p" 2>/dev/null; then
+    echo "patch já aplicado: $(basename "$p")"
+  else
+    git apply "$p" && echo "patch aplicado: $(basename "$p")"
+  fi
+done
+
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 make defconfig
 

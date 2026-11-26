@@ -13,7 +13,7 @@ PDIR="$ROOT/profiles/$PROFILE"
 # shellcheck source=/dev/null
 . "$PDIR/profile.conf"
 # shellcheck source=/dev/null
-. "$PDIR/provision.sh"          # define profile_provision (e opcionalmente profile_new_disk)
+. "$PDIR/provision.sh"          # define profile_provision (e, opcionais, profile_new_disk e profile_overlay)
 
 DISK="$BUILD/$PROFILE.qcow2"
 OVL="$BUILD/overlay"
@@ -33,7 +33,14 @@ qemu-nbd -c "$NBD" "$DISK"
 trap 'umount "$MNT" 2>/dev/null || true; qemu-nbd -d "$NBD" >/dev/null' EXIT
 sleep 1
 if [ "$NEW" -eq 1 ]; then
-  sgdisk -e "$NBD" >/dev/null 2>&1 || true   # GPT: cabeçalho de backup no novo fim do disco
+  # GPT: cabeçalho de backup no novo fim do disco. Só em GPT: num disco MBR o sgdisk converteria a tabela.
+  if [ "$(blkid -p -o value -s PTTYPE "$NBD" 2>/dev/null)" = gpt ]; then
+    sgdisk -e "$NBD" >/dev/null 2>&1 || true
+  fi
+  # partições que o CFW ajustaria no 1º boot do aparelho (opcional, por perfil)
+  if declare -F profile_new_disk >/dev/null; then
+    profile_new_disk "$NBD"
+  fi
 fi
 partprobe "$NBD" 2>/dev/null || true; sleep 1
 
@@ -60,7 +67,10 @@ cat > "$S/profile.env" <<EOF
 PROFILE_NAME="$NAME"
 PAD_NAME="$PAD_NAME"
 GCDB_PATHS="$GCDB_PATHS"
+PAD_BYPATH="${PAD_BYPATH:-}"
 AUTORUN="$AUTORUN"
+AUTORUN_USER="${AUTORUN_USER:-}"
+AUTORUN_ENV="${AUTORUN_ENV:-}"
 SSH_START="${SSH_START:-}"
 POWER_EVENT_NODE="${POWER_EVENT_NODE:-}"
 POWER_RESTART="${POWER_RESTART:-}"
@@ -80,8 +90,12 @@ fi
 profile_provision "$MNT" "$NEW"
 
 # ---------- overlay gráfico (SDL KMSDRM + Mesa virgl) ----------
+# O perfil pode instalar só parte dele (profile_overlay), quando o CFW já traz o resto.
 GL=/usr/lib/aarch64-linux-gnu
-if [ -d "$OVL" ]; then
+if [ -d "$OVL" ] && declare -F profile_overlay >/dev/null; then
+  echo "== instalando overlay (parte que o perfil pede)"
+  profile_overlay "$MNT" "$OVL"
+elif [ -d "$OVL" ]; then
   echo "== instalando overlay"
   cp -a --no-preserve=ownership "$OVL/." "$MNT/"
   # Os nomes que o CFW usa para GL/SDL passam a apontar para o overlay.

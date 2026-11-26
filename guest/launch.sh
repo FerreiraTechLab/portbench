@@ -13,11 +13,11 @@ say "montagens:"; grep -E 'vd[a-z]|/mnt/' /proc/mounts
 # Em segundo plano e repetido: o script de rede do CFW roda em paralelo e pode limpar o eth0 depois do DHCP.
 has_ip() { ip -4 addr show eth0 2>/dev/null | grep -q 'inet '; }
 # O SSH entra na mesma vigia: ao suspender e voltar, o CFW reinicia a rede e derruba o servidor.
-ssh_up() { netstat -tln 2>/dev/null | grep -q ':22 '; }
+ssh_up() { { netstat -tln 2>/dev/null || ss -tln 2>/dev/null; } | grep -q ':22 '; }
 (
   n=0
   while :; do
-    if ! has_ip; then
+    if ! has_ip && command -v udhcpc >/dev/null; then   # sem udhcpc (ex.: Debian), o DHCP é do próprio CFW
       ip link set eth0 up 2>/dev/null
       udhcpc -i eth0 -s /opt/studio/udhcpc.script -n -q -t 5 -T 2 >/dev/null 2>&1
     fi
@@ -39,6 +39,15 @@ done
 if [ -n "$LINE" ] && [ -x /opt/studio/bin/studio-pad ]; then
   /opt/studio/bin/studio-pad "$LINE" /opt/studio/keymap.conf &
   sleep 2
+  # alguns CFWs/PortMaster reconhecem o aparelho pelo caminho físico do controle (ex.: odroidgo3-joypad)
+  if [ -n "${PAD_BYPATH:-}" ]; then
+    EV=$(grep -A5 "Name=\"$PAD_NAME\"" /proc/bus/input/devices | grep -o 'event[0-9]*' | head -n 1)
+    if [ -n "$EV" ]; then
+      mkdir -p /dev/input/by-path
+      ln -sfn "../$EV" "/dev/input/by-path/$PAD_BYPATH"
+      say "gamepad: /dev/input/by-path/$PAD_BYPATH -> $EV"
+    fi
+  fi
 else
   say "gamepad: sem linha '$PAD_NAME' no gamecontrollerdb ou sem studio-pad (portbench overlay)"
 fi
@@ -79,8 +88,16 @@ say "================================================"
 
 # ---- gancho para os seus testes (ex.: abrir um port) ----
 if [ -n "$AUTORUN" ] && [ -x "$AUTORUN" ]; then
-  say "rodando $AUTORUN"
-  "$AUTORUN"
+  if [ -n "${AUTORUN_USER:-}" ]; then
+    # como o frontend do CFW abriria o port (ex.: dArkOS: usuário ark, não root)
+    U=$(id -u "$AUTORUN_USER"); mkdir -p "/run/user/$U"; chown "$AUTORUN_USER" "/run/user/$U"
+    say "rodando $AUTORUN como $AUTORUN_USER"
+    runuser -u "$AUTORUN_USER" -- env HOME="$(getent passwd "$AUTORUN_USER" | cut -d: -f6)" \
+      XDG_RUNTIME_DIR="/run/user/$U" ${AUTORUN_ENV:-} "$AUTORUN"
+  else
+    say "rodando $AUTORUN"
+    "$AUTORUN"
+  fi
 fi
 
 # ---- fim: sem isto a janela fica só com o console do kernel e parece travada ----

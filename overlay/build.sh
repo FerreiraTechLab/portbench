@@ -25,4 +25,5 @@ podman run --rm --platform linux/arm64 -v "$WORK":/work:Z \
 rm -rf "$BUILD/overlay"
 mv "$WORK/overlay" "$BUILD/overlay"
 rm -rf "$WORK"
+
 echo "OK: $BUILD/overlay — agora: portbench provision <perfil> <imagem>"

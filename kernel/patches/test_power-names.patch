@@ -1,0 +1,45 @@
+--- a/drivers/power/supply/test_power.c
++++ b/drivers/power/supply/test_power.c
+@@ -195,7 +195,7 @@
+ 
+ static struct power_supply *test_power_supplies[TEST_POWER_NUM];
+ 
+-static const struct power_supply_desc test_power_desc[] = {
++static struct power_supply_desc test_power_desc[] = {
+ 	[TEST_AC] = {
+ 		.name = "test_ac",
+ 		.type = POWER_SUPPLY_TYPE_MAINS,
+@@ -238,6 +238,16 @@
+ 	},
+ };
+ 
++static char *ac_name;
++static char *battery_name;
++static char *usb_name;
++module_param(ac_name, charp, 0444);
++MODULE_PARM_DESC(ac_name, "sysfs name of the AC supply (default test_ac)");
++module_param(battery_name, charp, 0444);
++MODULE_PARM_DESC(battery_name, "sysfs name of the battery (default test_battery)");
++module_param(usb_name, charp, 0444);
++MODULE_PARM_DESC(usb_name, "sysfs name of the USB supply (default test_usb)");
++
+ static int __init test_power_init(void)
+ {
+ 	int i;
+@@ -246,6 +256,16 @@
+ 	BUILD_BUG_ON(TEST_POWER_NUM != ARRAY_SIZE(test_power_supplies));
+ 	BUILD_BUG_ON(TEST_POWER_NUM != ARRAY_SIZE(test_power_configs));
+ 
++	/* portbench: nomes no sysfs configuráveis (ex.: test_power.battery_name=battery) */
++	if (ac_name && *ac_name)
++		test_power_desc[TEST_AC].name = ac_name;
++	if (battery_name && *battery_name) {
++		test_power_desc[TEST_BATTERY].name = battery_name;
++		test_power_ac_supplied_to[0] = battery_name;
++	}
++	if (usb_name && *usb_name)
++		test_power_desc[TEST_USB].name = usb_name;
++
+ 	for (i = 0; i < ARRAY_SIZE(test_power_supplies); i++) {
+ 		test_power_supplies[i] = power_supply_register(NULL,
+ 						&test_power_desc[i],
