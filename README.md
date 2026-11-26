@@ -51,7 +51,11 @@ gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 ./portbench restore muos instalado     # volta para ele quando quiser
 ```
 
-* `run` aceita `--serial` (sem janela) e `--no-audio`.
+* `run` aceita `--serial` (sem janela), `--no-audio` e `--no-ssh`.
+* SSH com a VM ligada: `./portbench ssh muos` (shell) ou `./portbench ssh muos 'comando'`. Para copiar
+  arquivos: `scp -i build/ssh/id_portbench -P 2222 arquivo root@127.0.0.1:/mnt/mmc/`.
+  A chave é da bancada (`build/ssh/`, gerada no `provision`); as suas de `~/.ssh` não são usadas.
+  A porta 2222 só escuta em `127.0.0.1`.
 * Sair da VM: `Ctrl-A` e depois `X`. Clique na janela para o teclado virar gamepad.
 * Teclas do gamepad: `/opt/studio/keymap.conf` dentro da VM (padrão em [guest/keymap.conf](guest/keymap.conf)).
 * Rodar `provision` de novo sobre um disco existente só atualiza os arquivos do portbench.

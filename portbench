@@ -5,7 +5,8 @@
 #   portbench overlay                         compila SDL KMSDRM + Mesa virgl + studio-pad
 #   portbench provision <perfil> <imagem> [tamanho]
 #                                             cria (ou atualiza) o disco build/<perfil>.qcow2
-#   portbench run <perfil> [--serial] [--no-audio]
+#   portbench run <perfil> [--serial] [--no-audio] [--no-ssh]
+#   portbench ssh <perfil> [comando]           abre um shell (ou roda um comando) na VM ligada
 #   portbench snapshot <perfil> <nome>        guarda o estado atual do disco
 #   portbench restore <perfil> <nome>         volta para um estado guardado
 #   portbench snapshots <perfil>              lista os estados guardados
@@ -28,6 +29,14 @@ load_profile() {
   DISK="$BUILD/$PROFILE.qcow2"
 }
 
+# Chave SSH só da bancada: nunca as do usuário em ~/.ssh.
+SSH_KEY="$BUILD/ssh/id_portbench"
+ensure_ssh_key() {
+  [ -f "$SSH_KEY" ] && return 0
+  mkdir -p "$BUILD/ssh" && chmod 700 "$BUILD/ssh"
+  ssh-keygen -q -t ed25519 -N '' -C portbench -f "$SSH_KEY" || die "não consegui gerar $SSH_KEY"
+}
+
 need_disk() { [ -f "$DISK" ] || die "disco $DISK não existe; rode: portbench provision $PROFILE <imagem>"; }
 
 cmd=${1:-help}; shift || true
@@ -46,6 +55,7 @@ case "$cmd" in
     IMG=$(realpath "$2")
     [ -f "$IMG" ] || die "imagem não encontrada: $2"
     case "$IMG" in *.gz|*.xz|*.zip) die "descompacte a imagem antes (ex.: gunzip -k arquivo.img.gz)";; esac
+    ensure_ssh_key
     exec sudo ROOT="$ROOT" BUILD="$BUILD" "$ROOT/lib/provision.sh" "$PROFILE" "$IMG" "${3:-$DEFAULT_SIZE}"
     ;;
 
@@ -54,11 +64,13 @@ case "$cmd" in
     need_disk
     KERNEL="$BUILD/Image-virt"
     [ -f "$KERNEL" ] || die "kernel não encontrado; rode: portbench kernel"
-    MODE=gl; AUDIO=pipewire
+    MODE=gl; AUDIO=pipewire; NET="user,id=n0"
+    [ -n "${SSH_HOST_PORT:-}" ] && NET="$NET,hostfwd=tcp:127.0.0.1:$SSH_HOST_PORT-:22"
     for a in "$@"; do
       case "$a" in
         --serial) MODE=serial ;;
         --no-audio) AUDIO=none ;;
+        --no-ssh) NET="user,id=n0" ;;
         *) die "opção desconhecida: $a" ;;
       esac
     done
@@ -69,15 +81,25 @@ case "$cmd" in
       VIDEO=(-device "virtio-gpu-gl-pci,xres=$XRES,yres=$YRES" -display gtk,gl=on -serial mon:stdio)
     fi
     echo "portbench: $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
+    case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $PROFILE)" ;; esac
     exec qemu-system-aarch64 \
       -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
       -kernel "$KERNEL" \
       -append "root=/dev/vda$ROOT_PART rootfstype=$ROOT_FSTYPE rw console=ttyAMA0 $KERNEL_ARGS" \
       -drive "file=$DISK,if=virtio,format=qcow2" \
-      -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+      -netdev "$NET" -device virtio-net-pci,netdev=n0 \
       "${VIDEO[@]}" \
       -device virtio-keyboard-pci \
       -audiodev "$AUDIO,id=snd0" -device virtio-sound-pci,audiodev=snd0
+    ;;
+
+  ssh)
+    load_profile "${1:-}"; shift
+    [ -n "${SSH_HOST_PORT:-}" ] || die "o perfil $PROFILE não tem SSH (SSH_HOST_PORT)"
+    [ -f "$SSH_KEY" ] || die "sem chave; rode: portbench provision $PROFILE <imagem>"
+    exec ssh -i "$SSH_KEY" -p "$SSH_HOST_PORT" -o IdentitiesOnly=yes \
+      -o UserKnownHostsFile="$BUILD/ssh/known_hosts" -o StrictHostKeyChecking=accept-new \
+      -o ConnectTimeout=5 root@127.0.0.1 "$@"
     ;;
 
   snapshot)
@@ -106,7 +128,7 @@ case "$cmd" in
     ;;
 
   help|-h|--help)
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     ;;
 
   *)

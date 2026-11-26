@@ -51,7 +51,18 @@ PROFILE_NAME="$NAME"
 PAD_NAME="$PAD_NAME"
 GCDB_PATHS="$GCDB_PATHS"
 AUTORUN="$AUTORUN"
+SSH_START="${SSH_START:-}"
 EOF
+
+# ---------- SSH: só a chave da bancada (build/ssh) entra na VM ----------
+if [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$BUILD/ssh/id_portbench.pub" ]; then
+  install -d -m 700 "$MNT/root" "$MNT/root/.ssh"
+  AK="$MNT/root/.ssh/authorized_keys"
+  touch "$AK"
+  grep -qxF "$(cat "$BUILD/ssh/id_portbench.pub")" "$AK" || cat "$BUILD/ssh/id_portbench.pub" >> "$AK"
+  chmod 600 "$AK"
+  chown -R 0:0 "$MNT/root/.ssh"
+fi
 
 # ---------- parte específica do CFW ----------
 profile_provision "$MNT" "$NEW"

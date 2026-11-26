@@ -26,6 +26,10 @@ profile_provision() {
     sed -i 's|^\([[:space:]]*\)FRONTEND start$|\1/opt/studio/launch.sh \&|' "$S99"
   fi
 
+  # 3b. SSH: liga o Dropbear do próprio muOS (o S02network.sh só o inicia depois do Wi-Fi)
+  printf 1 > "$MNT/opt/muos/config/web/sshd"
+  printf 22 > "$MNT/opt/muos/config/web/sshd_port"
+
   # 4. reset de fábrica sem tela de instalação
   install -m 0755 "$PDIR/autoinstall.sh" "$MNT/opt/studio/"
 

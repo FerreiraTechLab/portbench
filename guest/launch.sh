@@ -21,6 +21,9 @@ has_ip() { ip -4 addr show eth0 2>/dev/null | grep -q 'inet '; }
   done
 ) &
 i=0; while [ "$i" -lt 15 ] && ! has_ip; do sleep 1; i=$((i + 1)); done
+if [ -n "${SSH_START:-}" ] && has_ip; then
+  $SSH_START >/dev/null 2>&1 &
+fi
 say "rede: $(ip -4 addr show eth0 2>/dev/null | awk '/inet /{print $2}') | dns: $(awk '/nameserver/{print $2}' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
 
 # ---- gamepad com a identidade do controle do aparelho ----
