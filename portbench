@@ -7,6 +7,10 @@
 #                                             cria (ou atualiza) o disco build/<perfil>.qcow2
 #   portbench run <perfil> [--serial] [--no-audio] [--no-ssh]
 #   portbench ssh <perfil> [comando]           abre um shell (ou roda um comando) na VM ligada
+#   portbench battery <perfil> [N|drain R|charge R|charger on|off|cutoff on|off]
+#                                             mostra ou muda a bateria virtual (N = carga em %)
+#   portbench power <perfil>                  aperta o botão de energia virtual
+#   portbench stop <perfil>                   desliga pelo próprio CFW (ou força, se não responder)
 #   portbench snapshot <perfil> <nome>        guarda o estado atual do disco
 #   portbench restore <perfil> <nome>         volta para um estado guardado
 #   portbench snapshots <perfil>              lista os estados guardados
@@ -35,6 +39,23 @@ ensure_ssh_key() {
   [ -f "$SSH_KEY" ] && return 0
   mkdir -p "$BUILD/ssh" && chmod 700 "$BUILD/ssh"
   ssh-keygen -q -t ed25519 -N '' -C portbench -f "$SSH_KEY" || die "não consegui gerar $SSH_KEY"
+}
+
+QMP() { echo "$BUILD/$PROFILE.qmp"; }
+# comando QMP no QEMU ligado (botão de energia, encerrar)
+qmp() {
+  [ -S "$(QMP)" ] || die "VM $PROFILE não está ligada (sem $(QMP))"
+  python3 -I - "$(QMP)" "$1" <<'PY'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw")
+f.readline()
+for cmd in ("qmp_capabilities", sys.argv[2]):
+    f.write(json.dumps({"execute": cmd}) + "\n"); f.flush()
+    while True:
+        r = json.loads(f.readline())
+        if "return" in r or "error" in r: break
+    if "error" in r: sys.exit(r["error"].get("desc", "erro QMP"))
+PY
 }
 
 need_disk() { [ -f "$DISK" ] || die "disco $DISK não existe; rode: portbench provision $PROFILE <imagem>"; }
@@ -90,7 +111,8 @@ case "$cmd" in
       -netdev "$NET" -device virtio-net-pci,netdev=n0 \
       "${VIDEO[@]}" \
       -device virtio-keyboard-pci \
-      -audiodev "$AUDIO,id=snd0" -device virtio-sound-pci,audiodev=snd0
+      -audiodev "$AUDIO,id=snd0" -device virtio-sound-pci,audiodev=snd0 \
+      -qmp "unix:$(QMP),server,nowait"
     ;;
 
   ssh)
@@ -100,6 +122,44 @@ case "$cmd" in
     exec ssh -i "$SSH_KEY" -p "$SSH_HOST_PORT" -o IdentitiesOnly=yes \
       -o UserKnownHostsFile="$BUILD/ssh/known_hosts" -o StrictHostKeyChecking=accept-new \
       -o ConnectTimeout=5 root@127.0.0.1 "$@"
+    ;;
+
+  battery)
+    load_profile "${1:-}"; shift
+    SSH=("$0" ssh "$PROFILE")
+    conf() { "${SSH[@]}" "sed -i '/^$1=/d' /opt/studio/battery.conf; echo '$1=$2' >> /opt/studio/battery.conf"; }
+    onoff() { case "$1" in on) echo 1 ;; off) echo 0 ;; *) die "use on ou off" ;; esac; }
+    num() { [[ "$1" =~ ^[0-9]+(\.[0-9])?$ ]] || die "valor inválido: $1 (ex.: 2 ou 0.5)"; echo "$1"; }
+    case "${1:-}" in
+      "") ;;
+      drain) conf DRAIN "$(num "${2:-}")" ;;
+      charge) conf CHARGE "$(num "${2:-}")" ;;
+      charger) conf CHARGER "$(onoff "${2:-}")" ;;
+      cutoff) conf CUTOFF "$(onoff "${2:-}")" ;;
+      *) [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -le 100 ] || die "uso: portbench battery $PROFILE [0-100|drain R|charge R|charger on|off|cutoff on|off]"
+         "${SSH[@]}" "mkdir -p /run/portbench; echo $1 > /run/portbench/battery.set" ;;
+    esac
+    [ -z "${1:-}" ] || sleep 6   # um ciclo do battery.sh
+    "${SSH[@]}" 'B=/sys/class/power_supply/test_battery; U=/sys/class/power_supply/test_usb
+      echo "carga: $(cat $B/capacity)% ($(cat $B/status)) | tensão: $(( $(cat $B/voltage_now) / 1000 )) mV | carregador: $([ "$(cat $U/online)" = 1 ] && echo ligado || echo desligado)"
+      . /opt/studio/battery.conf; echo "descarga: $DRAIN %/min | carga: $CHARGE %/min | desliga em 0%: $([ "$CUTOFF" = 1 ] && echo sim || echo não)"
+      echo "muOS vê: $(cat /run/muos/battery/capacity 2>/dev/null || echo ?)%, carregando=$(cat /run/muos/battery/charging 2>/dev/null || echo ?)"'
+    ;;
+
+  power)
+    load_profile "${1:-}"
+    qmp system_powerdown && echo "botão de energia apertado"
+    ;;
+
+  stop)
+    load_profile "${1:-}"
+    [ -S "$(QMP)" ] || die "VM $PROFILE não está ligada"
+    if [ -n "${HALT_CMD:-}" ] && "$0" ssh "$PROFILE" "($HALT_CMD) >/dev/null 2>&1 &" 2>/dev/null; then
+      echo "desligando pelo CFW..."
+      for _ in $(seq 1 60); do [ -S "$(QMP)" ] && pgrep -f -- "-qmp unix:$(QMP)" >/dev/null || { echo "desligada"; exit 0; }; sleep 1; done
+    fi
+    echo "o CFW não desligou; encerrando o QEMU (como tirar a bateria)"
+    qmp quit || true
     ;;
 
   snapshot)
@@ -128,7 +188,7 @@ case "$cmd" in
     ;;
 
   help|-h|--help)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     ;;
 
   *)

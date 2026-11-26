@@ -56,6 +56,21 @@ gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
   arquivos: `scp -i build/ssh/id_portbench -P 2222 arquivo root@127.0.0.1:/mnt/mmc/`.
   A chave é da bancada (`build/ssh/`, gerada no `provision`); as suas de `~/.ssh` não são usadas.
   A porta 2222 só escuta em `127.0.0.1`.
+* Desligar: `./portbench stop muos` desliga pelo próprio muOS (como no menu); só força se ele não responder.
+* Botão de energia: `./portbench power muos` dá um toque no botão, e o muOS reage como no aparelho
+  (no padrão, suspende e volta; o SSH volta sozinho em cerca de 30 s).
+* Bateria virtual (o muOS e os ports a veem em `/sys/class/power_supply`):
+
+  ```bash
+  ./portbench battery muos              # carga, tensão, carregador e o que o muOS está vendo
+  ./portbench battery muos 15           # vai para 15%
+  ./portbench battery muos drain 2      # descarrega 2% por minuto (0 = parada)
+  ./portbench battery muos charger on   # carregador (carrega a 'charge' %/min)
+  ./portbench battery muos cutoff off   # não desligar a VM ao chegar a 0%
+  ```
+
+  A carga sobrevive a reinícios. Os valores iniciais ficam no perfil (`BATTERY_*`). A 0%, a VM desliga na hora,
+  como um aparelho sem carga, e volta com 5%.
 * Sair da VM: `Ctrl-A` e depois `X`. Clique na janela para o teclado virar gamepad.
 * Teclas do gamepad: `/opt/studio/keymap.conf` dentro da VM (padrão em [guest/keymap.conf](guest/keymap.conf)).
 * Rodar `provision` de novo sobre um disco existente só atualiza os arquivos do portbench.

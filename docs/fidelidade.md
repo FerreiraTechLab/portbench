@@ -25,6 +25,8 @@ Isso define o que um teste nele prova e o que não prova.
 | Controle | gpio/adc do aparelho | teclado do PC via uinput | só os códigos de evento mudam; quem lê evdev cru (ex.: `muinput`) não reconhece |
 | Rede | Wi-Fi | NAT do QEMU (SLIRP) | conexões de entrada não chegam; NAT diferente de roteador real |
 | Interface | muX e outros frontends | não roda | testa-se o port, não o menu do CFW |
+| Bateria | PMIC do aparelho (axp2202 no H700) | `test_power` do kernel, guiado por `guest/battery.sh` | carga, tensão (pela curva do perfil) e carregador são simulados; consumo real não |
+| Botão de energia | tecla do PMIC | `gpio-keys` do QEMU, ligado ao nó que o CFW lê | suspender na VM não economiza nada: só exercita o caminho de suspender e voltar do CFW |
 
 ## O que ainda exige o aparelho
 

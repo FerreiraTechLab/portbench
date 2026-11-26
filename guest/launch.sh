@@ -6,24 +6,29 @@ exec >/dev/ttyAMA0 2>&1
 say() { echo "[studio] $*"; }
 
 say "===== $PROFILE_NAME: chegou ao ponto da interface ====="
+pgrep -f /opt/studio/battery.sh >/dev/null || /opt/studio/battery.sh &
 say "montagens:"; grep -E 'vd[a-z]|/mnt/' /proc/mounts
 
 # ---- rede ----
 # Em segundo plano e repetido: o script de rede do CFW roda em paralelo e pode limpar o eth0 depois do DHCP.
 has_ip() { ip -4 addr show eth0 2>/dev/null | grep -q 'inet '; }
+# O SSH entra na mesma vigia: ao suspender e voltar, o CFW reinicia a rede e derruba o servidor.
+ssh_up() { netstat -tln 2>/dev/null | grep -q ':22 '; }
 (
+  n=0
   while :; do
     if ! has_ip; then
       ip link set eth0 up 2>/dev/null
       udhcpc -i eth0 -s /opt/studio/udhcpc.script -n -q -t 5 -T 2 >/dev/null 2>&1
     fi
+    if [ -n "${SSH_START:-}" ] && [ $((n % 6)) -eq 0 ] && has_ip && ! ssh_up; then
+      $SSH_START >/dev/null 2>&1   # a cada 30 s no máximo: o servidor leva alguns segundos para abrir a porta
+    fi
+    n=$((n + 1))
     sleep 5
   done
 ) &
 i=0; while [ "$i" -lt 15 ] && ! has_ip; do sleep 1; i=$((i + 1)); done
-if [ -n "${SSH_START:-}" ] && has_ip; then
-  $SSH_START >/dev/null 2>&1 &
-fi
 say "rede: $(ip -4 addr show eth0 2>/dev/null | awk '/inet /{print $2}') | dns: $(awk '/nameserver/{print $2}' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
 
 # ---- gamepad com a identidade do controle do aparelho ----
@@ -36,6 +41,19 @@ if [ -n "$LINE" ] && [ -x /opt/studio/bin/studio-pad ]; then
   sleep 2
 else
   say "gamepad: sem linha '$PAD_NAME' no gamecontrollerdb ou sem studio-pad (portbench overlay)"
+fi
+
+# ---- botão de energia virtual (gpio-keys do QEMU) no nó em que o CFW o procura ----
+# Ex.: no muOS dos rg*, o muhotkey lê a energia de /dev/input/event0, que na VM é o teclado.
+# O teclado já está aberto pelo studio-pad, então o nó dele pode mudar de nome.
+if [ -n "${POWER_EVENT_NODE:-}" ]; then
+  PB=$(grep -A5 'Name="gpio-keys"' /proc/bus/input/devices | grep -o 'event[0-9]*' | head -n 1)
+  if [ -n "$PB" ] && [ "$(readlink -f "$POWER_EVENT_NODE")" != "/dev/input/$PB" ]; then
+    [ -c "$POWER_EVENT_NODE" ] && mv "$POWER_EVENT_NODE" "/dev/input/kbd-portbench"
+    ln -sfn "$PB" "$POWER_EVENT_NODE"
+    [ -n "${POWER_RESTART:-}" ] && sh -c "$POWER_RESTART" >/dev/null 2>&1
+    say "energia: botão virtual ($PB) em $POWER_EVENT_NODE"
+  fi
 fi
 say "input:"; grep '^N:' /proc/bus/input/devices
 

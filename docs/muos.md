@@ -95,7 +95,10 @@ tem o mesmo efeito de confirmar "Instalar"**, e é o que `profiles/muos/autoinst
   GUID `060000006d7500000a0700006f730000` = bus `0x0006` (virtual), vendor `0x756d` ("mu"),
   product `0x070a`, version `0x736f` ("os").
 * O `/usr/lib32/gamecontrollerdb.txt` não existe na imagem; é gerado em tempo de execução.
-* Na VM, o `studio-pad` cria um `Deeplay-keys` com a identidade lida da própria linha do gamecontrollerdb.
+* No aparelho, o `muinput` isola o controle físico e publica o `muOS-Keys`; é ele que o menu (muX) e os ports
+  enxergam. O muX procura esse nome via SDL e **não responde a um controle com outro nome**.
+* Na VM, o `muinput` não acha o controle do H700 e para. O `studio-pad` cria o `muOS-Keys` com a identidade lida
+  da linha do gamecontrollerdb (mesmo GUID e mapeamento da linha `Deeplay-keys` que o `control.txt` procura).
 
 ## Mensagens de boot esperadas na VM (inofensivas)
 

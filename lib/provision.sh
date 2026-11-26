@@ -43,7 +43,17 @@ S="$MNT/opt/studio"
 mkdir -p "$S/bin"
 
 # ---------- arquivos comuns da VM ----------
-install -m 0755 "$ROOT/guest/launch.sh" "$ROOT/guest/udhcpc.script" "$S/"
+install -m 0755 "$ROOT/guest/launch.sh" "$ROOT/guest/udhcpc.script" "$ROOT/guest/battery.sh" "$S/"
+# bateria virtual: só cria a configuração se não existir (mantém o que você mudou com portbench battery)
+if [ ! -e "$S/battery.conf" ]; then
+  cat > "$S/battery.conf" <<EOF
+DRAIN=${BATTERY_DRAIN:-0.5}
+CHARGE=${BATTERY_CHARGE:-2}
+CHARGER=0
+CUTOFF=${BATTERY_CUTOFF:-1}
+CURVE="${BATTERY_CURVE:-4200 3300}"
+EOF
+fi
 [ -e "$S/keymap.conf" ] || install -m 0644 "$ROOT/guest/keymap.conf" "$S/"   # mantém suas edições
 rm -rf "$S/examples"; cp -r --no-preserve=ownership "$ROOT/examples" "$S/"   # ports de exemplo
 cat > "$S/profile.env" <<EOF
@@ -52,6 +62,8 @@ PAD_NAME="$PAD_NAME"
 GCDB_PATHS="$GCDB_PATHS"
 AUTORUN="$AUTORUN"
 SSH_START="${SSH_START:-}"
+POWER_EVENT_NODE="${POWER_EVENT_NODE:-}"
+POWER_RESTART="${POWER_RESTART:-}"
 EOF
 
 # ---------- SSH: só a chave da bancada (build/ssh) entra na VM ----------

@@ -30,6 +30,12 @@ profile_provision() {
   printf 1 > "$MNT/opt/muos/config/web/sshd"
   printf 22 > "$MNT/opt/muos/config/web/sshd_port"
 
+  # 3c. bateria: o mubattery lê os caminhos do perfil do aparelho (axp2202); na VM, os do test_power
+  printf '%s' /sys/class/power_supply/test_battery/capacity > "$C/battery/capacity"
+  printf '%s' /sys/class/power_supply/test_battery/voltage_now > "$C/battery/voltage"
+  printf '%s' /sys/class/power_supply/test_battery/health > "$C/battery/health"
+  printf '%s' /sys/class/power_supply/test_usb/online > "$C/battery/charger"
+
   # 4. reset de fábrica sem tela de instalação
   install -m 0755 "$PDIR/autoinstall.sh" "$MNT/opt/studio/"
 

@@ -1,6 +1,6 @@
 # KMP Client 0.2.62 no muOS: falhas e alterações sugeridas
 
-Teste de 2026-11-25 no portbench: userland original do muOS 2606.0 ANDROMEDA (RG40XX-H), kernel 6.12 e GPU
+Testes de 2026-11-25 e 2026-11-26 no portbench: userland original do muOS 2606.0 ANDROMEDA (RG40XX-H), kernel 6.12 e GPU
 virtuais. Pacote `KMP-v0.2.62.zip`, SHA-256 `85776c61…fd631450`, igual ao publicado. Nada foi testado no aparelho.
 
 Cada item diz se foi **observado** na VM ou **lido** no código. Linhas de `main.lua` são as do `game.love`.
@@ -14,6 +14,9 @@ Cada item diz se foi **observado** na VM ou **lido** no código. Linhas de `main
 | 3 | `kmp-torrentd` encerra se o sistema não tem IPv6 | média | observado |
 | 4 | Rede que parece bloquear BitTorrent: "Só P2P" não baixa e a mensagem não aponta o espelho | baixa | observado / lido |
 | 5 | Arquivos do daemon ficam `0755` no exFAT, inclusive o segredo do RPC | baixa | observado |
+| 6 | Pausa por bateria ignora o carregador | sugestão | observado |
+| 7 | Pausa por bateria sem histerese (um limite só) | sugestão | lido |
+| 8 | Pausa por bateria inclui o torrent do catálogo | sugestão | observado |
 
 Funcionou: abrir a interface, sair com Start + Select, daemon 0.2.9 (com IPv6), catálogo assinado (sequência 27,
 10 itens) e download com P2P + espelho HTTP (SHA-256 do Celeste 64 conferido).
@@ -104,6 +107,37 @@ Até lá a tela mostra "Procurando fontes...".
 do `daemon.sh` não têm efeito. Risco baixo: tudo roda como root e o RPC escuta em `127.0.0.1`. Se importar, guardar o
 segredo em um sistema de arquivos com permissões (`/run`, por exemplo).
 
+## 6 a 8. Pausa da semeadura por bateria
+
+Teste de 2026-11-26 com bateria virtual: o kernel expõe `test_battery` em `/sys/class/power_supply`, com carga e
+carregador ajustáveis. Configuração padrão (`--threshold 30 --interval 15`). Dois torrents semeando: o catálogo
+(sequência 27) e o Celeste 64.
+
+| Cenário | Resultado |
+|---|---|
+| 80% | os dois semeando |
+| 20% | os dois em `paused`, gravados em `battery-paused.json` |
+| 20% com carregador ligado | continuam em `paused` |
+| 29% | pausados |
+| exatamente 30% | retomados |
+| 50% | semeando, `battery-paused.json` vazio |
+
+O que o código promete (pausar abaixo do limite, retomar a partir dele) funcionou. Os pontos abaixo são de projeto,
+não falhas.
+
+**6. O carregador é ignorado (observado).** `battery_percent()` só lê `capacity` das fontes `type=Battery`. Com 20% e
+carregando, a semeadura segue pausada até a carga chegar a 30%. Se o objetivo é poupar bateria, semear na tomada
+pode ser o comportamento esperado. Sugestão: tratar como liberado quando houver fonte `Mains`/`USB` com `online=1`
+ou bateria com `status=Charging`.
+
+**7. Um limite só (lido, não reproduzido).** Pausa abaixo de 30% e retoma em 30%. Com a carga oscilando entre 29 e
+30%, comum numa bateria real, o monitor pode pausar e retomar a cada 15 s. Sugestão: retomar só alguns pontos
+acima do limite (ex.: pausa abaixo de 30%, retoma a partir de 35%).
+
+**8. O torrent do catálogo também pausa (observado).** `aria2.forcePause` é aplicado a todo `seeder=true` de
+`tellActive`, incluindo o snapshot do catálogo. Se a semeadura do catálogo for importante para a rede, vale decidir
+se ela deve seguir o mesmo limite.
+
 ## Como verificar a correção
 
 1. Instalar um port: `.sh` em `/mnt/mmc/ROMS/Ports/`, dados em `/mnt/mmc/ports/` e nada novo em `/roms/ports`.
@@ -117,3 +151,6 @@ segredo em um sistema de arquivos com permissões (`/run`, por exemplo).
 * O NAT do QEMU não recebe conexões de entrada: hole punching e semeadura não foram avaliados.
 * O nó comunitário foi desligado (`community_node=0`) antes da primeira abertura.
 * A abertura do Celeste 64 e a desinstalação não foram executadas.
+* Itens 6 a 8: a bateria é simulada (carga e carregador mudados à mão); o consumo real não foi avaliado. Durante o
+  teste, a interface do KMP foi encerrada com `Killed`, sem causa atribuível ao KMP: outro programa Love disputava o
+  vídeo e sobrecarregava a VM. O `kmp-torrentd` e o `battery_seed.py` seguiram rodando.
