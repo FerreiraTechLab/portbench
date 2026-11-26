@@ -10,3 +10,6 @@ build/
 Image-*
 linux-*/
 linux-*.tar.xz
+
+# ajustes de cada usuário (CPU, memória, bateria) não entram no repositório
+profiles/*/local.conf

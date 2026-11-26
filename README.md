@@ -76,6 +76,22 @@ gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 * Rodar `provision` de novo sobre um disco existente só atualiza os arquivos do portbench.
 * Para recomeçar do zero: apague `build/<perfil>.qcow2`.
 
+### Desempenho (paridade parcial)
+
+A CPU ARM é emulada no PC e a GPU é a do PC: a VM **não** tem o desempenho do aparelho. Dá para aproximar a CPU:
+
+```bash
+./portbench run muos --cpus 4 --ram 1024 --cpu-limit 150   # 150 = 1,5 núcleo do PC para a VM inteira
+./portbench bench muos                                     # 7-Zip na VM ligada; compara com o aparelho
+```
+
+* `--cpu-limit` é uma cota do systemd sobre todo o QEMU. Ela corta sobretudo o desempenho com vários núcleos; com
+  uma thread só, a VM só fica mais lenta quando o limite chega perto de 100.
+* Para calibrar, rode no aparelho o mesmo binário (`7zzs.aarch64 b -mmt1 -md22` e `-mmt4`, vem com o PortMaster) e
+  ponha os valores `Tot` em `BENCH_REF_1T` e `BENCH_REF_MT`. O `bench` passa a sugerir o `--cpu-limit`.
+* Valores só seus ficam em `profiles/<perfil>/local.conf` (fora do Git), com as mesmas variáveis do `profile.conf`:
+  `CPUS`, `RAM`, `CPU_LIMIT`, `BENCH_REF_*`, `BATTERY_*`.
+
 ### Testar um port
 
 Cada boot termina rodando o script indicado em `AUTORUN` no perfil, se ele existir. No muOS é

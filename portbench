@@ -5,7 +5,9 @@
 #   portbench overlay                         compila SDL KMSDRM + Mesa virgl + studio-pad
 #   portbench provision <perfil> <imagem> [tamanho]
 #                                             cria (ou atualiza) o disco build/<perfil>.qcow2
-#   portbench run <perfil> [--serial] [--no-audio] [--no-ssh]
+#   portbench run <perfil> [--serial] [--no-audio] [--no-ssh] [--cpus N] [--ram MB] [--cpu-limit P]
+#                                             --cpu-limit: % de um núcleo do PC para a VM inteira (0 = sem limite)
+#   portbench bench <perfil>                  mede a CPU da VM ligada (7-Zip) e compara com o aparelho
 #   portbench ssh <perfil> [comando]           abre um shell (ou roda um comando) na VM ligada
 #   portbench battery <perfil> [N|drain R|charge R|charger on|off|cutoff on|off]
 #                                             mostra ou muda a bateria virtual (N = carga em %)
@@ -30,6 +32,9 @@ load_profile() {
   [ -f "$PDIR/profile.conf" ] || die "perfil '$PROFILE' não existe (veja: portbench profiles)"
   # shellcheck source=/dev/null
   . "$PDIR/profile.conf"
+  # ajustes só seus (CPU, memória, bateria...), fora do Git: profiles/<perfil>/local.conf
+  # shellcheck source=/dev/null
+  [ -f "$PDIR/local.conf" ] && . "$PDIR/local.conf"
   DISK="$BUILD/$PROFILE.qcow2"
 }
 
@@ -87,14 +92,28 @@ case "$cmd" in
     [ -f "$KERNEL" ] || die "kernel não encontrado; rode: portbench kernel"
     MODE=gl; AUDIO=pipewire; NET="user,id=n0"
     [ -n "${SSH_HOST_PORT:-}" ] && NET="$NET,hostfwd=tcp:127.0.0.1:$SSH_HOST_PORT-:22"
-    for a in "$@"; do
-      case "$a" in
+    while [ $# -gt 0 ]; do
+      case "$1" in
         --serial) MODE=serial ;;
         --no-audio) AUDIO=none ;;
         --no-ssh) NET="user,id=n0" ;;
-        *) die "opção desconhecida: $a" ;;
+        --cpus) CPUS=${2:?--cpus N}; shift ;;
+        --ram) RAM=${2:?--ram MB}; shift ;;
+        --cpu-limit) CPU_LIMIT=${2:?--cpu-limit P}; shift ;;
+        *) die "opção desconhecida: $1" ;;
       esac
+      shift
     done
+    [[ "$CPUS" =~ ^[1-8]$ ]] || die "--cpus deve ser de 1 a 8"
+    [[ "$RAM" =~ ^[0-9]+$ ]] && [ "$RAM" -ge 256 ] || die "--ram em MB, no mínimo 256"
+    # Limite de CPU: cota do cgroup (systemd) sobre todo o QEMU. 100 = um núcleo do PC.
+    # Com N vCPUs ocupadas, cada uma recebe cerca de LIMITE/N; com uma só, ela pode usar até o limite inteiro.
+    LIMIT=()
+    if [ -n "${CPU_LIMIT:-}" ] && [ "${CPU_LIMIT}" != 0 ]; then
+      [[ "$CPU_LIMIT" =~ ^[0-9]+$ ]] || die "--cpu-limit em %, ex.: 150"
+      command -v systemd-run >/dev/null || die "--cpu-limit precisa do systemd-run"
+      LIMIT=(systemd-run --user --scope --quiet -p "CPUQuota=${CPU_LIMIT}%" --)
+    fi
     XRES=${RES%x*}; YRES=${RES#*x}
     if [ "$MODE" = serial ]; then
       VIDEO=(-device "virtio-gpu-pci,xres=$XRES,yres=$YRES" -nographic)
@@ -102,8 +121,9 @@ case "$cmd" in
       VIDEO=(-device "virtio-gpu-gl-pci,xres=$XRES,yres=$YRES" -display gtk,gl=on -serial mon:stdio)
     fi
     echo "portbench: $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
+    echo "portbench: $CPUS vCPU ($CPU), ${RAM} MB, limite de CPU: ${CPU_LIMIT:-0}% (0 = sem limite)"
     case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $PROFILE)" ;; esac
-    exec qemu-system-aarch64 \
+    exec "${LIMIT[@]}" qemu-system-aarch64 \
       -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
       -kernel "$KERNEL" \
       -append "root=/dev/vda$ROOT_PART rootfstype=$ROOT_FSTYPE rw console=ttyAMA0 $KERNEL_ARGS" \
@@ -144,6 +164,28 @@ case "$cmd" in
       echo "carga: $(cat $B/capacity)% ($(cat $B/status)) | tensão: $(( $(cat $B/voltage_now) / 1000 )) mV | carregador: $([ "$(cat $U/online)" = 1 ] && echo ligado || echo desligado)"
       . /opt/studio/battery.conf; echo "descarga: $DRAIN %/min | carga: $CHARGE %/min | desliga em 0%: $([ "$CUTOFF" = 1 ] && echo sim || echo não)"
       echo "muOS vê: $(cat /run/muos/battery/capacity 2>/dev/null || echo ?)%, carregando=$(cat /run/muos/battery/charging 2>/dev/null || echo ?)"'
+    ;;
+
+  bench)
+    load_profile "${1:-}"
+    Z=${BENCH_7Z:-/mnt/mmc/MUOS/PortMaster/7zzs.aarch64}
+    echo "7-Zip (MIPS) na VM, com 1 thread e com todos os núcleos dela; leva alguns minutos..."
+    OUT=$("$0" ssh "$PROFILE" "N=\$(nproc); echo \$N; cut -d' ' -f1 /proc/loadavg; $Z b -mmt1 -md22 2>&1 | awk '/^Tot:/{print \$4}'; $Z b -mmt\$N -md22 2>&1 | awk '/^Tot:/{print \$4}'") || die "falhou (VM ligada? $Z existe?)"
+    read -r CPUS LOAD ONE MANY <<<"$(echo $OUT)"
+    [[ "$MANY" =~ ^[0-9]+$ ]] || die "não consegui ler o resultado do 7-Zip: $OUT"
+    printf '%-12s %8s %8s\n' "" "1 thread" "$CPUS thr"
+    printf '%-12s %8s %8s\n' "VM" "$ONE" "$MANY"
+    if [ -n "${BENCH_REF_1T:-}" ] && [ -n "${BENCH_REF_MT:-}" ]; then
+      printf '%-12s %8s %8s\n' "aparelho" "$BENCH_REF_1T" "$BENCH_REF_MT"
+      printf '%-12s %7s%% %7s%%\n' "VM/aparelho" "$(( ONE * 100 / BENCH_REF_1T ))" "$(( MANY * 100 / BENCH_REF_MT ))"
+      cur=${CPU_LIMIT:-0}
+      [ "$cur" = 0 ] && cur=$(( $(nproc) * 100 ))
+      echo "sugestão para igualar os $CPUS threads: --cpu-limit $(( cur * BENCH_REF_MT / MANY ))  (meça de novo depois)"
+    else
+      echo "sem referência do aparelho no perfil: rode no aparelho '$Z b -mmt1 -md22' e '-mmt$CPUS'"
+      echo "e ponha os valores 'Tot' (3ª coluna) em BENCH_REF_1T e BENCH_REF_MT (profile.conf ou local.conf)"
+    fi
+    [ "${LOAD%%.*}" -ge 1 ] && echo "aviso: a VM já estava com carga $LOAD antes de medir; feche o port/autorun para medir"
     ;;
 
   power)
@@ -188,7 +230,7 @@ case "$cmd" in
     ;;
 
   help|-h|--help)
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
     ;;
 
   *)
