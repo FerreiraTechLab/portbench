@@ -64,6 +64,22 @@ for Roms" citam `mmcblk` direto.
   Corrigido no kernel da VM: `kernel/patches/virtio-gpu-primary-argb.patch`. O SDL do dArkOS fica intacto.
 * `video=Virtual-1:640x480@60` (no `portbench run`): sem ele, o modo da tela segue o tamanho da janela do QEMU.
 
+* **O Mesa do Debian vem sem GLES 1** (`-Dgles1=disabled`): até no llvmpipe, `eglCreateContext` com
+  `EGL_CONTEXT_CLIENT_VERSION=1` dá `EGL_BAD_ALLOC`. O `overlay/mesa.sh` compila o Mesa 25.0.7 com GLES 1
+  (só virgl e softpipe, sem LLVM) em `/opt/portbench-mesa`, e o glvnd (`50_mesa.json`) e o `libgbm` apontam
+  para ele. O Mesa do Debian continua instalado; o `50_mesa.json` original fica em `/usr/lib/portbench-orig`.
+
+## Interface nativa (EmulationStation)
+
+`portbench run darkos --frontend native`: o `launch.sh` prepara controle, bateria e rede e, no lugar do
+autoteste e do autorun, roda `systemctl start emulationstation` (`FRONTEND_START` no perfil).
+
+* O ES-fcamod desenha só em **GLES 1** (`glMatrixMode`, `glVertexPointer`...) e se liga só ao `libEGL.so`:
+  no aparelho, o `libMali.so` junta EGL e GLES. Um drop-in do systemd
+  (`emulationstation.service.d/portbench.conf`) pré-carrega o `libGLESv1_CM.so.1` só nesse serviço.
+* Os ports abertos pelo menu rodam como `ark`, com o ambiente do serviço, como no aparelho.
+* Mensagens `Device "wlan0" does not exist` vêm das informações de rede do ES e são inofensivas.
+
 ## Áudio
 
 * O dArkOS manda tudo para um `dmix` (`/home/ark/.asoundrc`; `/etc/asound.conf` é um link para ele).
@@ -92,4 +108,3 @@ for Roms" citam `mmcblk` direto.
 
 * Calibrar `BENCH_REF_1T`/`BENCH_REF_MT` e a curva da bateria no R36H.
 * Patch do virtio-snd para o `dmix` funcionar sem trocar o `asound.conf`.
-* Interface nativa (EmulationStation) como opção do perfil.

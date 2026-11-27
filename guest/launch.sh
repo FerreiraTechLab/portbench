@@ -80,7 +80,7 @@ if [ "${PORTBENCH_SELFTEST:-1}" = 1 ] && cd /opt/studio/bin 2>/dev/null; then
   if [ -x ./kmscube ]; then
     say "kmscube (Mesa+KMS sem SDL), 8 s..."
     timeout 8 ./kmscube >/dev/null 2>/tmp/kmscube.err
-    say "kmscube saiu com $? (124/143 = rodou até o tempo acabar)"
+    say "kmscube saiu com $? (0 com 'user interrupted', 124 ou 143 = rodou até o tempo acabar)"
     tail -n 5 /tmp/kmscube.err
   fi
   if [ -x ./testgles2 ]; then

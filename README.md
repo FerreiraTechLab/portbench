@@ -80,7 +80,8 @@ gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 
 ```bash
 ./portbench provision darkos dArkOS_RG351MP_trixie_11182026.img
-./portbench run darkos
+./portbench run darkos                      # autoteste e autorun do portbench
+./portbench run darkos --frontend native    # o EmulationStation do próprio dArkOS
 # PortMaster (instalador offline do próprio dArkOS, como o menu Tools faria):
 ./portbench ssh darkos 'cd /roms/tools && sudo -u ark -H bash ./Install.PortMaster.sh'
 ```

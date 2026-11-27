@@ -3,6 +3,7 @@
 #   * SDL 2.28.5 com backend KMSDRM (no lugar de SDLs compilados só para Mali)
 #   * Mesa (driver virtio_gpu / virgl) + libglvnd + dependências, no lugar do libmali
 #   * studio-pad (gamepad uinput) e kmscube/testgles2/testgamecontroller para diagnóstico
+#   * Mesa da mesma versão com GLES 1, em opt/portbench-mesa (overlay/mesa.sh)
 # Compila num container Debian 13 arm64 (glibc 2.41): roda em CFWs com glibc igual ou mais nova.
 # Emulado via qemu-user: de 20 a 40 min na primeira vez.
 #
@@ -26,4 +27,6 @@ rm -rf "$BUILD/overlay"
 mv "$WORK/overlay" "$BUILD/overlay"
 rm -rf "$WORK"
 
+# Mesa com GLES 1 em opt/portbench-mesa (o do Debian vem sem; o EmulationStation do dArkOS precisa)
+"$HERE/mesa.sh" "$BUILD"
 echo "OK: $BUILD/overlay — agora: portbench provision <perfil> <imagem>"
