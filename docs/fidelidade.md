@@ -20,12 +20,13 @@ Isso define o que um teste nele prova e o que não prova.
 |---|---|---|---|
 | Kernel | BSP antigo (4.9 no H700, 4.4 no RK3326) | 6.12 genérico | syscalls novas (`io_uring`, `statx`…) passam na VM e falham no aparelho |
 | GPU | Mali (blob ou Panfrost) | Mesa virgl na GPU do PC | bugs e limites de driver, precisão de shader e extensões diferem |
-| SDL | build do CFW (no muOS, só Mali e com patches) | 2.28.5 oficial com KMSDRM | patches do CFW (rotação, scaler) não estão presentes |
+| SDL | build do CFW (no muOS, só Mali e com patches) | muOS: 2.28.5 oficial com KMSDRM. dArkOS: o SDL do próprio CFW | no muOS, patches do CFW (rotação, scaler) não estão presentes |
+| Áudio | placa do aparelho | virtio-snd | dArkOS: o `dmix` não toca no virtio-snd; na VM a saída vai direto para a placa e dois programas não tocam ao mesmo tempo |
 | CPU | ARM real | ARM emulado (TCG) num PC x86 | **desempenho não representa o aparelho** |
 | Controle | gpio/adc do aparelho | teclado do PC via uinput | só os códigos de evento mudam; quem lê evdev cru (ex.: `muinput`) não reconhece |
 | Rede | Wi-Fi | NAT do QEMU (SLIRP) | conexões de entrada não chegam; NAT diferente de roteador real |
 | Interface | muX e outros frontends | não roda | testa-se o port, não o menu do CFW |
-| Bateria | PMIC do aparelho (axp2202 no H700) | `test_power` do kernel, guiado por `guest/battery.sh` | carga, tensão (pela curva do perfil) e carregador são simulados; consumo real não |
+| Bateria | PMIC do aparelho (axp2202 no H700, rk817 no RK3326) | `test_power` do kernel, guiado por `guest/battery.sh` | carga, tensão (pela curva do perfil) e carregador são simulados; consumo real não |
 | Botão de energia | tecla do PMIC | `gpio-keys` do QEMU, ligado ao nó que o CFW lê | suspender na VM não economiza nada: só exercita o caminho de suspender e voltar do CFW |
 
 ## O que ainda exige o aparelho

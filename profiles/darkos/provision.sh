@@ -86,6 +86,37 @@ EOF
   # 4. SSH: o OpenSSH do próprio dArkOS (a chave da bancada já está em /root/.ssh)
   ln -sfn /lib/systemd/system/ssh.service "$WANTS/ssh.service"
 
+  # 4b. áudio: o dArkOS manda tudo para um dmix. O dmix escreve no buffer da placa sem avançar o
+  #     appl_ptr, e o virtio-snd do kernel 6.x só envia ao QEMU o que o appl_ptr já cobriu: nada toca.
+  #     Na VM a saída padrão vai direto para a placa (sem mistura de dois programas ao mesmo tempo).
+  #     Originais em /opt/studio/orig. Ver docs/fidelidade.md.
+  local A F
+  mkdir -p "$MNT/opt/studio/orig"
+  # Na imagem, /etc/asound.conf é um link para /home/ark/.asoundrc: links são pulados (escrever
+  # neles mudaria o destino) e o backup é cópia do arquivo, nunca do link.
+  for A in home/ark/.asoundrc etc/asound.conf; do
+    F="$MNT/$A"
+    [ -f "$F" ] && [ ! -L "$F" ] || continue
+    T="$MNT/opt/studio/orig/$(echo "$A" | tr / _)"
+    grep -q portbench "$F" || cp "$F" "$T"
+    cat > "$F" <<'EOF'
+# portbench: saída direta na placa virtual (o dmix não toca no virtio-snd). Original em /opt/studio/orig.
+pcm.!default {
+	type plug
+	slave.pcm "hw:0,0"
+}
+pcm.dmixer {
+	type plug
+	slave.pcm "hw:0,0"
+}
+ctl.!default {
+	type hw
+	card 0
+}
+EOF
+  done
+  chown 1000:1000 "$MNT/home/ark/.asoundrc" 2>/dev/null || true
+
   # 5. aviso: scripts que citam mmcblk direto (no dArkOS só os de trocar a SD das ROMs)
   echo "== referências fixas a mmcblk (conhecidas: 'Switch to SD2/Main SD for Roms.sh'):"
   grep -rl 'mmcblk' "$MNT/usr/local/bin" "$MNT/opt/system" 2>/dev/null | sed "s|^$MNT||" || true

@@ -1,7 +1,7 @@
 # Perfil ArkOS (planejado)
 
-Perfil de **calibração**: o aparelho existe (R36H, RK3326), então dá para comparar a VM com o
-hardware real e confirmar que o método é confiável antes de confiar nos perfis sem aparelho.
+O R36H do autor roda dArkOS, então a calibração com aparelho real passou para o perfil `darkos`
+(ver `docs/darkos.md`). Este perfil continua planejado para o ArkOS original.
 
 Diferenças esperadas em relação ao muOS:
 

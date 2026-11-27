@@ -18,7 +18,7 @@ tentar emular o hardware de cada aparelho.
 | Perfil | Boot | Rede | Gráfico (SDL/GL) | Gamepad |
 |---|---|---|---|---|
 | `muos` (RG40XX-H, H700) | ✅ primeiro boot e reset de fábrica completos | ✅ DHCP, gateway e DNS (download ⏳) | ✅ SDL KMSDRM + GLES 3.2 (virgl) | ✅ SDL recebe botões, direcional, gatilhos e analógicos |
-| `arkos` (R36H, RK3326) | planejado (perfil de calibração com aparelho real) | | | |
+| `darkos` (RG351MP/R36, RK3326) | ✅ systemd; 1º boot (exFAT) feito no provision | ✅ NetworkManager, SSH na 2223 | ✅ SDL do próprio dArkOS + GL 4.3 (virgl); som pela placa direta | ✅ `GO-Super Gamepad` reconhecido pelo PortMaster |
 
 Leia [docs/fidelidade.md](docs/fidelidade.md) antes de confiar num resultado: o userland é o original,
 mas kernel, GPU e desempenho **não** são os do aparelho.
@@ -75,6 +75,18 @@ gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 * Teclas do gamepad: `/opt/studio/keymap.conf` dentro da VM (padrão em [guest/keymap.conf](guest/keymap.conf)).
 * Rodar `provision` de novo sobre um disco existente só atualiza os arquivos do portbench.
 * Para recomeçar do zero: apague `build/<perfil>.qcow2`.
+
+### dArkOS (RG351MP / R36S / R36H)
+
+```bash
+./portbench provision darkos dArkOS_RG351MP_trixie_11182026.img
+./portbench run darkos
+# PortMaster (instalador offline do próprio dArkOS, como o menu Tools faria):
+./portbench ssh darkos 'cd /roms/tools && sudo -u ark -H bash ./Install.PortMaster.sh'
+```
+
+Ports em `/roms/ports`; o autorun (`/roms/portbench-autorun.sh`) roda como `ark`, como o EmulationStation.
+Detalhes e limitações: [docs/darkos.md](docs/darkos.md).
 
 ### Desempenho (paridade parcial)
 
@@ -139,7 +151,7 @@ docs/                   achados por CFW e limites de fidelidade
 ## Novo perfil
 
 1. Monte a imagem (`losetup -fP`) e inspecione: partição raiz, init, glibc, backends do SDL, onde fica
-   o PortMaster, como a configuração é lida. Veja [docs/muos.md](docs/muos.md) como exemplo.
+   o PortMaster, como a configuração é lida. Veja [docs/muos.md](docs/muos.md) e [docs/darkos.md](docs/darkos.md) como exemplos.
 2. Copie `profiles/muos/` e ajuste `profile.conf`.
 3. Reescreva `profile_provision` em `provision.sh`: fazer o CFW montar os discos `vdaN`, achar o ponto
    onde ele abre a interface e colocar `/opt/studio/launch.sh` ali, e garantir um shell no serial.
