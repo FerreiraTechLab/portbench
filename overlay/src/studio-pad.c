@@ -129,6 +129,12 @@ static int parse_mapping(char *line, char *guid, size_t gl, char *name, size_t n
 		if (!strcmp(tok, "platform"))
 			continue;
 		memset(&t, 0, sizeof t);
+		/* meia-faixa no nome (ex.: ROCKNIX: "+lefty:+a1,-lefty:-a1"): guarda "lefty" e o lado */
+		int name_half = 0;
+		if (*tok == '+' || *tok == '-') {
+			name_half = *tok == '+' ? 1 : -1;
+			tok++;
+		}
 		snprintf(t.name, sizeof t.name, "%s", tok);
 		if (*v == '+') {
 			half = 1;
@@ -158,7 +164,7 @@ static int parse_mapping(char *line, char *guid, size_t gl, char *name, size_t n
 			t.idx = atoi(v + 1);
 			if (t.idx >= NAXCODES)
 				continue;
-			t.half = half;
+			t.half = half ? half : name_half;
 			t.invert = strchr(v, '~') != NULL;
 			if (t.idx + 1 > naxis)
 				naxis = t.idx + 1;
@@ -170,12 +176,20 @@ static int parse_mapping(char *line, char *guid, size_t gl, char *name, size_t n
 	return 0;
 }
 
-static int find_target(const char *n)
+/* dir: lado pedido no keymap (+1/-1, 0 = botão ou eixo inteiro). Entre meias-faixas do mesmo
+   nome, fica a do lado pedido. */
+static int find_target(const char *n, int dir)
 {
-	for (int i = 0; i < ntg; i++)
-		if (!strcmp(tg[i].name, n))
+	int any = -1;
+	for (int i = 0; i < ntg; i++) {
+		if (strcmp(tg[i].name, n))
+			continue;
+		if (tg[i].type != T_AXIS || !tg[i].half || !dir || tg[i].half == dir)
 			return i;
-	return -1;
+		if (any < 0)
+			any = i;
+	}
+	return any;
 }
 
 static int key_code(const char *n)
@@ -212,7 +226,7 @@ static void load_keymap(const char *path)
 			fprintf(stderr, "studio-pad: tecla desconhecida '%s'\n", kn);
 			continue;
 		}
-		if ((t = find_target(tn)) < 0) {
+		if ((t = find_target(tn, dir)) < 0) {
 			fprintf(stderr, "studio-pad: '%s' não existe no mapeamento do aparelho (ignorado)\n", tn);
 			continue;
 		}

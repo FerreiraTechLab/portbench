@@ -7,6 +7,7 @@
 #                                             cria (ou atualiza) o disco build/<perfil>.qcow2
 #   portbench run <perfil> [--serial] [--no-audio|--audio B] [--no-ssh] [--cpus N] [--ram MB] [--cpu-limit P]
 #                                             [--frontend native]: abre a interface do próprio CFW
+#                                             [--debug-shell]: shell de root em build/<perfil>.dbg, sem rede
 #                                             --cpu-limit: % de um núcleo do PC para a VM inteira (0 = sem limite)
 #   portbench bench <perfil>                  mede a CPU da VM ligada (7-Zip) e compara com o aparelho
 #   portbench ssh <perfil> [comando]           abre um shell (ou roda um comando) na VM ligada
@@ -103,6 +104,7 @@ case "$cmd" in
         --ram) RAM=${2:?--ram MB}; shift ;;
         --cpu-limit) CPU_LIMIT=${2:?--cpu-limit P}; shift ;;
         --frontend) FRONTEND=${2:?--frontend studio|native}; shift ;;
+        --debug-shell) DEBUG_SHELL=1 ;;
         *) die "opção desconhecida: $1" ;;
       esac
       shift
@@ -125,19 +127,50 @@ case "$cmd" in
               KERNEL_ARGS="$KERNEL_ARGS portbench.frontend=native" ;;
       *) die "--frontend deve ser studio ou native" ;;
     esac
-    VIDEO_ARG="video=Virtual-1:${RES}@60 "   # modo fixo: sem isto a tela do convidado segue o tamanho da janela
+    # tela: tipo do conector no kernel (kernel/patches/virtio-gpu-connector-type.patch) e modo fixo no
+    # nome dele. Ex.: ROCKNIX: DSI-1, como o painel do aparelho.
+    [ -n "${DRM_CONNECTOR_TYPE:-}" ] && KERNEL_ARGS="$KERNEL_ARGS virtio_gpu.connector_type=$DRM_CONNECTOR_TYPE"
+    VIDEO_ARG="video=${DRM_CONNECTOR:-Virtual-1}:${RES}@60 "   # modo fixo: sem isto a tela do convidado segue o tamanho da janela
     if [ "$MODE" = serial ]; then
       VIDEO=(-device "virtio-gpu-pci,xres=$XRES,yres=$YRES" -nographic)
     else
       VIDEO=(-device "virtio-gpu-gl-pci,xres=$XRES,yres=$YRES" -display gtk,gl=on -serial mon:stdio)
     fi
+    # raiz: root=/dev/vdaN por padrão; o perfil pode trocar (ex.: ROCKNIX: boot=LABEL=... disk=LABEL=...)
+    ROOT_ARGS=${ROOT_ARGS:-root=/dev/vda$ROOT_PART rootfstype=$ROOT_FSTYPE rw}
+    EXTRA=()
+    if [ -n "${INITRD:-}" ]; then
+      INITRD_FILE="$BUILD/$INITRD"
+      [ -f "$INITRD_FILE" ] || die "falta $INITRD_FILE; rode: portbench provision $PROFILE <imagem>"
+      EXTRA+=(-initrd "$INITRD_FILE")
+    fi
+    # identidade pelo device tree (o ROCKNIX reconhece o aparelho pelo model): o dtb da máquina virt,
+    # gerado com a mesma CPU e memória desta execução, com o model do aparelho
+    if [ -n "${DT_MODEL:-}" ]; then
+      DTB="$BUILD/$PROFILE.dtb"
+      qemu-system-aarch64 -M "virt,dumpdtb=$DTB.virt" -cpu "$CPU" -smp "$CPUS" -m "$RAM" -nographic >/dev/null 2>&1 \
+        || die "não consegui gerar o dtb da máquina virt"
+      python3 -I "$ROOT/lib/dtb-model.py" "$DTB.virt" "$DTB" model="$DT_MODEL" || die "não consegui ajustar o dtb"
+      rm -f "$DTB.virt"
+      EXTRA+=(-dtb "$DTB")
+    fi
+    # shell de root sem rede, para depurar o boot (systemd): console virtio num socket local
+    if [ -n "${DEBUG_SHELL:-}" ]; then
+      rm -f "$BUILD/$PROFILE.dbg"
+      EXTRA+=(-device virtio-serial-pci -chardev "socket,id=dbg,path=$BUILD/$PROFILE.dbg,server=on,wait=off"
+              -device virtconsole,chardev=dbg)
+      KERNEL_ARGS="$KERNEL_ARGS systemd.debug_shell=hvc0"
+    fi
+    TP=""
+    [ -n "${BATTERY_NAME:-}" ] && TP="$TP test_power.battery_name=$BATTERY_NAME"
+    [ -n "${CHARGER_NAME:-}" ] && TP="$TP test_power.usb_name=$CHARGER_NAME"
     echo "portbench: $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
     echo "portbench: $CPUS vCPU ($CPU), ${RAM} MB, limite de CPU: ${CPU_LIMIT:-0}% (0 = sem limite)"
     case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $PROFILE)" ;; esac
     exec "${LIMIT[@]}" qemu-system-aarch64 \
       -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
       -kernel "$KERNEL" \
-      -append "root=/dev/vda$ROOT_PART rootfstype=$ROOT_FSTYPE rw console=ttyAMA0 $VIDEO_ARG$KERNEL_ARGS${BATTERY_NAME:+ test_power.battery_name=$BATTERY_NAME}" \
+      -append "$ROOT_ARGS console=ttyAMA0 $VIDEO_ARG$KERNEL_ARGS$TP" "${EXTRA[@]}" \
       -drive "file=$DISK,if=virtio,format=qcow2" \
       -netdev "$NET" -device virtio-net-pci,netdev=n0 \
       "${VIDEO[@]}" \
@@ -171,7 +204,7 @@ case "$cmd" in
          "${SSH[@]}" "mkdir -p /run/portbench; echo $1 > /run/portbench/battery.set" ;;
     esac
     [ -z "${1:-}" ] || sleep 6   # um ciclo do battery.sh
-    "${SSH[@]}" "B=/sys/class/power_supply/${BATTERY_NAME:-test_battery}; U=/sys/class/power_supply/test_usb"'
+    "${SSH[@]}" "B=/sys/class/power_supply/${BATTERY_NAME:-test_battery}; U=/sys/class/power_supply/${CHARGER_NAME:-test_usb}"'
       echo "carga: $(cat $B/capacity)% ($(cat $B/status)) | tensão: $(( $(cat $B/voltage_now) / 1000 )) mV | carregador: $([ "$(cat $U/online)" = 1 ] && echo ligado || echo desligado)"
       . /opt/studio/battery.conf; echo "descarga: $DRAIN %/min | carga: $CHARGE %/min | desliga em 0%: $([ "$CUTOFF" = 1 ] && echo sim || echo não)"
       '"${BATTERY_VIEW:-}"

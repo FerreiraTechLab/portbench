@@ -46,7 +46,9 @@ partprobe "$NBD" 2>/dev/null || true; sleep 1
 
 mkdir -p "$MNT"
 mount "${NBD}p$ROOT_PART" "$MNT"
-S="$MNT/opt/studio"
+# onde os arquivos do portbench ficam na partição provisionada (ROCKNIX: /storage/.portbench/opt/studio,
+# que um overlay no boot mostra como /opt/studio)
+S="$MNT${STUDIO_HOST:-/opt/studio}"
 mkdir -p "$S/bin"
 
 # ---------- arquivos comuns da VM ----------
@@ -71,6 +73,7 @@ PAD_BYPATH="${PAD_BYPATH:-}"
 AUTORUN="$AUTORUN"
 AUTORUN_USER="${AUTORUN_USER:-}"
 AUTORUN_ENV="${AUTORUN_ENV:-}"
+PORTBENCH_SELFTEST="${SELFTEST:-1}"
 SSH_START="${SSH_START:-}"
 POWER_EVENT_NODE="${POWER_EVENT_NODE:-}"
 POWER_RESTART="${POWER_RESTART:-}"
@@ -79,12 +82,13 @@ EOF
 
 # ---------- SSH: só a chave da bancada (build/ssh) entra na VM ----------
 if [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$BUILD/ssh/id_portbench.pub" ]; then
-  install -d -m 700 "$MNT/root" "$MNT/root/.ssh"
-  AK="$MNT/root/.ssh/authorized_keys"
+  H="$MNT${ROOT_HOME_HOST-/root}"     # home do root na partição (ROCKNIX: a própria STORAGE)
+  install -d -m 700 "$H" "$H/.ssh"
+  AK="$H/.ssh/authorized_keys"
   touch "$AK"
   grep -qxF "$(cat "$BUILD/ssh/id_portbench.pub")" "$AK" || cat "$BUILD/ssh/id_portbench.pub" >> "$AK"
   chmod 600 "$AK"
-  chown -R 0:0 "$MNT/root/.ssh"
+  chown -R 0:0 "$H/.ssh"
 fi
 
 # ---------- parte específica do CFW ----------

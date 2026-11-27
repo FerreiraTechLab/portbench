@@ -1,0 +1,26 @@
+--- a/drivers/gpu/drm/virtio/virtgpu_display.c
++++ b/drivers/gpu/drm/virtio/virtgpu_display.c
+@@ -35,6 +35,14 @@
+ 
+ #include "virtgpu_drv.h"
+ 
++/*
++ * portbench: tipo do conector (DRM_MODE_CONNECTOR_*). Alguns CFWs acham a tela pelo nome do conector
++ * (o ROCKNIX procura DSI/eDP/HDMI/DP em /sys/class/drm). Ex.: virtio_gpu.connector_type=16 -> DSI-1.
++ */
++static int virtio_gpu_connector_type = DRM_MODE_CONNECTOR_VIRTUAL;
++MODULE_PARM_DESC(connector_type, "DRM connector type (default 15 = Virtual; 16 = DSI)");
++module_param_named(connector_type, virtio_gpu_connector_type, int, 0400);
++
+ #define XRES_MIN    32
+ #define YRES_MIN    32
+ 
+@@ -276,7 +284,7 @@
+ 	drm_crtc_helper_add(crtc, &virtio_gpu_crtc_helper_funcs);
+ 
+ 	drm_connector_init(dev, connector, &virtio_gpu_connector_funcs,
+-			   DRM_MODE_CONNECTOR_VIRTUAL);
++			   virtio_gpu_connector_type);
+ 	drm_connector_helper_add(connector, &virtio_gpu_conn_helper_funcs);
+ 	if (vgdev->has_edid)
+ 		drm_connector_attach_edid_property(connector);
