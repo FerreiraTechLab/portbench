@@ -74,6 +74,7 @@ AUTORUN_ENV="${AUTORUN_ENV:-}"
 SSH_START="${SSH_START:-}"
 POWER_EVENT_NODE="${POWER_EVENT_NODE:-}"
 POWER_RESTART="${POWER_RESTART:-}"
+FRONTEND_START="${FRONTEND_START:-}"
 EOF
 
 # ---------- SSH: só a chave da bancada (build/ssh) entra na VM ----------

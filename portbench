@@ -6,6 +6,7 @@
 #   portbench provision <perfil> <imagem> [tamanho]
 #                                             cria (ou atualiza) o disco build/<perfil>.qcow2
 #   portbench run <perfil> [--serial] [--no-audio|--audio B] [--no-ssh] [--cpus N] [--ram MB] [--cpu-limit P]
+#                                             [--frontend native]: abre a interface do próprio CFW
 #                                             --cpu-limit: % de um núcleo do PC para a VM inteira (0 = sem limite)
 #   portbench bench <perfil>                  mede a CPU da VM ligada (7-Zip) e compara com o aparelho
 #   portbench ssh <perfil> [comando]           abre um shell (ou roda um comando) na VM ligada
@@ -101,6 +102,7 @@ case "$cmd" in
         --cpus) CPUS=${2:?--cpus N}; shift ;;
         --ram) RAM=${2:?--ram MB}; shift ;;
         --cpu-limit) CPU_LIMIT=${2:?--cpu-limit P}; shift ;;
+        --frontend) FRONTEND=${2:?--frontend studio|native}; shift ;;
         *) die "opção desconhecida: $1" ;;
       esac
       shift
@@ -116,6 +118,13 @@ case "$cmd" in
       LIMIT=(systemd-run --user --scope --quiet -p "CPUQuota=${CPU_LIMIT}%" --)
     fi
     XRES=${RES%x*}; YRES=${RES#*x}
+    # interface: studio (launch.sh, autoteste e autorun) ou native (a interface do próprio CFW)
+    case "${FRONTEND:-studio}" in
+      studio) ;;
+      native) [ -n "${FRONTEND_START:-}" ] || die "o perfil $PROFILE não define FRONTEND_START"
+              KERNEL_ARGS="$KERNEL_ARGS portbench.frontend=native" ;;
+      *) die "--frontend deve ser studio ou native" ;;
+    esac
     VIDEO_ARG="video=Virtual-1:${RES}@60 "   # modo fixo: sem isto a tela do convidado segue o tamanho da janela
     if [ "$MODE" = serial ]; then
       VIDEO=(-device "virtio-gpu-pci,xres=$XRES,yres=$YRES" -nographic)

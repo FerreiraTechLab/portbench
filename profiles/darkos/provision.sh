@@ -154,5 +154,25 @@ profile_overlay() {
     case "$n" in libSDL2*) continue ;; esac
     [ -e "$L/$n" ] || [ -L "$L/$n" ] || cp -a --no-preserve=ownership "$f" "$L/$n"
   done
+  # Mesa com GLES 1 (overlay/mesa.sh): o Mesa do Debian vem sem GLES 1, e o EmulationStation do dArkOS
+  # só desenha em GLES 1. O glvnd passa a usar /opt/portbench-mesa; o Mesa do Debian fica instalado.
+  local PM=/opt/portbench-mesa J="$MNT/usr/share/glvnd/egl_vendor.d/50_mesa.json"
+  if [ -d "$OVL$PM" ]; then
+    rm -rf "${MNT:?}$PM"; cp -a --no-preserve=ownership "$OVL$PM" "$MNT$PM"
+    [ -e "$O/50_mesa.json" ] || cp "$J" "$O/50_mesa.json"
+    printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s/lib/libEGL_mesa.so.0"}}\n' "$PM" > "$J"
+    for n in libgbm.so.1 libmali-bifrost-g31-rxp0-gbm.so; do ln -sfn "$PM/lib/libgbm.so.1" "$L/$n"; done
+    echo "   GL: Mesa com GLES 1 em $PM (glvnd e gbm apontam para ele)"
+  else
+    echo "   AVISO: sem $PM no overlay (rode: overlay/mesa.sh build); o EmulationStation não vai abrir"
+  fi
+  # o ES liga só ao libEGL.so e espera as funções de GLES 1 nele (no aparelho, o libMali.so junta tudo)
+  mkdir -p "$MNT/etc/systemd/system/emulationstation.service.d"
+  cat > "$MNT/etc/systemd/system/emulationstation.service.d/portbench.conf" <<'EOF'
+# portbench: no aparelho o libMali.so junta EGL e GLES; o ES liga só ao libEGL.so e usa GLES 1.
+# Com o Mesa (glvnd), as funções de GLES 1 ficam no libGLESv1_CM.
+[Service]
+Environment=LD_PRELOAD=libGLESv1_CM.so.1
+EOF
   echo "   GL: Mesa (virgl) no lugar do libMali; originais em /usr/lib/portbench-orig"
 }

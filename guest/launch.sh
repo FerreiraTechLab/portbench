@@ -66,6 +66,14 @@ if [ -n "${POWER_EVENT_NODE:-}" ]; then
 fi
 say "input:"; grep '^N:' /proc/bus/input/devices
 
+# ---- interface do próprio CFW (portbench run --frontend native) ----
+if grep -qw 'portbench.frontend=native' /proc/cmdline && [ -n "${FRONTEND_START:-}" ]; then
+  say "interface nativa: $FRONTEND_START"
+  sh -c "$FRONTEND_START"
+  say "================================================"
+  exit 0
+fi
+
 # ---- gráfico ----
 say "dri: $(ls /dev/dri 2>&1 | tr '\n' ' ')"
 if [ "${PORTBENCH_SELFTEST:-1}" = 1 ] && cd /opt/studio/bin 2>/dev/null; then
