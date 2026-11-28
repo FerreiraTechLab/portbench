@@ -121,6 +121,21 @@ elif [ -d "$OVL" ]; then
       rm -f "$dst"
     fi
     ln -sfn "$GL/$n" "$dst"
+    # O ldconfig refaz o link <SONAME> para o arquivo real que achar em /usr/lib com aquele SONAME. O muOS roda
+    # um no reset de fábrica (factory.sh), e o SDL do Mali (sem KMSDRM, procura /dev/ion) voltava sozinho.
+    # Por isso o arquivo real versionado do original (ex.: libSDL2-2.0.so.0.2800.5) também sai de /usr/lib,
+    # e os outros links para ele (ex.: libSDL2.so) passam a apontar para o overlay.
+    t=$(readlink "$MNT/usr/lib/portbench-orig/$n" 2>/dev/null || true)
+    case "$t" in
+      "$n".*)
+        if [ -f "$MNT/usr/lib/$t" ] && [ ! -L "$MNT/usr/lib/$t" ]; then
+          mv "$MNT/usr/lib/$t" "$MNT/usr/lib/portbench-orig/$t"
+        fi
+        for l in "$MNT"/usr/lib/*; do
+          if [ -L "$l" ] && [ "$(readlink "$l")" = "$t" ]; then ln -sfn "$GL/$n" "$l"; fi
+        done
+        ;;
+    esac
   done
   # libstdc++: fica a mais nova (Mesa/LLVM e a Love dividem a mesma)
   glibcxx() { strings "$1" 2>/dev/null | grep -o 'GLIBCXX_3\.4\.[0-9]*' | sort -uV | tail -n 1; }

@@ -72,6 +72,7 @@ PORTBENCH/
 gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 ./portbench provision muos MustardOS_RG40XX-H_2606.0_ANDROMEDA.img
 ./portbench run muos               # janela 640x480; logs e shell ficam no terminal
+./portbench run muos --frontend native   # o menu do próprio muOS (muX) no lugar do autoteste
 
 ./portbench snapshot muos instalado    # guarda o estado depois do 1º boot
 ./portbench restore muos instalado     # volta para ele quando quiser
@@ -161,7 +162,8 @@ build/Image-virt                 kernel genérico, tudo embutido (kernel/virt.co
 * **Gamepad:** o `studio-pad` lê a linha do controle do aparelho no gamecontrollerdb do próprio CFW e
   cria um dispositivo uinput com o mesmo nome, bus, vendor, product e version. O SDL aplica o
   mapeamento original do CFW.
-* **Interface do CFW:** não roda. No ponto em que o CFW a abriria, roda `guest/launch.sh`.
+* **Interface do CFW:** no ponto em que o CFW a abriria, roda `guest/launch.sh` (autoteste e autorun). Com
+  `--frontend native`, o `launch.sh` abre a interface do próprio CFW no fim (muOS: o muX; dArkOS: o EmulationStation).
 
 ## Estrutura
 

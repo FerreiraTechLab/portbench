@@ -47,8 +47,20 @@ Explicam por que cada passo de `profiles/muos/provision.sh` existe.
 * **O BusyBox init só abre as linhas `respawn` depois que todos os `sysinit` terminam.** Se o boot do muOS
   travar, um shell em `respawn` nunca aparece. Por isso o shell do serial entra como `sysinit` em
   segundo plano, antes do sysinit do muOS.
-* `FRONTEND start` sobe o muX, que usa o display do Allwinner (`/dev/disp`). Na VM essa linha vira
-  `/opt/studio/launch.sh &`; o resto do `S99muos.sh` roda original.
+* `FRONTEND start` sobe o muX (`mux/frontend.sh` → `muxfrontend`). Na VM essa linha vira
+  `/opt/studio/launch.sh &`; o resto do `S99muos.sh` roda original. Com `portbench run muos --frontend native`,
+  o `launch.sh` chama o `FRONTEND start` original no fim (`FRONTEND_START` no perfil).
+* O muX desenha pelo **SDL**: com o SDL do Mali ele abre `/dev/fb0` e `/dev/ion` (alocador do Allwinner) e sai
+  com código 1, sem mensagem; com o SDL KMSDRM do overlay, usa `/dev/dri/card0` e o Mesa (virgl) e funciona.
+
+## O reset de fábrica roda `ldconfig`
+
+`system/factory.sh` roda `ldconfig -v`. O `ldconfig` refaz o link `libSDL2-2.0.so.0` para o arquivo real com
+esse SONAME que achar em `/usr/lib`: o `libSDL2-2.0.so.0.2800.5` do Mali. Como o `provision` roda antes do
+1º boot, a troca do SDL era desfeita no reset, e o muX e os ports caíam no SDL do Mali (os autotestes do
+`launch.sh` não percebiam). Por isso o `provision` tira também o arquivo real versionado de `/usr/lib`
+(fica em `/usr/lib/portbench-orig/`) e aponta `libSDL2.so` para o overlay. Os links de GL não sofrem isso:
+o arquivo real deles é o `libmali.so`, com outro SONAME.
 
 ## Configuração do aparelho
 
