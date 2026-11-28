@@ -70,14 +70,30 @@ qmp() {
   python3 -I - "$(QMP)" "$1" <<'PY'
 import json, socket, sys
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw")
-f.readline()
-for cmd in ("qmp_capabilities", sys.argv[2]):
-    f.write(json.dumps({"execute": cmd}) + "\n"); f.flush()
-    while True:
-        r = json.loads(f.readline())
-        if "return" in r or "error" in r: break
-    if "error" in r: sys.exit(r["error"].get("desc", "erro QMP"))
+try:
+    f.readline()
+    for cmd in ("qmp_capabilities", sys.argv[2]):
+        f.write(json.dumps({"execute": cmd}) + "\n"); f.flush()
+        while True:
+            r = json.loads(f.readline())
+            if "return" in r or "error" in r: break
+        if "error" in r: sys.exit(r["error"].get("desc", "erro QMP"))
+except (ConnectionResetError, BrokenPipeError, json.JSONDecodeError):
+    # 'quit': o QEMU pode fechar a conexão antes de responder; é o que se queria
+    if sys.argv[2] != "quit": raise
 PY
+}
+
+# true quando o QEMU deste perfil já saiu
+vm_off() { ! pgrep -f -- "-qmp unix:$(QMP)" >/dev/null; }
+
+# Manda o HALT_CMD do perfil pela rede, sem checar a chave da VM: só aqui, porque mandar um poweroff não
+# expõe segredo nenhum (na autenticação por chave, a privada não sai do PC) e a chave da VM pode ter sido
+# regenerada depois de um desligamento forçado. O comando roda solto na VM; sucesso = foi entregue.
+halt_ssh() {
+  ssh -i "$SSH_KEY" -p "$SSH_HOST_PORT" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    root@127.0.0.1 "($HALT_CMD) >/dev/null 2>&1 &" 2>/dev/null
 }
 
 need_disk() {
@@ -299,12 +315,34 @@ case "$cmd" in
 
   stop)
     load_profile "${1:-}"
-    [ -S "$(QMP)" ] || die "VM $PROFILE não está ligada"
-    if [ -n "${HALT_CMD:-}" ] && "$0" ssh "$PROFILE" "($HALT_CMD) >/dev/null 2>&1 &" 2>/dev/null; then
-      echo "desligando pelo CFW..."
-      for _ in $(seq 1 60); do [ -S "$(QMP)" ] && pgrep -f -- "-qmp unix:$(QMP)" >/dev/null || { echo "desligada"; exit 0; }; sleep 1; done
+    [ -S "$(QMP)" ] && ! vm_off || die "VM $PROFILE não está ligada"
+    sent=0
+    if [ -n "${HALT_CMD:-}" ] && [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$SSH_KEY" ]; then
+      # 1. SSH, algumas vezes: a VM pode estar subindo ou com a rede reiniciando
+      for t in 1 2 3; do
+        halt_ssh && { sent=1; break; }
+        echo "o SSH não respondeu (tentativa $t de 3)"
+        if [ "$t" -lt 3 ]; then sleep 5; fi
+      done
+      # 2. botão de energia: acorda um CFW suspenso (muOS) ou já desliga (CFWs com systemd)
+      if [ "$sent" = 0 ]; then
+        echo "apertando o botão de energia (acorda o CFW se estiver suspenso) e tentando de novo por até 60 s..."
+        qmp system_powerdown || true
+        for i in $(seq 1 60); do
+          vm_off && { echo "desligada (pelo botão de energia)"; exit 0; }
+          if [ $((i % 5)) -eq 0 ] && halt_ssh; then sent=1; break; fi
+          sleep 1
+        done
+      fi
+      # 3. comando entregue: espera o CFW desligar sozinho
+      if [ "$sent" = 1 ]; then
+        echo "desligando pelo CFW..."
+        for _ in $(seq 1 60); do vm_off && { echo "desligada"; exit 0; }; sleep 1; done
+        echo "o CFW recebeu o comando mas não desligou em 60 s"
+      fi
     fi
-    echo "o CFW não desligou; encerrando o QEMU (como tirar a bateria)"
+    vm_off && { echo "desligada"; exit 0; }
+    echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: qemu-img check $DISK"
     qmp quit || true
     ;;
 
