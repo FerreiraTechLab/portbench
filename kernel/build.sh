@@ -9,14 +9,17 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 BUILD=${1:?informe a pasta build}
-VER=${KERNEL_VERSION:-6.12}
-SRC="$BUILD/linux-$VER"
+# 6.12 LTS com as correções: o 6.12.0 original não compila com GCC 15+ (Fedora atual)
+VER=${KERNEL_VERSION:-6.12.119}
+WORK=${KERNEL_WORK:-$BUILD}     # onde fica a fonte (grande); só o Image-virt vai para <pasta-build>
+SRC="$WORK/linux-$VER"
 
 command -v aarch64-linux-gnu-gcc >/dev/null || { echo "falta o aarch64-linux-gnu-gcc (veja o cabeçalho deste script)"; exit 1; }
 
 if [ ! -d "$SRC" ]; then
-  curl -L -o "$BUILD/linux-$VER.tar.xz" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$VER.tar.xz"
-  tar -C "$BUILD" -xf "$BUILD/linux-$VER.tar.xz"
+  curl -fL -o "$WORK/linux-$VER.tar.xz" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$VER.tar.xz"
+  tar -C "$WORK" -xf "$WORK/linux-$VER.tar.xz"
+  rm -f "$WORK/linux-$VER.tar.xz"
 fi
 cd "$SRC"
 

@@ -20,11 +20,16 @@ OVL="$BUILD/overlay"
 NBD=${NBD:-/dev/nbd0}
 MNT=/mnt/portbench-$PROFILE
 
+# Caminho da imagem relativo à pasta do disco: o projeto pode morar num pendrive montado em lugares
+# diferentes em cada PC (/run/media/<usuário>/...) e o disco continua achando a imagem.
+BACKING=$(realpath --relative-to="$(dirname "$DISK")" "$IMG")
 if [ -e "$DISK" ]; then
   NEW=0; echo "== $DISK já existe: atualizando os arquivos do portbench"
+  # discos antigos guardavam o caminho absoluto; -u só reescreve o cabeçalho (rápido, sem copiar dados)
+  qemu-img rebase -u -F raw -b "$BACKING" "$DISK"
 else
   NEW=1; echo "== criando $DISK ($SIZE) sobre $(basename "$IMG")"
-  qemu-img create -q -f qcow2 -b "$IMG" -F raw "$DISK"
+  qemu-img create -q -f qcow2 -b "$BACKING" -F raw "$DISK"
   qemu-img resize -q "$DISK" "$SIZE"
 fi
 

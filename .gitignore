@@ -2,6 +2,7 @@
 build/
 
 # imagens de firmware nunca entram no repositório (binários de terceiros)
+imagens/
 *.img
 *.img.gz
 *.img.xz

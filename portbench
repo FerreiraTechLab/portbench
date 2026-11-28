@@ -1,6 +1,8 @@
 #!/bin/bash
 # portbench — bancada para testar ports do PortMaster em CFWs reais, numa VM ARM64 (QEMU).
 #
+#   portbench setup [--build]                 instala as dependências do Fedora (--build: também as de compilar)
+#   portbench data                            mostra onde estão os dados (pendrive PORTBENCH) e o espaço
 #   portbench kernel                          compila o kernel genérico da VM
 #   portbench overlay                         compila SDL KMSDRM + Mesa virgl + studio-pad
 #   portbench provision <perfil> <imagem> [tamanho]
@@ -22,8 +24,21 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-BUILD="$ROOT/build"
-mkdir -p "$BUILD"
+# Dados ("o cartucho"): kernel compilado, overlay, discos das VMs e imagens. O repositório é só o console.
+#   1. PORTBENCH_DATA, se definido
+#   2. um pendrive/HD montado com o rótulo PORTBENCH (sudo mkfs.ext4 -L PORTBENCH /dev/sdX)
+#   3. o próprio repositório
+# Ficam em <dados>/build (o que o portbench gera) e <dados>/imagens (as .img oficiais).
+if [ -n "${PORTBENCH_DATA:-}" ]; then
+  DATA=$PORTBENCH_DATA
+else
+  DATA=$(findmnt -n -o TARGET -S LABEL=PORTBENCH 2>/dev/null | head -n 1)
+  DATA=${DATA:-$ROOT}
+fi
+BUILD="$DATA/build"
+mkdir -p "$BUILD" "$DATA/imagens"
+# rascunho grande e descartável (fonte do kernel), no disco do PC e não no cartucho
+CACHE=${PORTBENCH_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/portbench}
 
 die() { echo "portbench: $*" >&2; exit 1; }
 
@@ -65,16 +80,59 @@ for cmd in ("qmp_capabilities", sys.argv[2]):
 PY
 }
 
-need_disk() { [ -f "$DISK" ] || die "disco $DISK não existe; rode: portbench provision $PROFILE <imagem>"; }
+need_disk() {
+  [ -f "$DISK" ] || die "disco $DISK não existe; rode: portbench provision $PROFILE <imagem>"
+  # o disco é copy-on-write sobre a imagem original: sem ela, nada liga
+  local b
+  b=$(qemu-img info --output=json "$DISK" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("backing-filename",""))')
+  [ -z "$b" ] && return 0
+  case "$b" in /*) ;; *) b="$(dirname "$DISK")/$b" ;; esac
+  [ -f "$b" ] || die "o disco $DISK depende de $b, que não existe.
+  Ponha a imagem de volta, ou rode de novo: portbench provision $PROFILE <imagem.img>
+  (o provision grava o novo caminho, relativo; os dados do disco não mudam)"
+}
 
 cmd=${1:-help}; shift || true
 case "$cmd" in
+  setup)
+    # Para cada PC novo. O kernel e o overlay compilados (build/) servem em qualquer PC: só quem compila
+    # precisa do --build.
+    PKGS=(qemu-img gdisk lzop e2fsprogs util-linux python3 openssh-clients        # provision
+          qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer            # run
+          qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire)
+    case "${1:-}" in
+      "") ;;
+      --build) PKGS+=(git curl tar xz gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex perl
+                      openssl-devel elfutils-libelf-devel podman qemu-user-static) ;;
+      *) die "uso: portbench setup [--build]" ;;
+    esac
+    command -v dnf >/dev/null || die "o setup é para Fedora (dnf); veja os pacotes no README"
+    sudo dnf install -y "${PKGS[@]}"
+    if [ "${1:-}" = --build ]; then
+      # podman --platform linux/arm64 precisa do binfmt do qemu-user registrado
+      sudo systemctl restart systemd-binfmt || true
+    fi
+    echo "OK: dependências instaladas"
+    [ -e "$BUILD/Image-virt" ] || echo "falta o kernel em $BUILD: rode portbench kernel (precisa do setup --build)"
+    [ -e "$BUILD/overlay" ] || echo "falta o overlay em $BUILD: rode portbench overlay (precisa do setup --build)"
+    ;;
+
   kernel)
-    exec "$ROOT/kernel/build.sh" "$BUILD"
+    echo "portbench: fonte em $CACHE; o kernel pronto vai para $BUILD"
+    mkdir -p "$CACHE"
+    KERNEL_WORK="$CACHE" exec "$ROOT/kernel/build.sh" "$BUILD"
     ;;
 
   overlay)
+    echo "portbench: overlay vai para $BUILD"
     exec "$ROOT/overlay/build.sh" "$BUILD"
+    ;;
+
+  data)
+    echo "dados: $DATA"
+    [ "$DATA" = "$ROOT" ] && echo "  (sem pendrive com rótulo PORTBENCH montado nem PORTBENCH_DATA: usando o repositório)"
+    df -h "$DATA" | tail -n 1 | awk '{print "  livre: " $4 " de " $2}'
+    du -sh "$BUILD"/* "$DATA"/imagens/* 2>/dev/null | sed 's/^/  /' || true   # vazio não é erro
     ;;
 
   provision)
@@ -229,7 +287,9 @@ case "$cmd" in
       echo "sem referência do aparelho no perfil: rode no aparelho '$Z b -mmt1 -md22' e '-mmt$CPUS'"
       echo "e ponha os valores 'Tot' (3ª coluna) em BENCH_REF_1T e BENCH_REF_MT (profile.conf ou local.conf)"
     fi
-    [ "${LOAD%%.*}" -ge 1 ] && echo "aviso: a VM já estava com carga $LOAD antes de medir; feche o port/autorun para medir"
+    if [ "${LOAD%%.*}" -ge 1 ]; then
+      echo "aviso: a VM já estava com carga $LOAD antes de medir; feche o port/autorun para medir"
+    fi
     ;;
 
   power)
@@ -274,7 +334,8 @@ case "$cmd" in
     ;;
 
   help|-h|--help)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    # o cabeçalho de comentários inteiro, até a primeira linha de código
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
     ;;
 
   *)

@@ -37,6 +37,32 @@ sudo dnf install qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer \
   qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
 ```
 
+Ou, num Fedora: `./portbench setup` (rodar e provisionar) ou `./portbench setup --build` (também compilar).
+
+### Dados num pendrive (o "cartucho"), para usar em vários PCs
+
+O repositório fica em cada PC; kernel, overlay, imagens e discos das VMs ficam num pendrive ou HD externo:
+
+```bash
+sudo mkfs.ext4 -L PORTBENCH /dev/sdX   # ext4 (FAT/exFAT não guardam links nem permissões); o rótulo é o que conta
+sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reserva para o root
+./portbench data                       # confere: "dados: /run/media/<você>/PORTBENCH"
+```
+
+```
+PORTBENCH/
+├── imagens/    as .img oficiais (ex.: MustardOS_RG40XX-H_2606.0_ANDROMEDA.img)
+└── build/      Image-virt, overlay/, <perfil>.qcow2, ssh/
+```
+
+* Com o pendrive montado, todo comando usa ele. Sem ele, usa `build/` do repositório. Para outro lugar:
+  `PORTBENCH_DATA=/caminho ./portbench ...`.
+* Compile `kernel` e `overlay` uma vez, no PC mais forte (`./portbench setup --build`). Nos outros basta `./portbench setup`.
+* A fonte do kernel (~2–3 GB) fica em `~/.cache/portbench` no PC, não no pendrive; pode apagar depois.
+* O `.qcow2` guarda o caminho da imagem **relativo**: funciona com o pendrive montado em qualquer lugar.
+  A `.img` não pode ser apagada nem compactada enquanto o disco existir.
+* Espaço: o dArkOS sozinho passa de 16 GB (imagem de 7,8 GB, rootfs até ~11 GB). Com 16 GB, um CFW por vez.
+
 ## Uso
 
 ```bash
