@@ -1,31 +1,35 @@
 #!/bin/bash
-# lib/provision.sh — parte comum do provisionamento (chamado por: portbench provision, como root)
-# uso: ROOT=<repo> BUILD=<repo>/build lib/provision.sh <perfil> <imagem.img> <tamanho>
+# lib/provision.sh — parte comum do provisionamento (chamado por: portbench create/provision, como root)
+# uso: ROOT=<repo> COMUM=<pasta das VMs>/comum VDIR=<pasta das VMs>/<vm> lib/provision.sh <perfil> <imagem.img> <tamanho>
 #
-# * Disco build/<perfil>.qcow2 inexistente: cria um novo (copy-on-write sobre a imagem original).
+# * <vm>/disco.qcow2 inexistente: cria um novo (copy-on-write sobre a imagem original).
 # * Já existe: só atualiza os arquivos do portbench dentro dele.
 # A imagem original nunca é alterada.
 set -euo pipefail
 
 PROFILE=$1; IMG=$2; SIZE=$3
-: "${ROOT:?}" "${BUILD:?}"
+: "${ROOT:?}" "${COMUM:?}" "${VDIR:?}"
 PDIR="$ROOT/profiles/$PROFILE"
 # shellcheck source=/dev/null
 . "$PDIR/profile.conf"
 # shellcheck source=/dev/null
 . "$PDIR/provision.sh"          # define profile_provision (e, opcionais, profile_new_disk e profile_overlay)
 
-DISK="$BUILD/$PROFILE.qcow2"
-OVL="$BUILD/overlay"
+VM=$(basename "$VDIR")
+DISK="$VDIR/disco.qcow2"
+OVL="$COMUM/overlay"
 NBD=${NBD:-/dev/nbd0}
-MNT=/mnt/portbench-$PROFILE
+MNT=/mnt/portbench-$VM
 
-# Caminho da imagem relativo à pasta do disco: o projeto pode morar num pendrive montado em lugares
-# diferentes em cada PC (/run/media/<usuário>/...) e o disco continua achando a imagem.
-BACKING=$(realpath --relative-to="$(dirname "$DISK")" "$IMG")
+# Imagem dentro da pasta das VMs (na própria VM ou ao lado): caminho relativo, que continua valendo com o
+# pendrive montado em outro lugar (/run/media/<usuário>/...). Fora dela ("usar onde está"): absoluto.
+case "$(realpath "$IMG")" in
+  "$(realpath "$(dirname "$VDIR")")"/*) BACKING=$(realpath --relative-to="$VDIR" "$IMG") ;;
+  *) BACKING=$(realpath "$IMG") ;;
+esac
 if [ -e "$DISK" ]; then
   NEW=0; echo "== $DISK já existe: atualizando os arquivos do portbench"
-  # discos antigos guardavam o caminho absoluto; -u só reescreve o cabeçalho (rápido, sem copiar dados)
+  # grava o caminho atual da imagem; -u só reescreve o cabeçalho (rápido, sem copiar dados)
   qemu-img rebase -u -F raw -b "$BACKING" "$DISK"
 else
   NEW=1; echo "== criando $DISK ($SIZE) sobre $(basename "$IMG")"
@@ -85,13 +89,13 @@ POWER_RESTART="${POWER_RESTART:-}"
 FRONTEND_START="${FRONTEND_START:-}"
 EOF
 
-# ---------- SSH: só a chave da bancada (build/ssh) entra na VM ----------
-if [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$BUILD/ssh/id_portbench.pub" ]; then
+# ---------- SSH: só a chave da bancada (comum/ssh) entra na VM ----------
+if [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$COMUM/ssh/id_portbench.pub" ]; then
   H="$MNT${ROOT_HOME_HOST-/root}"     # home do root na partição (ROCKNIX: a própria STORAGE)
   install -d -m 700 "$H" "$H/.ssh"
   AK="$H/.ssh/authorized_keys"
   touch "$AK"
-  grep -qxF "$(cat "$BUILD/ssh/id_portbench.pub")" "$AK" || cat "$BUILD/ssh/id_portbench.pub" >> "$AK"
+  grep -qxF "$(cat "$COMUM/ssh/id_portbench.pub")" "$AK" || cat "$COMUM/ssh/id_portbench.pub" >> "$AK"
   chmod 600 "$AK"
   chown -R 0:0 "$H/.ssh"
 fi
@@ -152,5 +156,5 @@ else
 fi
 
 sync
-[ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER:" "$DISK"
-echo "OK: $DISK pronto. Ligue com: portbench run $PROFILE"
+[ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER:" "$DISK" "$VDIR"
+echo "OK: $DISK pronto. Ligue com: portbench run $VM"

@@ -6,9 +6,12 @@ firmware e ligue: o userland original do CFW sobe no QEMU, faz o próprio primei
 próprio PortMaster.
 
 ```
-portbench provision muos MustardOS_RG40XX-H_2606.0_ANDROMEDA.img
+portbench create muos muos MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 portbench run muos
 ```
+
+Ou pela interface gráfica (`./portbench gui`): **+ Nova VM**, escolha o CFW e a imagem, e ligue. A tela da VM
+aparece dentro da janela.
 
 A ideia é a do AVD do Android Studio: **um kernel genérico + perfis declarativos por CFW**, em vez de
 tentar emular o hardware de cada aparelho.
@@ -39,28 +42,36 @@ sudo dnf install qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer \
 
 Ou, num Fedora: `./portbench setup` (rodar e provisionar) ou `./portbench setup --build` (também compilar).
 
-### Dados num pendrive (o "cartucho"), para usar em vários PCs
+### Pasta das VMs (num pendrive, o "cartucho", para usar em vários PCs)
 
-O repositório fica em cada PC; kernel, overlay, imagens e discos das VMs ficam num pendrive ou HD externo:
+O repositório é o console; as VMs ficam numa pasta à parte, uma subpasta por VM:
+
+```
+<pasta das VMs>/
+├── comum/            kernel (Image-virt), overlay/, ssh/: servem para todas as VMs
+├── muos/
+│   ├── vm.conf       perfil, imagem de origem e ajustes desta VM (CPUS, RAM...)
+│   ├── disco.qcow2   o "cartão SD" virtual (copy-on-write sobre a imagem oficial)
+│   └── imagem.img    a imagem oficial, quando foi copiada ou descompactada aqui
+└── muos-teste/       outra VM do mesmo CFW, com o próprio disco
+```
+
+Qual pasta: `PORTBENCH_DATA`, senão a escolhida neste PC (`./portbench biblioteca <pasta>`, ou no menu da
+interface), senão um pendrive/HD com o rótulo `PORTBENCH`, senão `~/.local/share/portbench`.
 
 ```bash
 sudo mkfs.ext4 -L PORTBENCH /dev/sdX   # ext4 (FAT/exFAT não guardam links nem permissões); o rótulo é o que conta
 sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reserva para o root
-./portbench data                       # confere: "dados: /run/media/<você>/PORTBENCH"
+./portbench data                       # confere a pasta, o espaço e as VMs
 ```
 
-```
-PORTBENCH/
-├── imagens/    as .img oficiais (ex.: MustardOS_RG40XX-H_2606.0_ANDROMEDA.img)
-└── build/      Image-virt, overlay/, <perfil>.qcow2, ssh/
-```
-
-* Com o pendrive montado, todo comando usa ele. Sem ele, usa `build/` do repositório. Para outro lugar:
-  `PORTBENCH_DATA=/caminho ./portbench ...`.
-* Compile `kernel` e `overlay` uma vez, no PC mais forte (`./portbench setup --build`). Nos outros basta `./portbench setup`.
-* A fonte do kernel (~2–3 GB) fica em `~/.cache/portbench` no PC, não no pendrive; pode apagar depois.
-* O `.qcow2` guarda o caminho da imagem **relativo**: funciona com o pendrive montado em qualquer lugar.
-  A `.img` não pode ser apagada nem compactada enquanto o disco existir.
+* Compile `kernel` e `overlay` uma vez, no PC mais forte (`./portbench setup --build`); vão para `comum/`.
+  Nos outros PCs basta `./portbench setup`.
+* A fonte do kernel (~2–3 GB) fica em `~/.cache/portbench` no PC, não na pasta das VMs; pode apagar depois.
+* A imagem dentro da pasta das VMs é referenciada por caminho **relativo**: funciona com o pendrive montado em
+  qualquer lugar. Uma imagem "usada onde está" fora dela só funciona naquele PC.
+  A imagem de origem não pode ser apagada nem compactada enquanto o disco existir.
+* Do formato antigo (`<dados>/build`): `./portbench migrar`.
 * Espaço: o dArkOS sozinho passa de 16 GB (imagem de 7,8 GB, rootfs até ~11 GB). Com 16 GB, um CFW por vez.
 
 ## Uso
@@ -69,8 +80,8 @@ PORTBENCH/
 ./portbench kernel                 # uma vez (~10–20 min, usa todos os núcleos)
 ./portbench overlay                # uma vez (~20–40 min, compila emulado)
 
-gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
-./portbench provision muos MustardOS_RG40XX-H_2606.0_ANDROMEDA.img
+# VM "muos" com o perfil muos; a .img.gz é descompactada na pasta da VM
+./portbench create muos muos ~/Downloads/MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 ./portbench run muos               # janela 640x480; logs e shell ficam no terminal
 ./portbench run muos --frontend native   # o menu do próprio muOS (muX) no lugar do autoteste
 
@@ -78,10 +89,12 @@ gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 ./portbench restore muos instalado     # volta para ele quando quiser
 ```
 
-* `run` aceita `--serial` (sem janela), `--no-audio` e `--no-ssh`.
+* `create <vm> <perfil> <imagem>` aceita `.img`, `.img.gz` e `.img.xz`. Uma `.img` fora da pasta das VMs
+  pede `--copiar` (VM autocontida) ou `--no-lugar` (sem cópia); num terminal, ele pergunta.
+* `run` aceita `--serial` (sem janela), `--display dbus` (tela para a interface), `--no-audio` e `--no-ssh`.
 * SSH com a VM ligada: `./portbench ssh muos` (shell) ou `./portbench ssh muos 'comando'`. Para copiar
-  arquivos: `scp -i build/ssh/id_portbench -P 2222 arquivo root@127.0.0.1:/mnt/mmc/`.
-  A chave é da bancada (`build/ssh/`, gerada no `provision`); as suas de `~/.ssh` não são usadas.
+  arquivos: `scp -i <pasta das VMs>/comum/ssh/id_portbench -P 2222 arquivo root@127.0.0.1:/mnt/mmc/`.
+  A chave é da bancada (`comum/ssh/`); as suas de `~/.ssh` não são usadas.
   A porta 2222 só escuta em `127.0.0.1`.
 * Desligar: `./portbench stop muos` desliga pelo próprio muOS (como no menu); só força se ele não responder.
 * Botão de energia: `./portbench power muos` dá um toque no botão, e o muOS reage como no aparelho
@@ -100,13 +113,14 @@ gunzip -k MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
   como um aparelho sem carga, e volta com 5%.
 * Sair da VM: `Ctrl-A` e depois `X`. Clique na janela para o teclado virar gamepad.
 * Teclas do gamepad: `/opt/studio/keymap.conf` dentro da VM (padrão em [guest/keymap.conf](guest/keymap.conf)).
-* Rodar `provision` de novo sobre um disco existente só atualiza os arquivos do portbench.
-* Para recomeçar do zero: apague `build/<perfil>.qcow2`.
+* `./portbench provision <vm>` sobre um disco existente só atualiza os arquivos do portbench nele.
+* Para recomeçar do zero: apague `<vm>/disco.qcow2` e rode `./portbench provision <vm>`.
+* Várias VMs do mesmo CFW (ex.: `muos` e `muos-teste`) usam a mesma porta SSH: uma ligada por vez.
 
 ### dArkOS (RG351MP / R36S / R36H)
 
 ```bash
-./portbench provision darkos dArkOS_RG351MP_trixie_11182026.img
+./portbench create darkos darkos dArkOS_RG351MP_trixie_11182026.img --copiar
 ./portbench run darkos                      # autoteste e autorun do portbench
 ./portbench run darkos --frontend native    # o EmulationStation do próprio dArkOS
 # PortMaster (instalador offline do próprio dArkOS, como o menu Tools faria):
@@ -149,12 +163,12 @@ Para desfazer: `rm /mnt/mmc/portbench-autorun.sh`.
 
 ```
 imagem oficial (.img, nunca alterada)
- └── build/<perfil>.qcow2        disco copy-on-write com o tamanho de um cartão SD
+ └── <vm>/disco.qcow2            disco copy-on-write com o tamanho de um cartão SD
       rootfs original do CFW
       + ajustes do perfil          profiles/<perfil>/provision.sh  (nomes de disco, ponto da interface…)
       + /opt/studio                guest/  (launch.sh, DHCP, keymap)
-      + overlay                    build/overlay  (SDL KMSDRM, Mesa virgl, studio-pad)
-build/Image-virt                 kernel genérico, tudo embutido (kernel/virt.config)
+      + overlay                    comum/overlay  (SDL KMSDRM, Mesa virgl, studio-pad)
+comum/Image-virt                 kernel genérico, tudo embutido (kernel/virt.config)
 ```
 
 * **Gráfico:** o QEMU expõe `virtio-gpu-gl`; dentro da VM o Mesa (virgl) desenha na GPU do PC, e o SDL
@@ -169,6 +183,7 @@ build/Image-virt                 kernel genérico, tudo embutido (kernel/virt.co
 
 ```
 portbench               CLI
+gui/                    interface gráfica (GTK 4 + libadwaita; tela da VM pelo libmks)
 kernel/                 build do kernel genérico + lista de opções
 overlay/                build do overlay (container Debian arm64) + studio-pad
 guest/                  arquivos comuns instalados em /opt/studio na VM

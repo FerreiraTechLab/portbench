@@ -29,4 +29,4 @@ rm -rf "$WORK"
 
 # Mesa com GLES 1 em opt/portbench-mesa (o do Debian vem sem; o EmulationStation do dArkOS precisa)
 "$HERE/mesa.sh" "$BUILD"
-echo "OK: $BUILD/overlay — agora: portbench provision <perfil> <imagem>"
+echo "OK: $BUILD/overlay — agora: portbench create <vm> <perfil> <imagem>"

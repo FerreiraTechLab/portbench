@@ -2,45 +2,69 @@
 # portbench — bancada para testar ports do PortMaster em CFWs reais, numa VM ARM64 (QEMU).
 #
 #   portbench setup [--build]                 instala as dependências do Fedora (--build: também as de compilar)
-#   portbench data                            mostra onde estão os dados (pendrive PORTBENCH) e o espaço
-#   portbench kernel                          compila o kernel genérico da VM
-#   portbench overlay                         compila SDL KMSDRM + Mesa virgl + studio-pad
-#   portbench provision <perfil> <imagem> [tamanho]
-#                                             cria (ou atualiza) o disco build/<perfil>.qcow2
-#   portbench run <perfil> [--serial] [--no-audio|--audio B] [--no-ssh] [--cpus N] [--ram MB] [--cpu-limit P]
+#   portbench gui                             interface gráfica (VMs, tela, console, snapshots, bateria)
+#   portbench biblioteca [pasta|--padrao]     mostra ou escolhe a pasta das VMs neste PC
+#   portbench data                            mostra a pasta das VMs, o espaço e o que há nela
+#   portbench json                            estado da bancada em JSON (usado pela interface)
+#   portbench kernel                          compila o kernel genérico da VM (vai para <pasta das VMs>/comum)
+#   portbench overlay                         compila SDL KMSDRM + Mesa virgl + studio-pad (idem)
+#   portbench profiles                        lista os perfis (CFW + aparelho)
+#   portbench vms                             lista as VMs da pasta
+#   portbench create <vm> <perfil> <imagem> [--copiar|--no-lugar] [--tamanho 32G]
+#                                             cria a VM <pasta das VMs>/<vm>/ a partir da imagem oficial
+#                                             (.img, .img.gz ou .img.xz; compactada é descompactada na pasta da VM;
+#                                             .img de fora: --copiar para a pasta da VM ou --no-lugar)
+#   portbench provision <vm> [tamanho]        refaz/atualiza os arquivos do portbench no disco da VM
+#   portbench migrar                          converte o formato antigo (<dados>/build) em pastas de VM
+#   portbench run <vm> [--serial|--display gtk|dbus] [--no-audio|--audio B] [--no-ssh] [--cpus N] [--ram MB] [--cpu-limit P]
 #                                             [--frontend native]: abre a interface do próprio CFW
-#                                             [--debug-shell]: shell de root em build/<perfil>.dbg, sem rede
+#                                             [--debug-shell]: shell de root em <vm>/vm.dbg, sem rede
 #                                             --cpu-limit: % de um núcleo do PC para a VM inteira (0 = sem limite)
-#   portbench bench <perfil>                  mede a CPU da VM ligada (7-Zip) e compara com o aparelho
-#   portbench ssh <perfil> [comando]           abre um shell (ou roda um comando) na VM ligada
-#   portbench battery <perfil> [N|drain R|charge R|charger on|off|cutoff on|off]
+#   portbench bench <vm>                      mede a CPU da VM ligada (7-Zip) e compara com o aparelho
+#   portbench ssh <vm> [comando]              abre um shell (ou roda um comando) na VM ligada
+#   portbench battery <vm> [N|drain R|charge R|charger on|off|cutoff on|off]
 #                                             mostra ou muda a bateria virtual (N = carga em %)
-#   portbench power <perfil>                  aperta o botão de energia virtual
-#   portbench stop <perfil>                   desliga pelo próprio CFW (ou força, se não responder)
-#   portbench snapshot <perfil> <nome>        guarda o estado atual do disco
-#   portbench restore <perfil> <nome>         volta para um estado guardado
-#   portbench snapshots <perfil>              lista os estados guardados
-#   portbench profiles                        lista os perfis disponíveis
+#   portbench power <vm>                      aperta o botão de energia virtual
+#   portbench stop <vm>                       desliga pelo próprio CFW (ou força, se não responder)
+#   portbench snapshot <vm> <nome>            guarda o estado atual do disco
+#   portbench restore <vm> <nome>             volta para um estado guardado
+#   portbench snapshots <vm>                  lista os estados guardados
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-# Dados ("o cartucho"): kernel compilado, overlay, discos das VMs e imagens. O repositório é só o console.
-#   1. PORTBENCH_DATA, se definido
-#   2. um pendrive/HD montado com o rótulo PORTBENCH (sudo mkfs.ext4 -L PORTBENCH /dev/sdX)
-#   3. o próprio repositório
-# Ficam em <dados>/build (o que o portbench gera) e <dados>/imagens (as .img oficiais).
+die() { echo "portbench: $*" >&2; exit 1; }
+
+# ---------- pasta das VMs ("o cartucho") ----------
+# O repositório é o console; as VMs e o que elas usam ficam numa pasta à parte:
+#   <pasta>/comum/   kernel (Image-virt), overlay/, ssh/: servem para todas as VMs
+#   <pasta>/<vm>/    vm.conf, disco.qcow2, imagem.img (se copiada/descompactada), arquivos gerados
+# Qual pasta: 1. PORTBENCH_DATA  2. a escolhida neste PC (portbench biblioteca <pasta>)
+#             3. um pendrive/HD com o rótulo PORTBENCH  4. ~/.local/share/portbench
+CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/portbench
+CONFIG="$CONFIG_DIR/config"
+LIB=""; LIB_SRC=""; LIB_WARN=""
 if [ -n "${PORTBENCH_DATA:-}" ]; then
-  DATA=$PORTBENCH_DATA
+  LIB=$PORTBENCH_DATA; LIB_SRC=variavel
 else
-  DATA=$(findmnt -n -o TARGET -S LABEL=PORTBENCH 2>/dev/null | head -n 1)
-  DATA=${DATA:-$ROOT}
+  saved=$( [ -f "$CONFIG" ] && sed -n 's/^BIBLIOTECA=//p' "$CONFIG" | tail -n 1 || true)
+  if [ -n "$saved" ]; then
+    if [ -d "$saved" ]; then LIB=$saved; LIB_SRC=escolhida
+    else LIB_WARN="a pasta escolhida ($saved) não está acessível; o pendrive está plugado?"; fi
+  fi
+  if [ -z "$LIB" ]; then
+    LIB=$(findmnt -n -o TARGET -S LABEL=PORTBENCH 2>/dev/null | head -n 1)
+    [ -n "$LIB" ] && LIB_SRC=cartucho
+  fi
+  if [ -z "$LIB" ]; then LIB=${XDG_DATA_HOME:-$HOME/.local/share}/portbench; LIB_SRC=pc; fi
 fi
-BUILD="$DATA/build"
-mkdir -p "$BUILD" "$DATA/imagens"
+COMUM="$LIB/comum"
+LEGACY="$LIB/build"            # formato antigo: tudo em <dados>/build (portbench migrar)
+mkdir -p "$COMUM" 2>/dev/null || die "não consegui usar a pasta das VMs: $LIB"
+[ -z "$LIB_WARN" ] || echo "portbench: aviso: $LIB_WARN; usando $LIB" >&2
 # rascunho grande e descartável (fonte do kernel), no disco do PC e não no cartucho
 CACHE=${PORTBENCH_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/portbench}
-
-die() { echo "portbench: $*" >&2; exit 1; }
+# sockets ficam fora da pasta das VMs: caminho curto (limite de 108 bytes) e nada de socket no pendrive
+RUNDIR="${XDG_RUNTIME_DIR:-/tmp}/portbench"
 
 load_profile() {
   [ -n "${1:-}" ] || die "informe o perfil (veja: portbench profiles)"
@@ -49,24 +73,50 @@ load_profile() {
   [ -f "$PDIR/profile.conf" ] || die "perfil '$PROFILE' não existe (veja: portbench profiles)"
   # shellcheck source=/dev/null
   . "$PDIR/profile.conf"
-  # ajustes só seus (CPU, memória, bateria...), fora do Git: profiles/<perfil>/local.conf
+  # ajustes só seus para o perfil, fora do Git: profiles/<perfil>/local.conf
   # shellcheck source=/dev/null
   [ -f "$PDIR/local.conf" ] && . "$PDIR/local.conf"
-  DISK="$BUILD/$PROFILE.qcow2"
+  return 0
 }
 
+valid_vm_name() {
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || die "nome de VM inválido: '$1' (minúsculas, números e -, até 32)"
+  case "$1" in comum|build|imagens) die "'$1' é reservado; escolha outro nome" ;; esac
+}
+
+load_vm() {
+  [ -n "${1:-}" ] || die "informe a VM (veja: portbench vms)"
+  VM=$1
+  VDIR="$LIB/$VM"
+  if [ ! -f "$VDIR/vm.conf" ]; then
+    [ -f "$LEGACY/$VM.qcow2" ] && die "a VM '$VM' está no formato antigo ($LEGACY/$VM.qcow2); rode: portbench migrar"
+    die "VM '$VM' não existe em $LIB (veja: portbench vms; crie com: portbench create)"
+  fi
+  local p
+  p=$(sed -n 's/^PROFILE=//p' "$VDIR/vm.conf" | tr -d '"' | tail -n 1)
+  load_profile "$p"
+  # shellcheck source=/dev/null
+  . "$VDIR/vm.conf"              # ajustes desta VM (CPUS, RAM...) por cima do perfil
+  DISK="$VDIR/disco.qcow2"
+  KNOWN="$VDIR/known_hosts"      # por VM: duas VMs do mesmo perfil usam a mesma porta com chaves diferentes
+  QMP_SOCK="$RUNDIR/$VM.qmp"
+}
+
+# caminho da imagem de origem da VM (IMAGE no vm.conf: relativo à pasta da VM, ou absoluto)
+vm_image() { case "${IMAGE:-}" in "") echo "" ;; /*) echo "$IMAGE" ;; *) echo "$VDIR/$IMAGE" ;; esac; }
+
 # Chave SSH só da bancada: nunca as do usuário em ~/.ssh.
-SSH_KEY="$BUILD/ssh/id_portbench"
+SSH_KEY="$COMUM/ssh/id_portbench"
 ensure_ssh_key() {
   [ -f "$SSH_KEY" ] && return 0
-  mkdir -p "$BUILD/ssh" && chmod 700 "$BUILD/ssh"
+  mkdir -p "$COMUM/ssh" && chmod 700 "$COMUM/ssh"
   ssh-keygen -q -t ed25519 -N '' -C portbench -f "$SSH_KEY" || die "não consegui gerar $SSH_KEY"
 }
 
-QMP() { echo "$BUILD/$PROFILE.qmp"; }
+QMP() { echo "$QMP_SOCK"; }
 # comando QMP no QEMU ligado (botão de energia, encerrar)
 qmp() {
-  [ -S "$(QMP)" ] || die "VM $PROFILE não está ligada (sem $(QMP))"
+  [ -S "$(QMP)" ] || die "VM $VM não está ligada (sem $(QMP))"
   python3 -I - "$(QMP)" "$1" <<'PY'
 import json, socket, sys
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw")
@@ -84,7 +134,7 @@ except (ConnectionResetError, BrokenPipeError, json.JSONDecodeError):
 PY
 }
 
-# true quando o QEMU deste perfil já saiu
+# true quando o QEMU desta VM já saiu
 vm_off() { ! pgrep -f -- "-qmp unix:$(QMP)" >/dev/null; }
 
 # Manda o HALT_CMD do perfil pela rede, sem checar a chave da VM: só aqui, porque mandar um poweroff não
@@ -97,28 +147,37 @@ halt_ssh() {
 }
 
 need_disk() {
-  [ -f "$DISK" ] || die "disco $DISK não existe; rode: portbench provision $PROFILE <imagem>"
+  [ -f "$DISK" ] || die "a VM $VM não tem disco ($DISK); rode: portbench provision $VM"
   # o disco é copy-on-write sobre a imagem original: sem ela, nada liga
   local b
-  b=$(qemu-img info --output=json "$DISK" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("backing-filename",""))')
+  b=$(qemu-img info -U --output=json "$DISK" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("backing-filename",""))')
   [ -z "$b" ] && return 0
   case "$b" in /*) ;; *) b="$(dirname "$DISK")/$b" ;; esac
-  [ -f "$b" ] || die "o disco $DISK depende de $b, que não existe.
-  Ponha a imagem de volta, ou rode de novo: portbench provision $PROFILE <imagem.img>
-  (o provision grava o novo caminho, relativo; os dados do disco não mudam)"
+  [ -f "$b" ] || die "o disco de $VM depende de $b, que não existe.
+  Ponha a imagem de volta (ou ajuste IMAGE em $VDIR/vm.conf) e rode: portbench provision $VM"
+}
+
+# grava o IMAGE do vm.conf e roda o provisionamento (como root)
+provision_vm() {
+  local img size=${1:-$DEFAULT_SIZE}
+  img=$(vm_image)
+  [ -n "$img" ] && [ -f "$img" ] || die "a imagem da VM $VM não existe: ${img:-(IMAGE vazio em $VDIR/vm.conf)}"
+  ensure_ssh_key
+  exec sudo ROOT="$ROOT" COMUM="$COMUM" VDIR="$VDIR" "$ROOT/lib/provision.sh" "$PROFILE" "$img" "$size"
 }
 
 cmd=${1:-help}; shift || true
 case "$cmd" in
   setup)
-    # Para cada PC novo. O kernel e o overlay compilados (build/) servem em qualquer PC: só quem compila
+    # Para cada PC novo. O kernel e o overlay compilados (comum/) servem em qualquer PC: só quem compila
     # precisa do --build.
-    PKGS=(qemu-img gdisk lzop e2fsprogs util-linux python3 openssh-clients        # provision
+    PKGS=(qemu-img gdisk lzop e2fsprogs util-linux python3 openssh-clients xz gzip  # provision/create
           qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer            # run
-          qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire)
+          qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
+          python3-gobject gtk4 libadwaita vte291-gtk4 libmks qemu-ui-dbus)           # gui
     case "${1:-}" in
       "") ;;
-      --build) PKGS+=(git curl tar xz gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex perl
+      --build) PKGS+=(git curl tar gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex perl
                       openssl-devel elfutils-libelf-devel podman qemu-user-static) ;;
       *) die "uso: portbench setup [--build]" ;;
     esac
@@ -129,48 +188,218 @@ case "$cmd" in
       sudo systemctl restart systemd-binfmt || true
     fi
     echo "OK: dependências instaladas"
-    [ -e "$BUILD/Image-virt" ] || echo "falta o kernel em $BUILD: rode portbench kernel (precisa do setup --build)"
-    [ -e "$BUILD/overlay" ] || echo "falta o overlay em $BUILD: rode portbench overlay (precisa do setup --build)"
+    [ -e "$COMUM/Image-virt" ] || echo "falta o kernel em $COMUM: rode portbench kernel (precisa do setup --build)"
+    [ -e "$COMUM/overlay" ] || echo "falta o overlay em $COMUM: rode portbench overlay (precisa do setup --build)"
     ;;
 
   kernel)
-    echo "portbench: fonte em $CACHE; o kernel pronto vai para $BUILD"
+    echo "portbench: fonte em $CACHE; o kernel pronto vai para $COMUM"
     mkdir -p "$CACHE"
-    KERNEL_WORK="$CACHE" exec "$ROOT/kernel/build.sh" "$BUILD"
+    KERNEL_WORK="$CACHE" exec "$ROOT/kernel/build.sh" "$COMUM"
     ;;
 
   overlay)
-    echo "portbench: overlay vai para $BUILD"
-    exec "$ROOT/overlay/build.sh" "$BUILD"
+    echo "portbench: overlay vai para $COMUM"
+    exec "$ROOT/overlay/build.sh" "$COMUM"
+    ;;
+
+  gui)
+    # interface gráfica (GTK 4 + libadwaita): gui/portbench_gui.py
+    exec python3 "$ROOT/gui/portbench_gui.py" "$@"
+    ;;
+
+  biblioteca)
+    case "${1:-}" in
+      "")
+        echo "$LIB"
+        case "$LIB_SRC" in
+          variavel) echo "  (PORTBENCH_DATA)" ;; escolhida) echo "  (escolhida neste PC: $CONFIG)" ;;
+          cartucho) echo "  (pendrive com o rótulo PORTBENCH)" ;; pc) echo "  (padrão: nenhuma escolhida e sem pendrive PORTBENCH)" ;;
+        esac ;;
+      --padrao|--padrão)
+        [ -f "$CONFIG" ] && sed -i '/^BIBLIOTECA=/d' "$CONFIG"
+        echo "voltou ao padrão: pendrive PORTBENCH, se houver; senão ${XDG_DATA_HOME:-$HOME/.local/share}/portbench" ;;
+      *)
+        d=$(realpath -m "$1")
+        mkdir -p "$d" 2>/dev/null && [ -w "$d" ] || die "não consigo gravar em $d"
+        fs=$(stat -f -c %T "$d")
+        case "$fs" in msdos|vfat|exfat|fuseblk) echo "portbench: aviso: $d é $fs; prefira ext4 (FAT/exFAT não guardam links nem permissões)" >&2 ;; esac
+        mkdir -p "$CONFIG_DIR"
+        { [ -f "$CONFIG" ] && grep -v '^BIBLIOTECA=' "$CONFIG"; echo "BIBLIOTECA=$d"; } > "$CONFIG.tmp" || true
+        mv "$CONFIG.tmp" "$CONFIG"
+        mkdir -p "$d/comum"
+        echo "pasta das VMs neste PC: $d" ;;
+    esac
+    ;;
+
+  json)
+    # estado inteiro para a interface: pasta das VMs, comum/, perfis e VMs (ligada?, disco, snapshots)
+    {
+      printf 'LIB\t%s\t%s\t%s\n' "$LIB" "$LIB_SRC" "$LIB_WARN"
+      printf 'COMUM\t%s\t%s\n' "$([ -f "$COMUM/Image-virt" ] && echo 1)" "$([ -d "$COMUM/overlay" ] && echo 1)"
+      [ -d "$LEGACY" ] && printf 'LEGACY\t1\n'
+      for c in "$ROOT"/profiles/*/profile.conf; do
+        [ -f "$c" ] || continue
+        p=$(basename "$(dirname "$c")")
+        # shellcheck source=/dev/null
+        ( . "$c"; [ -f "$(dirname "$c")/local.conf" ] && . "$(dirname "$c")/local.conf"
+          printf 'P\t%s\t%s\t%s\t%s\t%s\n' "$p" "$NAME" "${SSH_HOST_PORT:-}" "${FRONTEND_START:-}" "${BATTERY_DRAIN:-}" )
+      done
+      for v in "$LIB"/*/vm.conf; do
+        [ -f "$v" ] || continue
+        ( VDIR=$(dirname "$v"); IMAGE=""; PROFILE=""
+          # shellcheck source=/dev/null
+          . "$v"
+          printf 'V\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" )
+      done
+    } | python3 -I "$ROOT/lib/status.py" "$RUNDIR"
     ;;
 
   data)
-    echo "dados: $DATA"
-    [ "$DATA" = "$ROOT" ] && echo "  (sem pendrive com rótulo PORTBENCH montado nem PORTBENCH_DATA: usando o repositório)"
-    df -h "$DATA" | tail -n 1 | awk '{print "  livre: " $4 " de " $2}'
-    du -sh "$BUILD"/* "$DATA"/imagens/* 2>/dev/null | sed 's/^/  /' || true   # vazio não é erro
+    echo "pasta das VMs: $LIB ($LIB_SRC)"
+    df -h "$LIB" | tail -n 1 | awk '{print "  livre: " $4 " de " $2}'
+    echo "  comum: kernel $([ -f "$COMUM/Image-virt" ] && echo ok || echo FALTA) | overlay $([ -d "$COMUM/overlay" ] && echo ok || echo FALTA)"
+    for v in "$LIB"/*/vm.conf; do
+      [ -f "$v" ] || continue
+      d=$(dirname "$v")
+      printf '  %-16s %s\n' "$(basename "$d")" "$(du -sh "$d" | cut -f1)"
+    done
+    [ -d "$LEGACY" ] && echo "  formato antigo em $LEGACY: rode portbench migrar"
+    true
+    ;;
+
+  profiles)
+    for p in "$ROOT"/profiles/*/profile.conf; do
+      [ -f "$p" ] || continue
+      n=$(basename "$(dirname "$p")")
+      printf '%-10s %s\n' "$n" "$(. "$p"; echo "$NAME")"
+    done
+    ;;
+
+  vms)
+    found=0
+    for v in "$LIB"/*/vm.conf; do
+      [ -f "$v" ] || continue
+      found=1
+      n=$(basename "$(dirname "$v")")
+      p=$(sed -n 's/^PROFILE=//p' "$v" | tr -d '"' | tail -n 1)
+      st=desligada; pgrep -f -- "-qmp unix:$RUNDIR/$n.qmp" >/dev/null && st=ligada
+      [ -f "$(dirname "$v")/disco.qcow2" ] || st="sem disco"
+      printf '%-16s %-10s %s\n' "$n" "$p" "$st"
+    done
+    [ "$found" = 1 ] || echo "nenhuma VM em $LIB (crie com: portbench create <vm> <perfil> <imagem>)"
+    ;;
+
+  create)
+    [ $# -ge 3 ] || die "uso: portbench create <vm> <perfil> <imagem(.img|.img.gz|.img.xz)> [--copiar|--no-lugar] [--tamanho 32G]"
+    VM=$1; SRC=$3
+    valid_vm_name "$VM"
+    load_profile "$2"
+    shift 3
+    HOW=""; SIZE=$DEFAULT_SIZE
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --copiar) HOW=copiar ;;
+        --no-lugar) HOW=lugar ;;
+        --tamanho) SIZE=${2:?--tamanho 32G}; shift ;;
+        *) die "opção desconhecida: $1" ;;
+      esac
+      shift
+    done
+    VDIR="$LIB/$VM"
+    [ -e "$VDIR/disco.qcow2" ] && die "a VM $VM já existe ($VDIR)"
+    [ -f "$SRC" ] || die "imagem não encontrada: $SRC"
+    SRC=$(realpath "$SRC")
+    mkdir -p "$VDIR"
+    unpack() {   # <comando que escreve a imagem em stdout> ...
+      local part="$VDIR/imagem.img.part"
+      echo "portbench: descompactando $(basename "$SRC") em $VDIR/imagem.img (arquivo esparso)..."
+      trap 'rm -f "$part"' EXIT
+      "$@" "$SRC" | dd of="$part" bs=4M conv=sparse iflag=fullblock status=progress \
+        || die "a descompactação falhou (espaço? arquivo corrompido?)"
+      mv "$part" "$VDIR/imagem.img"
+      trap - EXIT
+      IMAGE=imagem.img
+    }
+    case "$SRC" in
+      *.gz) unpack gzip -dc ;;
+      *.xz) unpack xz -dc ;;
+      *.img|*.IMG|*.raw)
+        case "$SRC" in
+          "$VDIR"/*) IMAGE=${SRC#"$VDIR"/} ;;
+          *)
+            if [ -z "$HOW" ]; then
+              [ -t 0 ] || die "a imagem está fora da pasta da VM: use --copiar ou --no-lugar"
+              read -r -p "copiar a imagem para a pasta da VM [c] ou usar onde está [u]? " a
+              case "$a" in c|C) HOW=copiar ;; u|U) HOW=lugar ;; *) die "responda c ou u" ;; esac
+            fi
+            if [ "$HOW" = copiar ]; then
+              echo "portbench: copiando $(basename "$SRC") para $VDIR/imagem.img..."
+              dd if="$SRC" of="$VDIR/imagem.img.part" bs=4M conv=sparse status=progress \
+                || { rm -f "$VDIR/imagem.img.part"; die "a cópia falhou (espaço?)"; }
+              mv "$VDIR/imagem.img.part" "$VDIR/imagem.img"
+              IMAGE=imagem.img
+            else
+              IMAGE=$SRC
+              echo "portbench: usando a imagem onde está ($SRC); a VM depende dela continuar lá"
+            fi ;;
+        esac ;;
+      *) die "formato não suportado: $SRC (use .img, .img.gz ou .img.xz)" ;;
+    esac
+    printf '# VM do portbench, criada em %s\nPROFILE=%s\nIMAGE="%s"\n' "$(date +%F)" "$PROFILE" "$IMAGE" > "$VDIR/vm.conf"
+    echo "portbench: VM $VM ($NAME) em $VDIR"
+    load_vm "$VM"
+    provision_vm "$SIZE"
     ;;
 
   provision)
-    load_profile "${1:-}"
-    [ -n "${2:-}" ] || die "uso: portbench provision $PROFILE <imagem.img> [tamanho]"
-    IMG=$(realpath "$2")
-    [ -f "$IMG" ] || die "imagem não encontrada: $2"
-    case "$IMG" in *.gz|*.xz|*.zip) die "descompacte a imagem antes (ex.: gunzip -k arquivo.img.gz)";; esac
-    ensure_ssh_key
-    exec sudo ROOT="$ROOT" BUILD="$BUILD" "$ROOT/lib/provision.sh" "$PROFILE" "$IMG" "${3:-$DEFAULT_SIZE}"
+    load_vm "${1:-}"
+    provision_vm "${2:-}"
+    ;;
+
+  migrar)
+    [ -d "$LEGACY" ] || { echo "nada a migrar ($LEGACY não existe)"; exit 0; }
+    for f in Image-virt overlay ssh; do
+      if [ -e "$LEGACY/$f" ] && [ ! -e "$COMUM/$f" ]; then mv "$LEGACY/$f" "$COMUM/$f" && echo "comum/$f"; fi
+    done
+    for q in "$LEGACY"/*.qcow2; do
+      [ -f "$q" ] || continue
+      p=$(basename "$q" .qcow2)
+      [ -f "$ROOT/profiles/$p/profile.conf" ] || { echo "pulando $q: perfil '$p' desconhecido"; continue; }
+      V="$LIB/$p"
+      [ -e "$V/disco.qcow2" ] && { echo "pulando $p: $V/disco.qcow2 já existe"; continue; }
+      # sem -U: falha se a VM estiver ligada (o QEMU trava o arquivo)
+      b=$(qemu-img info --output=json "$q" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("backing-filename",""))') \
+        || die "não consegui ler $q (desligue a VM $p antes)"
+      case "$b" in ""|/*) ;; *) b=$(realpath -m "$LEGACY/$b") ;; esac
+      mkdir -p "$V"
+      mv "$q" "$V/disco.qcow2"
+      rel=""
+      if [ -n "$b" ]; then
+        rel=$(realpath -m --relative-to="$V" "$b")
+        qemu-img rebase -u -F raw -b "$rel" "$V/disco.qcow2"
+      fi
+      printf '# VM do portbench, migrada de %s em %s\nPROFILE=%s\nIMAGE="%s"\n' "$LEGACY" "$(date +%F)" "$p" "$rel" > "$V/vm.conf"
+      ini=$( . "$ROOT/profiles/$p/profile.conf"; echo "${INITRD:-}")
+      if [ -n "$ini" ] && [ -f "$LEGACY/$ini" ]; then mv "$LEGACY/$ini" "$V/"; fi
+      echo "VM $p: $V (imagem: ${rel:-nenhuma})"
+    done
+    rm -f "$LEGACY"/*.qmp "$LEGACY"/*.dtb "$LEGACY"/*.dbg
+    if rmdir "$LEGACY" 2>/dev/null; then echo "formato antigo removido ($LEGACY)"; else echo "sobrou em $LEGACY: $(ls -A "$LEGACY" | tr '\n' ' ')"; fi
     ;;
 
   run)
-    load_profile "${1:-}"; shift
+    load_vm "${1:-}"; shift
     need_disk
-    KERNEL="$BUILD/Image-virt"
-    [ -f "$KERNEL" ] || die "kernel não encontrado; rode: portbench kernel"
+    KERNEL="$COMUM/Image-virt"
+    [ -f "$KERNEL" ] || die "kernel não encontrado em $COMUM; rode: portbench kernel"
     MODE=gl; AUDIO=pipewire; NET="user,id=n0"
     [ -n "${SSH_HOST_PORT:-}" ] && NET="$NET,hostfwd=tcp:127.0.0.1:$SSH_HOST_PORT-:22"
     while [ $# -gt 0 ]; do
       case "$1" in
         --serial) MODE=serial ;;
+        # tela exportada no D-Bus da sessão (org.qemu), para a interface gráfica (gui/) mostrar com o libmks
+        --display) case "${2:?--display gtk|dbus}" in gtk) MODE=gl ;; dbus) MODE=dbus ;; *) die "--display gtk|dbus" ;; esac; shift ;;
         --no-audio) AUDIO=none ;;
         --audio) AUDIO=${2:?--audio pipewire|pa|alsa|none}; shift ;;
         --no-ssh) NET="user,id=n0" ;;
@@ -183,6 +412,7 @@ case "$cmd" in
       esac
       shift
     done
+    vm_off || die "a VM $VM já está ligada"
     [[ "$CPUS" =~ ^[1-8]$ ]] || die "--cpus deve ser de 1 a 8"
     [[ "$RAM" =~ ^[0-9]+$ ]] && [ "$RAM" -ge 256 ] || die "--ram em MB, no mínimo 256"
     # Limite de CPU: cota do cgroup (systemd) sobre todo o QEMU. 100 = um núcleo do PC.
@@ -207,6 +437,19 @@ case "$cmd" in
     VIDEO_ARG="video=${DRM_CONNECTOR:-Virtual-1}:${RES}@60 "   # modo fixo: sem isto a tela do convidado segue o tamanho da janela
     if [ "$MODE" = serial ]; then
       VIDEO=(-device "virtio-gpu-pci,xres=$XRES,yres=$YRES" -nographic)
+    elif [ "$MODE" = dbus ]; then
+      # A tela vai para outro processo (a interface) como dmabuf: o QEMU tem que renderizar na mesma GPU que a
+      # área de trabalho, senão a importação falha (EGL_BAD_MATCH). Ex.: notebook Intel + NVIDIA, em que o EGL
+      # escolhe a NVIDIA. Padrão: a GPU primária (boot_vga=1); PORTBENCH_RENDERNODE escolhe outra.
+      RN=${PORTBENCH_RENDERNODE:-}
+      if [ -z "$RN" ]; then
+        for n in /sys/class/drm/renderD*; do
+          [ "$(cat "$n/device/boot_vga" 2>/dev/null)" = 1 ] && { RN=/dev/dri/${n##*/}; break; }
+        done
+      fi
+      DBUS_GL="gl=on${RN:+,rendernode=$RN}"
+      echo "portbench: tela no D-Bus (org.qemu), renderizando em ${RN:-GPU padrão do EGL}"
+      VIDEO=(-device "virtio-gpu-gl-pci,xres=$XRES,yres=$YRES" -display "dbus,$DBUS_GL" -serial mon:stdio)
     else
       VIDEO=(-device "virtio-gpu-gl-pci,xres=$XRES,yres=$YRES" -display gtk,gl=on -serial mon:stdio)
     fi
@@ -214,14 +457,14 @@ case "$cmd" in
     ROOT_ARGS=${ROOT_ARGS:-root=/dev/vda$ROOT_PART rootfstype=$ROOT_FSTYPE rw}
     EXTRA=()
     if [ -n "${INITRD:-}" ]; then
-      INITRD_FILE="$BUILD/$INITRD"
-      [ -f "$INITRD_FILE" ] || die "falta $INITRD_FILE; rode: portbench provision $PROFILE <imagem>"
+      INITRD_FILE="$VDIR/$INITRD"
+      [ -f "$INITRD_FILE" ] || die "falta $INITRD_FILE; rode: portbench provision $VM"
       EXTRA+=(-initrd "$INITRD_FILE")
     fi
     # identidade pelo device tree (o ROCKNIX reconhece o aparelho pelo model): o dtb da máquina virt,
     # gerado com a mesma CPU e memória desta execução, com o model do aparelho
     if [ -n "${DT_MODEL:-}" ]; then
-      DTB="$BUILD/$PROFILE.dtb"
+      DTB="$VDIR/vm.dtb"
       qemu-system-aarch64 -M "virt,dumpdtb=$DTB.virt" -cpu "$CPU" -smp "$CPUS" -m "$RAM" -nographic >/dev/null 2>&1 \
         || die "não consegui gerar o dtb da máquina virt"
       python3 -I "$ROOT/lib/dtb-model.py" "$DTB.virt" "$DTB" model="$DT_MODEL" || die "não consegui ajustar o dtb"
@@ -230,18 +473,21 @@ case "$cmd" in
     fi
     # shell de root sem rede, para depurar o boot (systemd): console virtio num socket local
     if [ -n "${DEBUG_SHELL:-}" ]; then
-      rm -f "$BUILD/$PROFILE.dbg"
-      EXTRA+=(-device virtio-serial-pci -chardev "socket,id=dbg,path=$BUILD/$PROFILE.dbg,server=on,wait=off"
+      rm -f "$RUNDIR/$VM.dbg"
+      EXTRA+=(-device virtio-serial-pci -chardev "socket,id=dbg,path=$RUNDIR/$VM.dbg,server=on,wait=off"
               -device virtconsole,chardev=dbg)
       KERNEL_ARGS="$KERNEL_ARGS systemd.debug_shell=hvc0"
+      echo "portbench: shell de depuração: socat - UNIX-CONNECT:$RUNDIR/$VM.dbg"
     fi
     TP=""
     [ -n "${BATTERY_NAME:-}" ] && TP="$TP test_power.battery_name=$BATTERY_NAME"
     [ -n "${CHARGER_NAME:-}" ] && TP="$TP test_power.usb_name=$CHARGER_NAME"
-    echo "portbench: $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
+    mkdir -p "$RUNDIR"
+    echo "portbench: $VM — $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
     echo "portbench: $CPUS vCPU ($CPU), ${RAM} MB, limite de CPU: ${CPU_LIMIT:-0}% (0 = sem limite)"
-    case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $PROFILE)" ;; esac
+    case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $VM)" ;; esac
     exec "${LIMIT[@]}" qemu-system-aarch64 \
+      -name "portbench-$VM" \
       -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
       -kernel "$KERNEL" \
       -append "$ROOT_ARGS console=ttyAMA0 $VIDEO_ARG$KERNEL_ARGS$TP" "${EXTRA[@]}" \
@@ -254,17 +500,17 @@ case "$cmd" in
     ;;
 
   ssh)
-    load_profile "${1:-}"; shift
+    load_vm "${1:-}"; shift
     [ -n "${SSH_HOST_PORT:-}" ] || die "o perfil $PROFILE não tem SSH (SSH_HOST_PORT)"
-    [ -f "$SSH_KEY" ] || die "sem chave; rode: portbench provision $PROFILE <imagem>"
+    [ -f "$SSH_KEY" ] || die "sem chave em $COMUM/ssh; rode: portbench provision $VM"
     exec ssh -i "$SSH_KEY" -p "$SSH_HOST_PORT" -o IdentitiesOnly=yes \
-      -o UserKnownHostsFile="$BUILD/ssh/known_hosts" -o StrictHostKeyChecking=accept-new \
+      -o UserKnownHostsFile="$KNOWN" -o StrictHostKeyChecking=accept-new \
       -o ConnectTimeout=5 root@127.0.0.1 "$@"
     ;;
 
   battery)
-    load_profile "${1:-}"; shift
-    SSH=("$0" ssh "$PROFILE")
+    load_vm "${1:-}"; shift
+    SSH=("$0" ssh "$VM")
     conf() { "${SSH[@]}" "sed -i '/^$1=/d' /opt/studio/battery.conf; echo '$1=$2' >> /opt/studio/battery.conf"; }
     onoff() { case "$1" in on) echo 1 ;; off) echo 0 ;; *) die "use on ou off" ;; esac; }
     num() { [[ "$1" =~ ^[0-9]+(\.[0-9])?$ ]] || die "valor inválido: $1 (ex.: 2 ou 0.5)"; echo "$1"; }
@@ -274,7 +520,7 @@ case "$cmd" in
       charge) conf CHARGE "$(num "${2:-}")" ;;
       charger) conf CHARGER "$(onoff "${2:-}")" ;;
       cutoff) conf CUTOFF "$(onoff "${2:-}")" ;;
-      *) [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -le 100 ] || die "uso: portbench battery $PROFILE [0-100|drain R|charge R|charger on|off|cutoff on|off]"
+      *) [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -le 100 ] || die "uso: portbench battery $VM [0-100|drain R|charge R|charger on|off|cutoff on|off]"
          "${SSH[@]}" "mkdir -p /run/portbench; echo $1 > /run/portbench/battery.set" ;;
     esac
     [ -z "${1:-}" ] || sleep 6   # um ciclo do battery.sh
@@ -285,10 +531,10 @@ case "$cmd" in
     ;;
 
   bench)
-    load_profile "${1:-}"
+    load_vm "${1:-}"
     Z=${BENCH_7Z:-/mnt/mmc/MUOS/PortMaster/7zzs.aarch64}
     echo "7-Zip (MIPS) na VM, com 1 thread e com todos os núcleos dela; leva alguns minutos..."
-    OUT=$("$0" ssh "$PROFILE" "N=\$(nproc); echo \$N; cut -d' ' -f1 /proc/loadavg; $Z b -mmt1 -md22 2>&1 | awk '/^Tot:/{print \$4}'; $Z b -mmt\$N -md22 2>&1 | awk '/^Tot:/{print \$4}'") || die "falhou (VM ligada? $Z existe?)"
+    OUT=$("$0" ssh "$VM" "N=\$(nproc); echo \$N; cut -d' ' -f1 /proc/loadavg; $Z b -mmt1 -md22 2>&1 | awk '/^Tot:/{print \$4}'; $Z b -mmt\$N -md22 2>&1 | awk '/^Tot:/{print \$4}'") || die "falhou (VM ligada? $Z existe?)"
     read -r CPUS LOAD ONE MANY <<<"$(echo $OUT)"
     [[ "$MANY" =~ ^[0-9]+$ ]] || die "não consegui ler o resultado do 7-Zip: $OUT"
     printf '%-12s %8s %8s\n' "" "1 thread" "$CPUS thr"
@@ -301,7 +547,7 @@ case "$cmd" in
       echo "sugestão para igualar os $CPUS threads: --cpu-limit $(( cur * BENCH_REF_MT / MANY ))  (meça de novo depois)"
     else
       echo "sem referência do aparelho no perfil: rode no aparelho '$Z b -mmt1 -md22' e '-mmt$CPUS'"
-      echo "e ponha os valores 'Tot' (3ª coluna) em BENCH_REF_1T e BENCH_REF_MT (profile.conf ou local.conf)"
+      echo "e ponha os valores 'Tot' (3ª coluna) em BENCH_REF_1T e BENCH_REF_MT (profile.conf, local.conf ou vm.conf)"
     fi
     if [ "${LOAD%%.*}" -ge 1 ]; then
       echo "aviso: a VM já estava com carga $LOAD antes de medir; feche o port/autorun para medir"
@@ -309,13 +555,13 @@ case "$cmd" in
     ;;
 
   power)
-    load_profile "${1:-}"
+    load_vm "${1:-}"
     qmp system_powerdown && echo "botão de energia apertado"
     ;;
 
   stop)
-    load_profile "${1:-}"
-    [ -S "$(QMP)" ] && ! vm_off || die "VM $PROFILE não está ligada"
+    load_vm "${1:-}"
+    [ -S "$(QMP)" ] && ! vm_off || die "VM $VM não está ligada"
     sent=0
     if [ -n "${HALT_CMD:-}" ] && [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$SSH_KEY" ]; then
       # 1. SSH, algumas vezes: a VM pode estar subindo ou com a rede reiniciando
@@ -347,28 +593,20 @@ case "$cmd" in
     ;;
 
   snapshot)
-    load_profile "${1:-}"; need_disk
-    [ -n "${2:-}" ] || die "uso: portbench snapshot $PROFILE <nome>"
+    load_vm "${1:-}"; need_disk
+    [ -n "${2:-}" ] || die "uso: portbench snapshot $VM <nome>"
     qemu-img snapshot -c "$2" "$DISK" && echo "estado '$2' guardado"
     ;;
 
   restore)
-    load_profile "${1:-}"; need_disk
-    [ -n "${2:-}" ] || die "uso: portbench restore $PROFILE <nome>"
+    load_vm "${1:-}"; need_disk
+    [ -n "${2:-}" ] || die "uso: portbench restore $VM <nome>"
     qemu-img snapshot -a "$2" "$DISK" && echo "disco voltou para '$2'"
     ;;
 
   snapshots)
-    load_profile "${1:-}"; need_disk
+    load_vm "${1:-}"; need_disk
     qemu-img snapshot -l "$DISK"
-    ;;
-
-  profiles)
-    for p in "$ROOT"/profiles/*/profile.conf; do
-      [ -f "$p" ] || continue
-      n=$(basename "$(dirname "$p")")
-      printf '%-10s %s\n' "$n" "$(. "$p"; echo "$NAME")"
-    done
     ;;
 
   help|-h|--help)

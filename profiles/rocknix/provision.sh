@@ -20,7 +20,7 @@ profile_provision() {
   # 1. initramfs do próprio ROCKNIX: embutido (LZO) no KERNEL da partição de boot. O QEMU o recebe com
   #    -initrd e o nosso kernel roda o init dele.
   T=$(mktemp -d); mount -o ro "${NBD}p1" "$T"
-  python3 -I - "$T/KERNEL" "$BUILD/rocknix-initramfs.cpio" <<'EOF'
+  python3 -I - "$T/KERNEL" "$VDIR/rocknix-initramfs.cpio" <<'EOF'
 import subprocess, sys
 d = open(sys.argv[1], "rb").read()
 mag = b"\x89LZO\x00\r\n\x1a\n"
@@ -35,7 +35,7 @@ while i >= 0:
 sys.exit("ERRO: initramfs LZO não encontrado no KERNEL")
 EOF
   umount "$T"; rmdir "$T"
-  [ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER:" "$BUILD/rocknix-initramfs.cpio"
+  [ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER:" "$VDIR/rocknix-initramfs.cpio"
 
   # 2. gancho no boot: o autostart do ROCKNIX roda /storage/.config/autostart/* antes de abrir a interface.
   #    Monta o Mesa por cima do squashfs e inicia o launch.sh (/opt é /storage/.opt, já gravável).
