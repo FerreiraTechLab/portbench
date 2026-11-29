@@ -99,6 +99,45 @@ def location_note(loc):
     return ""
 
 
+# nomes dos botões do SDL (guest/keymap.conf) como aparecem no aparelho
+PAD_NAMES = {"a": "A", "b": "B", "x": "X", "y": "Y", "start": "Start", "back": "Select", "guide": "Hotkey / Menu",
+             "leftshoulder": "L1", "rightshoulder": "R1", "lefttrigger": "L2", "righttrigger": "R2",
+             "dpup": "Direcional ↑", "dpdown": "Direcional ↓", "dpleft": "Direcional ←", "dpright": "Direcional →",
+             "lefty-": "Analógico esq. ↑", "lefty+": "Analógico esq. ↓", "leftx-": "Analógico esq. ←",
+             "leftx+": "Analógico esq. →", "righty-": "Analógico dir. ↑", "righty+": "Analógico dir. ↓",
+             "rightx-": "Analógico dir. ←", "rightx+": "Analógico dir. →", "leftstick": "L3", "rightstick": "R3"}
+KEY_NAMES = {"UP": "↑", "DOWN": "↓", "LEFT": "←", "RIGHT": "→", "BACKSPACE": "Backspace", "ENTER": "Enter",
+             "ESC": "Esc", "SPACE": "Espaço", "TAB": "Tab"}
+
+
+def read_keymap():
+    """[(tecla do PC, botão)] do guest/keymap.conf (o padrão que o provision põe na VM)."""
+    out = []
+    try:
+        with open(os.path.join(ROOT, "guest", "keymap.conf")) as f:
+            for line in f:
+                parts = line.split("#")[0].split()
+                if len(parts) >= 2:
+                    out.append((KEY_NAMES.get(parts[0], parts[0]), PAD_NAMES.get(parts[1], parts[1])))
+    except OSError:
+        pass
+    return out
+
+
+def read_shortcuts(profile):
+    """[(ação, teclas)] de profiles/<perfil>/atalhos.txt (combinações do CFW, ex.: sair do jogo)."""
+    out = []
+    try:
+        with open(os.path.join(ROOT, "profiles", profile, "atalhos.txt")) as f:
+            for line in f:
+                if line.strip() and not line.startswith("#") and "\t" in line:
+                    a, k = line.rstrip("\n").split("\t", 1)
+                    out.append((a, k))
+    except OSError:
+        pass
+    return out
+
+
 def portbench(args, done=None, merge=True):
     """Roda `portbench <args>` sem travar a janela; done(ok, saída) quando terminar."""
     flags = Gio.SubprocessFlags.STDOUT_PIPE | (Gio.SubprocessFlags.STDERR_MERGE if merge
@@ -679,6 +718,16 @@ class Window(Adw.ApplicationWindow):
         self.btn_vm_menu = Gtk.MenuButton(icon_name="view-more-symbolic", menu_model=vm_menu,
                                           tooltip_text="Mais ações da VM")
         header.pack_end(self.btn_vm_menu)
+        # teclas: o teclado do PC como o controle do aparelho e os atalhos do CFW (sair do jogo...)
+        self.keys_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=12, margin_bottom=12,
+                                margin_start=12, margin_end=12)
+        self.keys_profile = None
+        self.btn_keys = Gtk.MenuButton(icon_name="input-keyboard-symbolic", tooltip_text="Teclas e atalhos",
+                                       popover=Gtk.Popover(child=Gtk.ScrolledWindow(
+                                           child=self.keys_box, propagate_natural_height=True,
+                                           propagate_natural_width=True, max_content_height=560,
+                                           hscrollbar_policy=Gtk.PolicyType.NEVER)))
+        header.pack_end(self.btn_keys)
         self.act_portmaster = Gio.SimpleAction.new("portmaster", None)
         self.act_portmaster.connect("activate", lambda *_a: self.portmaster())
         self.add_action(self.act_portmaster)
@@ -708,6 +757,7 @@ class Window(Adw.ApplicationWindow):
         self.stack.connect("notify::visible-child-name", self.on_tab)
 
         self.connect("close-request", self.on_close)
+        self.connect("notify::suspended", self.on_suspended)
         GLib.timeout_add_seconds(3, self.tick)
         self.refresh()
 
@@ -953,6 +1003,34 @@ class Window(Adw.ApplicationWindow):
                            [(f"Compilar o overlay do perfil {v['profile']}", ["overlay", v["profile"]]),
                             ("Instalar no disco da VM", ["provision", v["name"]])])
 
+    def fill_keys(self, profile):
+        """Monta o conteúdo do botão de teclas para o perfil (só quando ele muda)."""
+        if profile == self.keys_profile:
+            return
+        self.keys_profile = profile
+        while (c := self.keys_box.get_first_child()) is not None:
+            self.keys_box.remove(c)
+
+        def table(title, rows, note=None):
+            self.keys_box.append(Gtk.Label(label=title, xalign=0, css_classes=["heading"]))
+            if note:
+                self.keys_box.append(Gtk.Label(label=note, xalign=0, wrap=True, max_width_chars=48,
+                                               css_classes=["dim-label", "caption"]))
+            grid = Gtk.Grid(column_spacing=18, row_spacing=4)
+            for i, (a, b) in enumerate(rows):
+                grid.attach(Gtk.Label(label=a, xalign=0, css_classes=["monospace"] if title.startswith("Controle") else []),
+                            0, i, 1, 1)
+                grid.attach(Gtk.Label(label=b, xalign=0, wrap=True, max_width_chars=34,
+                                      css_classes=[] if title.startswith("Controle") else ["monospace"]), 1, i, 1, 1)
+            self.keys_box.append(grid)
+
+        cuts = read_shortcuts(profile) if profile else []
+        if cuts:
+            name = self.prof(profile)["name"].split(" (")[0]
+            table(f"Atalhos do {name}", cuts)
+        table("Controle (teclado do PC → botão)", read_keymap(),
+              "Clique na tela da VM antes. Para mudar: keymap.conf na pasta do portbench dentro da VM.")
+
     def update_view(self):
         st = self.state
         self.update_banner()
@@ -977,6 +1055,7 @@ class Window(Adw.ApplicationWindow):
             self.bat_page.set_sensitive(False)
             return
         p = self.prof(v["profile"])
+        self.fill_keys(v["profile"])
         self.content_page.set_title(v["name"])
         mine = self.jobs.get(v["name"])
         can_start = v["disk"] and not v["running"] and not mine and st["kernel_anywhere"]
@@ -994,7 +1073,7 @@ class Window(Adw.ApplicationWindow):
         self.btn_new.set_visible(False)
 
         scr = self.screens.get(v["name"])
-        if v["running"] and scr and scr.get("display") is not None:
+        if v["running"] and scr and scr.get("screen") is not None:
             self.show_display(v["name"])
         else:
             self.show_display(None)
@@ -1106,21 +1185,54 @@ class Window(Adw.ApplicationWindow):
             if screen is None:
                 return
             entry["session"] = session   # manter a sessão viva
-            display = Mks.Display(hexpand=True, vexpand=True)
-            display.set_auto_resize(False)   # o portbench fixa a resolução do aparelho
-            display.set_screen(screen)
-            entry["display"] = display
+            entry["screen"] = screen     # o Mks.Display é criado quando a tela aparece (show_display)
             if self.state:
                 self.update_view()
-            if self.sel == name and self.stack.get_visible_child_name() == "tela":
-                display.grab_focus()
+            if self.sel == name and self.stack.get_visible_child_name() == "tela" and entry["display"] is not None:
+                entry["display"].grab_focus()
 
         Mks.Session.new_for_connection(conn, GLib.PRIORITY_DEFAULT, None, got)
+
+    # A tela de uma VM só fica ligada ao QEMU enquanto está à vista. O QEMU espera cada ouvinte confirmar o quadro
+    # antes de seguir, e um Mks.Display escondido (outra VM selecionada, outra aba, janela minimizada) não desenha nem
+    # confirma: a imagem da VM travava para todos (o portbench tela via quadros velhos). Escondido, o Mks.Display é
+    # descartado (o ouvinte dele no QEMU sai junto); ao aparecer, um novo se liga à tela.
+    def make_display(self, entry):
+        d = Mks.Display(hexpand=True, vexpand=True)
+        d.set_auto_resize(False)   # o portbench fixa a resolução do aparelho
+        d.set_screen(entry["screen"])
+        d.connect("unmap", lambda _d, e=entry: GLib.idle_add(self.release_display, e, _d))
+        entry["display"] = d
+        return d
+
+    def release_display(self, entry, d):
+        """Descarta o Mks.Display que saiu de vista (se ainda for o da VM e continuar escondido)."""
+        if entry.get("display") is d and not d.get_mapped():
+            if d.get_parent() is not None:
+                d.get_parent().remove(d)
+            entry["display"] = None
+            d.run_dispose()
+        return GLib.SOURCE_REMOVE
+
+    def on_suspended(self, *_a):
+        """Janela minimizada: descarta as telas; ao voltar, a da VM selecionada se liga de novo."""
+        if self.props.suspended:
+            for entry in self.screens.values():
+                d = entry.get("display")
+                if d is not None:
+                    if d.get_parent() is not None:
+                        d.get_parent().remove(d)
+                    entry["display"] = None
+                    d.run_dispose()
+        if self.state:
+            self.update_view()
 
     def qemu_vanished(self, name, entry):
         if self.screens.get(name) is entry:
             self.hide_display(entry)
-            entry["display"] = entry["session"] = None
+            if entry.get("display") is not None:
+                entry["display"].run_dispose()
+            entry["display"] = entry["session"] = entry["screen"] = None
             if self.state:
                 self.update_view()
 
@@ -1141,10 +1253,21 @@ class Window(Adw.ApplicationWindow):
 
     def show_display(self, name):
         """Mostra a tela da VM <name> (ou a página de status, com None)."""
-        want = self.screens[name]["display"] if name in self.screens else None
+        entry = self.screens.get(name) if name else None
+        want = None
+        # só cria (e liga ao QEMU) se for aparecer de fato: aba Tela aberta e janela não minimizada. Criada escondida,
+        # ela nunca receberia o unmap que a descarta e seguraria a imagem da VM
+        if (entry is not None and entry.get("screen") is not None and not self.props.suspended
+                and self.stack.get_visible_child_name() == "tela"):
+            want = entry["display"] or self.make_display(entry)
         child = self.display_holder.get_first_child()
         if child is not None and child is not want:
             self.display_holder.remove(child)
+            # a que saiu é descartada já (se já estava escondida, o unmap não vem e ela seguiria ligada ao QEMU)
+            for e in self.screens.values():
+                if e.get("display") is child:
+                    e["display"] = None
+                    child.run_dispose()
         if want is not None and want.get_parent() is None:
             self.display_holder.append(want)
         self.screen_stack.set_visible_child_name("display" if want is not None else "status")
@@ -1460,6 +1583,8 @@ class Window(Adw.ApplicationWindow):
             return
         tab = self.stack.get_visible_child_name()
         v = self.vm()
+        if tab == "tela" and v and v["running"]:
+            self.show_display(v["name"])     # a tela da VM se liga de novo ao voltar para a aba
         if tab == "shell" and v:
             # entrar na aba Shell com a VM ligada já abre o shell (uma vez; depois, pelo botão)
             if v["name"] in self.shell_live:

@@ -1,0 +1,116 @@
+# AGENTS.md — portbench para agentes de código
+
+Instruções para qualquer agente (Claude Code, Codex, Copilot, Gemini, Cursor...) que trabalhe neste repositório ou
+use a bancada para testar ports. O projeto é escrito e documentado em português; responda ao usuário em português.
+
+## O que é
+
+O portbench roda CFWs de consoles portáteis (muOS, dArkOS, ROCKNIX, AmberELEC, KNULLI) numa VM QEMU ARM64 no Fedora,
+com o userland original do CFW, um kernel genérico e GPU virgl. Serve para testar ports do PortMaster sem o aparelho.
+Leia [docs/fidelidade.md](docs/fidelidade.md): kernel, GPU e desempenho **não** são os do aparelho.
+
+- `portbench`: a CLI (bash). `gui/portbench_gui.py`: a interface GTK, uma casca sobre a CLI.
+- `lib/`: ajudantes (provision, tela, tecla, agente...). `profiles/<cfw>/`: o que é específico de cada CFW.
+- `docs/<cfw>.md`: como cada CFW foi adaptado à VM e as armadilhas conhecidas.
+- As VMs ficam fora do repositório, em "pastas das VMs" (`./portbench bibliotecas`).
+
+## Interagir com uma VM: `portbench agente`
+
+Use sempre `./portbench agente ...` para operar as VMs. Toda resposta é **um objeto JSON** na saída padrão, com
+`"ok": true|false` (e `"erro"` quando falha); código de saída 0 (ok), 1 (falhou) ou 2 (uso errado). Nada ali pergunta no
+terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (configure seu agente para liberar
+`./portbench agente *`).
+
+| comando | para quê |
+|---|---|
+| `estado [vm]` | lista as VMs: perfil, `ligada`, `tela` (tela por D-Bus disponível), `ssh_porta`, `pasta` |
+| `ligar <vm> [--sem-menu]` | liga com a tela por D-Bus e espera o QEMU subir (o CFW ainda leva ~20–40 s) |
+| `desligar <vm>` | desliga pelo próprio CFW; nunca força |
+| `espera-tela <vm> [png] [--estavel S] [--max S]` | captura quando a imagem para de mudar por S s (padrão 1, máximo 15) |
+| `tela <vm> [png]` | captura agora |
+| `tecla <vm> <passo>...` | aperta botões do controle virtual |
+| `botoes <vm>` | nomes dos botões, a tecla do PC de cada um e os atalhos do CFW (ex.: sair do jogo) |
+| `ssh <vm> '<comando>'` | shell de root na VM; devolve `codigo` e `saida` |
+| `log <vm> <arquivo> [--linhas N]` | as últimas linhas de um arquivo da VM (ex.: o `log.txt` de um port) |
+
+O ciclo para navegar e jogar é **apertar, esperar, olhar**:
+
+```bash
+./portbench agente ligar knulli
+./portbench agente espera-tela knulli /tmp/t.png --estavel 2 --max 60   # o menu assentou? abra o PNG e olhe
+./portbench agente tecla knulli right right a                            # anda no carrossel e entra
+./portbench agente espera-tela knulli /tmp/t.png
+./portbench agente log knulli /userdata/roms/ports/love-teste/log.txt
+./portbench agente tecla knulli hotkey+start                             # sai do jogo (KNULLI)
+```
+
+Passos do `tecla`:
+
+- `a b x y start select hotkey up down left right l1 r1 l2 r2 l3 r3`;
+- analógicos: `leftx- leftx+ lefty- lefty+ rightx- rightx+ righty- righty+`;
+- juntos: `hotkey+start`;
+- segurar: `a@1000` (ms);
+- esperar: `espera:2`;
+- tecla crua do PC: `pc:f1`.
+
+O padrão é 150 ms por botão e 300 ms entre passos. Para ver um botão "aceso" numa captura, segure-o em segundo plano:
+`./portbench tecla <vm> a@3000 & sleep 1; ./portbench agente tela <vm> x.png`.
+
+### Coisas que enganam
+
+- **Nomes dos botões = etiquetas do aparelho** (o `a` é o botão com a etiqueta A). Nos ports, o CFW pode entregar **por
+  posição**: no KNULLI, o A chega ao jogo como SDL `b`, igual ao aparelho de verdade. Não é defeito. O `love-teste`
+  mostra os dois nomes. Veja `docs/knulli.md`.
+- **`espera-tela` com `"estavel": false`**: a tela não parou de mudar (vídeo de fundo, animação, jogo rodando). Isso é
+  normal; use a captura que veio, ou um `--estavel` menor.
+- **A tela só existe se a VM foi ligada com tela por D-Bus** (`agente ligar` ou pela interface). Ligada pelo terminal
+  com a janela do QEMU (`portbench run <vm>`), não há captura.
+- **A interface minimizada podia congelar a imagem.** O QEMU espera cada ouvinte confirmar o quadro. A interface
+  atual solta a tela que não está à vista (pode levar ~3 s depois de minimizar); uma interface antiga aberta ainda causa
+  isso.
+- **Bateria virtual**: a 0% a VM desliga na hora (`desliga em 0%: sim`). `./portbench battery <vm>` mostra e muda
+  (`charger on`, `100`). No KNULLI, o número no canto da tela vem de um cálculo próprio do CFW e pode não bater com o da
+  bateria virtual.
+- **O QEMU às vezes aborta com a tela por D-Bus** (`dbus_scanout_texture: Assertion 'tex_id' failed`, código 134):
+  é do QEMU, intermitente. Ligue de novo.
+
+## Onde ficam as coisas em cada CFW
+
+| CFW | ports (scripts) | PortMaster | autorun do portbench |
+|---|---|---|---|
+| muOS | `/mnt/mmc/ROMS/Ports` (dados em `/mnt/mmc/ports`) | `/mnt/mmc/MUOS/PortMaster` | `/mnt/mmc/portbench-autorun.sh` |
+| dArkOS | `/roms/ports` | `/opt/system/Tools/PortMaster` | `/roms/portbench-autorun.sh` |
+| ROCKNIX | `/storage/roms/ports` | `/storage/roms/ports/PortMaster` | `/storage/portbench-autorun.sh` |
+| AmberELEC | `/storage/roms/ports` | `/storage/roms/ports/PortMaster` | `/storage/portbench-autorun.sh` |
+| KNULLI | `/userdata/roms/ports` | `/userdata/system/.local/share/PortMaster` | `/userdata/portbench-autorun.sh` |
+
+Os ports do PortMaster gravam a própria saída em `<pasta do port>/log.txt`. O port de exemplo do repositório é
+`examples/love-teste`. Para instalá-lo numa VM ligada:
+
+```bash
+tar -C examples -cf - love-teste | ./portbench ssh <vm> 'tar -xf - -C /tmp && sh /tmp/love-teste/install.sh'
+```
+
+## O que NÃO fazer sem o usuário pedir
+
+Estes comandos ficam com o humano: pedem sudo, demoram muito ou apagam e forçam coisas.
+
+- `create`, `provision`, `fsck`, `sd2`: pedem a senha do sudo.
+- `kernel`, `overlay`: compilam por 10–60 min.
+- `stop --forcar`: é como tirar a bateria.
+- `restore`, `mover`: apagam ou movem o estado de uma VM.
+- Apagar arquivos nas pastas das VMs (`disco.qcow2`, `imagem.img`, snapshots).
+- **Commits**: quem faz é o usuário.
+
+## Mexer no código
+
+- Bash com `set -euo pipefail`; Python 3 sem dependências fora da biblioteca padrão e do PyGObject. Comentários e
+  mensagens em português, explicando o porquê.
+- **Não edite o `portbench` (ou um script de `lib/`) no lugar enquanto ele roda.** O bash lê o script aos poucos, e uma
+  VM ligada (`portbench run`) ou uma criação em andamento quebram com erro de sintaxe. Grave um arquivo novo e troque
+  com `rename` (substituição atômica): quem já está lendo continua no antigo.
+- Não use `grep -q` dentro de um pipe com `set -o pipefail`: ele sai no primeiro achado, o programa anterior morre com
+  SIGPIPE e o pipe "falha". Use `grep ... >/dev/null`.
+- Teste o que der sem root e sem VM. Para a interface, uma instância de teste com outro `application_id` não mexe na
+  janela do usuário.
+- `./portbench help` lista todos os comandos; o README explica o uso para humanos.

@@ -1,0 +1,10 @@
+# Atalhos do KNULLI (Batocera) na VM, para a interface (botão de teclado). Uma linha por atalho: ação<TAB>teclas do PC.
+# Conferidos no retroarchcustom.cfg do KNULLI: Hotkey = botão guide (ESC no PC).
+Sair do jogo	segure ESC e aperte ENTER
+Menu do RetroArch	ESC + Z
+Salvar estado	ESC + A
+Carregar estado	ESC + S
+Trocar o slot do estado	ESC + ↑ / ↓
+Voltar no tempo / avançar rápido	ESC + ← / →
+Captura de tela	ESC + Q
+Fechar um port (PortMaster)	ENTER + BACKSPACE (Start + Select)

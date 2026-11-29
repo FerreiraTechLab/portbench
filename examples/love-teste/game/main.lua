@@ -3,6 +3,15 @@ local held, last, t, beep = {}, "(nenhum)", 0, nil
 local shot = os.getenv("PORTBENCH_SHOT")   -- segundos até salvar shot.png na pasta de dados
 local BTN = {"dpup","dpdown","dpleft","dpright","a","b","x","y","leftshoulder","rightshoulder","back","start","guide"}
 local AX = {"leftx","lefty","rightx","righty","triggerleft","triggerright"}
+-- O SDL nomeia os 4 botões da direita pela POSIÇÃO do controle do Xbox (a = baixo). Em aparelhos no layout da
+-- Nintendo (Anbernic, Miyoo, TrimUI...), as etiquetas ficam trocadas: o botão de baixo é o B, o da direita o A.
+-- O CFW decide se mapeia por posição (KNULLI) ou por etiqueta; por isso a tela mostra os dois nomes.
+local POS = {a = "baixo", b = "direita", x = "esquerda", y = "cima"}
+local NINTENDO = {a = "B", b = "A", x = "Y", y = "X"}
+local function names(b)
+  if POS[b] then return b .. " (" .. POS[b] .. "; " .. NINTENDO[b] .. " no Nintendo)" end
+  return b
+end
 local info
 
 local function log(...) print("[love-teste]", ...) io.stdout:flush() end
@@ -22,14 +31,41 @@ function love.load()
   if ok then beep = s else log("audio indisponivel:", s) end
 end
 
+-- índice bruto do botão (bN do gamecontrollerdb), pelo mapeamento do próprio controle: o evento de joystick chega
+-- depois do de gamepad, e guardá-lo mostraria o do aperto anterior
+local function rawname(j, b)
+  local ok, kind, idx, hat = pcall(j.getGamepadMapping, j, b)
+  if not ok or not kind then return "?" end
+  if kind == "button" then return "b" .. (idx - 1) end   -- o Love conta de 1
+  if kind == "hat" then return "h" .. (idx - 1) .. "." .. tostring(hat) end
+  return "a" .. (idx - 1)
+end
+
 function love.gamepadpressed(j, b)
-  held[b], last = true, b
-  log("apertou:", b)
+  local raw = rawname(j, b)
+  held[b], last = true, names(b) .. " · bruto " .. raw
+  log("apertou:", b, POS[b] and ("posição " .. POS[b] .. ", etiqueta Nintendo " .. NINTENDO[b]) or "", "bruto " .. raw)
   if beep then beep:stop() beep:play() end
   if held.start and held.back then love.event.quit() end
 end
 
 function love.gamepadreleased(j, b) held[b] = nil end
+
+-- eixos (analógicos e os gatilhos L2/R2, que no SDL são eixos e não botões): registra quando passam da metade
+local axis_state = {}
+function love.gamepadaxis(j, a, v)
+  local s = v > 0.5 and "+" or (v < -0.5 and "-" or "0")
+  if s ~= (axis_state[a] or "0") then
+    axis_state[a] = s
+    if s ~= "0" then
+      local ok, kind, idx = pcall(j.getGamepadMapping, j, a)
+      local r = ok and kind and ((kind == "button" and "b" or "a") .. (idx - 1)) or "?"
+      last = a .. s .. " · bruto " .. r
+      log("eixo:", a .. s, "bruto " .. r)
+      if beep then beep:stop() beep:play() end
+    end
+  end
+end
 
 function love.update(dt)
   t = t + dt
@@ -48,13 +84,14 @@ function love.draw()
   g.setColor(1, 1, 1)
   g.print("portbench love-teste   " .. love.timer.getFPS() .. " FPS", 16, 12)
   g.print(info, 16, 30)
-  g.print("ultimo botao: " .. last .. "      START + BACK sai", 16, h - 28)
+  g.print("ultimo botao: " .. last, 16, h - 46)
+  g.print("a b x y do SDL = posicao do Xbox;  * = etiqueta Nintendo     START + BACK sai", 16, h - 28)
   for i, b in ipairs(BTN) do
     local x, y = 16 + ((i - 1) % 5) * 122, h * 0.42 + math.floor((i - 1) / 5) * 40
     if held[b] then g.setColor(0.2, 0.8, 0.4) else g.setColor(0.25, 0.28, 0.36) end
     g.rectangle("fill", x, y, 114, 32, 6)
     g.setColor(1, 1, 1)
-    g.print(b, x + 8, y + 9)
+    g.print(NINTENDO[b] and (b .. " / " .. NINTENDO[b] .. "*") or b, x + 8, y + 9)
   end
   local j = love.joystick.getJoysticks()[1]
   for i, a in ipairs(AX) do

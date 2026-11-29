@@ -25,7 +25,7 @@ tentar emular o hardware de cada aparelho.
 | `darkos` (RG351MP/R36, RK3326) | ✅ systemd; 1º boot (exFAT) feito no provision | ✅ NetworkManager, SSH na 2223 | ✅ SDL do próprio dArkOS + GL 4.3 (virgl); som pela placa direta | ✅ `GO-Super Gamepad` reconhecido pelo PortMaster |
 | `rocknix` (R36S, RK3326) | ✅ initramfs do próprio ROCKNIX; STORAGE expandida no provision | ✅ SSH na 2224 | ✅ Sway + EmulationStation com o Mesa virgl do portbench | ⏳ `r36s_Gamepad` criado; ports não testados |
 | `amberelec` (RG351MP, RK3326) | ✅ initramfs do próprio AmberELEC; SYSTEM squashfs LZO | ✅ DHCP, SSH, download pelo PortMaster | ✅ EmulationStation e ports, GLES 3.2 com o Mesa virgl do Debian 12 (glibc 2.36) | ✅ `GO-Super Gamepad` no EmulationStation e nos ports |
-| `knulli` (RG28XX, H700) | ⏳ initramfs com o busybox do próprio KNULLI e um init do portbench; ainda não ligado | ⏳ Dropbear na 2226 | ⏳ Mesa virgl (Debian 12) + o SDL 2.32.8 do KNULLI com KMSDRM | ⏳ `Deeplay-keys` |
+| `knulli` (RG28XX, H700) | ✅ initramfs com o busybox do próprio KNULLI e um init do portbench; camada do portbench na raiz | ✅ Dropbear na 2226, PortMaster (`portbench portmaster`) | ✅ EmulationStation, RetroArch e ports (Love), GLES 3.2 com o Mesa virgl do Debian 12 + o SDL do KNULLI com KMSDRM; som pelo PipeWire | ✅ `Deeplay-keys` no ES, no RetroArch e nos ports |
 
 Leia [docs/fidelidade.md](docs/fidelidade.md) antes de confiar num resultado: o userland é o original,
 mas kernel, GPU e desempenho **não** são os do aparelho.
@@ -114,6 +114,32 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
   `127.0.0.1`: a padrão do perfil (muOS 2222, dArkOS 2223, ROCKNIX 2224, AmberELEC 2225, KNULLI 2226) se estiver livre, senão uma de 2230
   a 2299. VMs criadas antes disso ganham a delas na próxima vez que forem usadas desligadas.
 * Desligar: `./portbench stop muos` desliga pelo próprio muOS (como no menu); só força se ele não responder.
+* **Agentes de código** (Claude Code, Codex, Copilot...): leiam o [AGENTS.md](AGENTS.md). `./portbench agente ...` faz
+  o mesmo que os comandos abaixo, com respostas em JSON e nada destrutivo (estado, ligar, desligar, tela,
+  espera-tela, tecla, botoes, ssh, log).
+* Botões sem ninguém no teclado (testes automáticos, agentes): `./portbench tecla <vm> <passo>...` aperta o controle
+  virtual da VM ligada pelo QEMU, como se alguém usasse o teclado da janela. Os nomes seguem as etiquetas do aparelho:
+
+  ```bash
+  ./portbench tecla knulli down down a          # desce duas vezes no menu e confirma
+  ./portbench tecla knulli hotkey+start         # juntos: sai do jogo no KNULLI
+  ./portbench tecla knulli right@1500 espera:2 b  # segura → por 1,5 s, espera 2 s, aperta B
+  ./portbench tecla knulli pc:f1                # tecla crua do PC (nome do QEMU)
+  ```
+
+  Botões: `a b x y start select hotkey up down left right l1 r1 l2 r2` e os analógicos (`leftx- lefty+ ...`).
+  Opções: `--segurar MS` (padrão 150) e `--intervalo MS` entre passos (padrão 300). As teclas são as do
+  `guest/keymap.conf` (o padrão que vai para a VM).
+* Ver a tela sem olhar a janela: `./portbench tela <vm> [arquivo.png]` grava um PNG do que a VM mostra agora (sem
+  arquivo: `tela-<vm>-<data>.png` na pasta atual). Junto com o `tecla`, um agente aperta, olha e decide:
+
+  ```bash
+  ./portbench tecla knulli down a && sleep 2 && ./portbench tela knulli agora.png
+  ```
+
+  Funciona com a VM ligada pela interface (ou `run --display dbus`). Com o virgl, o screendump do QEMU não tem a
+  imagem: o `lib/tela.py` se registra como mais um ouvinte da tela por D-Bus (como a interface) e lê o buffer da GPU
+  (dmabuf, linear ou X-tiled da Intel).
 * Botão de energia: `./portbench power muos` dá um toque no botão, e o muOS reage como no aparelho
   (no padrão, suspende e volta; o SSH volta sozinho em cerca de 30 s).
 * Bateria virtual (o muOS e os ports a veem em `/sys/class/power_supply`):

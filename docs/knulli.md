@@ -77,10 +77,60 @@ usa `--enable-video-kmsdrm --disable-video-mali`. O arquivo tem o mesmo nome do 
 
 ## Gamepad
 
-O controle do H700 é o `Deeplay-keys` (GUID `19000000010000000100000000010000`), com o mapeamento interno do
-`es_input.cfg`. O KNULLI não traz a linha dele num `gamecontrollerdb` (o Batocera gera os mapeamentos a partir
-do `es_input.cfg`). O provision grava uma (`PAD_MAPPING` no perfil) com os mesmos índices, e o studio-pad cria
-o controle com essa identidade.
+O controle do H700 é o `Deeplay-keys` (GUID `19000000010000000100000000010000`). As teclas do PC seguem as
+**etiquetas** do aparelho (X = botão A), com os índices do `es_input.cfg`: A = `b3`, B = `b4`, X = `b6`, Y = `b5`. O
+provision grava essa linha (`PAD_MAPPING` no perfil) para o studio-pad, e o EmulationStation confirma com o A e volta
+com o B, como no aparelho.
+
+Nos ports, o KNULLI mapeia por **posição**: o `/tmp/gamecontrollerdb.txt` que ele gera, e que o PortMaster passa aos
+ports, diz `b:b3, a:b4`. O SDL chama de `a` o botão de baixo (o do Xbox), que no Anbernic tem a etiqueta B. Então o
+botão A (tecla X) chega aos ports como SDL `b`, igual num RG28XX de verdade. Um port que mostra o nome SDL (como o
+`love-teste`) mostra "b" para o A. Não é erro do portbench.
+
+## Teclas na VM
+
+O teclado do PC vira o controle `Deeplay-keys` ([guest/keymap.conf](../guest/keymap.conf); clique na tela da VM
+antes). Os botões do aparelho e as combinações do KNULLI (Batocera), com o **Hotkey** (o botão `guide`) segurado:
+
+| PC | botão |
+|---|---|
+| setas | direcional |
+| X / Z | A / B |
+| S / A | X / Y |
+| Q / W | L1 / R1 |
+| 1 / 2 | L2 / R2 |
+| ENTER / BACKSPACE | Start / Select |
+| **ESC** | **Hotkey** |
+| I J K L | analógico esquerdo |
+| T F G H | analógico direito |
+
+| no jogo (RetroArch; `retroarchcustom.cfg` do KNULLI) | PC |
+|---|---|
+| **sair do jogo** | segure **ESC** e aperte **ENTER** (Hotkey + Start) |
+| menu do RetroArch | ESC + Z (Hotkey + B) |
+| salvar estado | ESC + A (Hotkey + Y) |
+| carregar estado | ESC + S (Hotkey + X) |
+| trocar o slot do estado | ESC + ↑ / ↓ |
+| voltar no tempo / avançar rápido | ESC + ← / → |
+| captura de tela | ESC + Q (Hotkey + L1) |
+
+Nos ports, o PortMaster usa os próprios atalhos (em geral, Select + Start fecha o port).
+
+Na interface, o botão de teclado no topo mostra estas tabelas para a VM selecionada: os atalhos vêm de
+`profiles/<perfil>/atalhos.txt` (um por linha: ação, TAB, teclas) e o controle, de `guest/keymap.conf`.
+
+## PortMaster
+
+O KNULLI traz só o instalador (`/usr/share/portmaster`). `portbench portmaster knulli` (ou o menu ⋮ → Instalar/
+atualizar o PortMaster) instala o oficial como esse instalador faria: a pasta em
+`/userdata/system/.local/share/PortMaster` (o `$XDG_DATA_HOME` do Batocera, onde o `PortMaster.sh` e os ports a
+procuram), com o override `PortMaster/batocera` (o `control.txt` com `directory="userdata/roms"`), e o
+`PortMaster.sh` em `/userdata/roms/ports`. Uma pasta `PortMaster` deixada em `roms/ports` por um portbench antigo é
+removida: com ela, o `control.txt` genérico procurava `/roms/ports/PortMaster`, que não existe no KNULLI. Depois o
+EmulationStation reinicia para ele aparecer em Ports. O reinício roda fora da sessão SSH (`setsid`): o `S31emulationstation` inicia o
+`emulationstation-standalone` em segundo plano, e como filho do SSH ele morria quando a sessão fechava. O ES ficava
+em loop ou não voltava. Se isso acontecer (portbench antigo), reinicie a VM ou rode:
+`./portbench ssh knulli 'setsid /etc/init.d/S31emulationstation restart </dev/null >/dev/null 2>&1 &'`.
 
 ## Bateria
 
@@ -89,7 +139,9 @@ nome, e o carregador é `axp2202-usb`. Com o carregador ligado, o `charger` do `
 carregamento e espera o botão de energia ("Press Power Button to Boot"). A bateria virtual começa desligada do
 carregador, então o boot segue direto.
 
-## Ainda não testado
+## Estado
 
-Nada disto foi ligado ainda: boot, Dropbear, EmulationStation com o Mesa e SDL do portbench, áudio
-(PipeWire com o virtio-snd) e o `fbset` que o `rcS` roda para o RG28XX.
+Testado: boot pelo init do portbench, Dropbear, EmulationStation com o Mesa virgl e o SDL do portbench,
+controle (o ES passa `Deeplay-keys` com 16 botões, 1 direcional e 4 eixos aos emuladores), um jogo de C64 no
+RetroArch (`vice_x64`) com imagem, controle e som (PipeWire no virtio-snd, tocando), e a instalação do PortMaster.
+Ainda não testado: um port pelo PortMaster.

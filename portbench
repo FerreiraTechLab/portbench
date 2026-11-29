@@ -28,6 +28,13 @@
 #   portbench battery <vm> [N|drain R|charge R|charger on|off|cutoff on|off]
 #                                             mostra ou muda a bateria virtual (N = carga em %)
 #   portbench power <vm>                      aperta o botão de energia virtual
+#   portbench tecla <vm> <passo>...           aperta botões do controle na VM ligada (para testes e agentes):
+#                                             a b x y start select hotkey up l1 r2..., hotkey+start (juntos),
+#                                             a@1000 (segura 1 s), espera:2, pc:f1 (tecla crua do PC)
+#   portbench tela <vm> [arquivo.png]         captura a tela da VM ligada pela interface (tela por D-Bus) num PNG
+#   portbench agente <subcomando> ...         para agentes (Claude Code, Codex, Copilot...): respostas em JSON, nada
+#                                             destrutivo. estado, ligar, desligar, tela, espera-tela, tecla, botoes,
+#                                             ssh, log. Veja AGENTS.md e: portbench agente ajuda
 #   portbench stop <vm> [--forcar]            desliga pelo próprio CFW (ou força, se não responder);
 #                                             --forcar: encerra o QEMU na hora (VM travada)
 #   portbench mover <vm> <pasta> [--levar-imagem]
@@ -848,6 +855,30 @@ case "$cmd" in
     qmp system_powerdown && echo "botão de energia apertado"
     ;;
 
+  agente)
+    # A CLI para agentes: JSON, sem perguntas, sem nada destrutivo (lib/agente.py, AGENTS.md)
+    exec python3 -I "$ROOT/lib/agente.py" "$ROOT" "$@"
+    ;;
+
+  tela)
+    # Captura da tela (PNG) para testes e agentes: o que a VM mostra agora. Só com a tela por D-Bus (ligada pela
+    # interface, ou run --display dbus): com o virgl, o screendump do QEMU não tem a imagem. Detalhes: lib/tela.py
+    load_vm "${1:-}"; shift || true
+    ! vm_off || die "a VM $VM está desligada"
+    OUT=${1:-tela-$VM-$(date +%Y%m%d-%H%M%S).png}; [ $# -gt 0 ] && shift
+    python3 -I "$ROOT/lib/tela.py" "$RUNDIR/$VM.bus" "$OUT" "$@"
+    ;;
+
+  tecla|teclas)
+    # Botões do controle virtual pelo nome (a, start, hotkey+start...), como se alguém apertasse no teclado da janela:
+    # o QEMU recebe as teclas (QMP send-key) e o studio-pad, na VM, as transforma nos botões (keymap.conf).
+    # Para testes automáticos e agentes que precisam jogar/navegar um port. Detalhes: lib/tecla.py
+    load_vm "${1:-}"; shift || true
+    ! vm_off || die "a VM $VM está desligada"
+    [ $# -gt 0 ] || die "uso: portbench tecla $VM <passo>... (ex.: a, start, hotkey+start, a@1000, espera:2, pc:f1)"
+    python3 -I "$ROOT/lib/tecla.py" "$(QMP)" "$ROOT/guest/keymap.conf" "$@"
+    ;;
+
   stop)
     load_vm "${1:-}"
     [ -S "$(QMP)" ] && ! vm_off || die "VM $VM não está ligada"
@@ -986,11 +1017,21 @@ case "$cmd" in
     echo "portbench: $URL"
     curl -fL --progress-bar -o "$W/PortMaster.zip" "$URL" || die "não consegui baixar o PortMaster"
     pb_stage "Preparando o PortMaster (permissões)"
-    python3 -I "$ROOT/lib/portmaster.py" "$W/PortMaster.zip" "$W/x" || die "o zip do PortMaster não é o esperado"
+    python3 -I "$ROOT/lib/portmaster.py" "$W/PortMaster.zip" "$W/x" ${PORTMASTER_OVERRIDE:+"$PORTMASTER_OVERRIDE"} \
+      || die "o zip do PortMaster não é o esperado"
+    # a pasta PortMaster/ vai para PORTMASTER_DIR; o PortMaster.sh (o que aparece em Ports) para PORTMASTER_SCRIPT_DIR
+    # (KNULLI: o PortMaster mora em /userdata/system/.local/share e o script em /userdata/roms/ports)
+    SD=${PORTMASTER_SCRIPT_DIR:-$PORTMASTER_DIR}
     pb_stage "Copiando para a VM ($PORTMASTER_DIR)"
-    tar -C "$W/x" --owner=0 --group=0 -cf - . | "$0" ssh "$VM" "mkdir -p '$PORTMASTER_DIR' && tar -xf - -C '$PORTMASTER_DIR' && sync" \
+    tar -C "$W/x" --owner=0 --group=0 -cf - PortMaster | "$0" ssh "$VM" "mkdir -p '$PORTMASTER_DIR' && rm -rf '$PORTMASTER_DIR/PortMaster' && tar -xf - -C '$PORTMASTER_DIR' && sync" \
       || die "não consegui copiar para a VM (SSH no ar?)"
-    echo "portbench: PortMaster instalado em $PORTMASTER_DIR/PortMaster (e $PORTMASTER_DIR/PortMaster.sh)"
+    tar -C "$W/x" --owner=0 --group=0 -cf - PortMaster.sh | "$0" ssh "$VM" "mkdir -p '$SD' && tar -xf - -C '$SD' && sync" \
+      || die "não consegui copiar o PortMaster.sh para a VM"
+    # portbench antigo instalava a pasta junto do script; se ela ficou lá, sai (o PortMaster acharia a errada)
+    if [ "$SD" != "$PORTMASTER_DIR" ]; then
+      "$0" ssh "$VM" "[ -f '$SD/PortMaster/control.txt' ] && rm -rf '$SD/PortMaster' && echo 'portbench: removida a cópia antiga em $SD/PortMaster'; true"
+    fi
+    echo "portbench: PortMaster instalado em $PORTMASTER_DIR/PortMaster (e $SD/PortMaster.sh)"
     if [ -n "${PORTMASTER_AFTER:-}" ]; then
       pb_stage "Reiniciando o menu do CFW para o PortMaster aparecer"
       "$0" ssh "$VM" "$PORTMASTER_AFTER" || echo "portbench: aviso: o menu não reiniciou; reinicie a VM para o PortMaster aparecer"

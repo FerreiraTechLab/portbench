@@ -17,3 +17,6 @@ profiles/*/local.conf
 
 # cache do Python (gui/, lib/status.py)
 __pycache__/
+
+# configurações locais do Claude Code (permissões deste PC)
+.claude/settings.local.json
