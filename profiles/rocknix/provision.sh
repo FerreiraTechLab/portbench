@@ -61,6 +61,6 @@ profile_overlay() {
     rm -rf "$MNT/.portbench/usr/lib/pkgconfig"
     echo "   GL: Mesa 26.2.4 (virgl) em /storage/.portbench/usr/lib"
   else
-    echo "   AVISO: falta o Mesa do ROCKNIX (overlay/mesa.sh build 26.2.4 /usr wayland,x11 rocknix-mesa)"
+    echo "   AVISO: falta o Mesa do ROCKNIX: rode portbench overlay rocknix e depois portbench provision $VM"
   fi
 }

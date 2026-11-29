@@ -10,8 +10,9 @@ portbench create muos muos MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 portbench run muos
 ```
 
-Ou pela interface gráfica (`./portbench gui`): **+ Nova VM**, escolha o CFW e a imagem, e ligue. A tela da VM
-aparece dentro da janela.
+Ou pela interface gráfica (`./portbench gui`): **+ Nova VM**, escolha a imagem, o CFW e onde salvar, e ligue.
+A tela da VM aparece dentro da janela; a aba **Shell** abre um shell de root nela (SSH) e a aba **Console**
+mostra o console serial (boot do CFW).
 
 A ideia é a do AVD do Android Studio: **um kernel genérico + perfis declarativos por CFW**, em vez de
 tentar emular o hardware de cada aparelho.
@@ -56,8 +57,11 @@ O repositório é o console; as VMs ficam numa pasta à parte, uma subpasta por 
 └── muos-teste/       outra VM do mesmo CFW, com o próprio disco
 ```
 
-Qual pasta: `PORTBENCH_DATA`, senão a escolhida neste PC (`./portbench biblioteca <pasta>`, ou no menu da
-interface), senão um pendrive/HD com o rótulo `PORTBENCH`, senão `~/.local/share/portbench`.
+Pastas conhecidas (a lista e a interface mostram as VMs de todas): `~/.local/share/portbench` (sempre), um
+pendrive/HD com o rótulo `PORTBENCH` (quando plugado) e as adicionadas neste PC
+(`./portbench biblioteca adicionar <pasta>`, ou "Onde salvar" na Nova VM). `create --pasta <pasta>` escolhe
+onde criar; sem ela, vai para a padrão (`./portbench bibliotecas` mostra qual). Cada pasta tem o próprio
+`comum/`: o que faltar é copiado de outra pasta (~260 MB, uma vez), e uma VM no PC não depende do pendrive.
 
 ```bash
 sudo mkfs.ext4 -L PORTBENCH /dev/sdX   # ext4 (FAT/exFAT não guardam links nem permissões); o rótulo é o que conta

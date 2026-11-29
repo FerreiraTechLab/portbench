@@ -2,11 +2,11 @@
 """lib/status.py: estado da bancada em JSON (chamado por: portbench json).
 
 Entrada (stdin), uma linha por item, separada por TAB:
-  LIB     <pasta das VMs>  <variavel|escolhida|cartucho|pc>  <aviso>
-  COMUM   <1 se há kernel>  <1 se há overlay>
-  LEGACY  1                                    (há <pasta>/build no formato antigo)
-  P       <perfil>  <NAME>  <SSH_HOST_PORT>  <FRONTEND_START>  <BATTERY_DRAIN>
-  V       <vm>  <perfil>  <imagem de origem>
+  WARN  <aviso sobre pastas inacessíveis>
+  L     <pasta das VMs>  <cartucho|pc|adicionada|variavel>  <1 se padrão>  <1 se tem kernel>  <1 se tem overlay>
+        <1 se tem build/ antigo>
+  P     <perfil>  <NAME>  <SSH_HOST_PORT>  <FRONTEND_START>  <BATTERY_DRAIN>  <parte extra do overlay (OVERLAY_EXTRA)>
+  V     <vm>  <perfil>  <imagem de origem>  <pasta das VMs>
 Argumento: <pasta dos sockets QMP> (<vm>.qmp)
 """
 import json
@@ -47,34 +47,44 @@ def disk_info(disk):
     return {"used": info.get("actual-size"), "snapshots": snaps}
 
 
+def overlay_ok(lib, extra):
+    base = os.path.join(lib, "comum", "overlay")
+    return os.path.isdir(base) and (not extra or os.path.isdir(os.path.join(base, extra)))
+
+
 def main():
     rundir = sys.argv[1]
     running = running_qmp_sockets()
-    out = {"lib": None, "comum": {"kernel": False, "overlay": False}, "legacy": False,
-           "profiles": [], "vms": []}
+    out = {"warning": "", "libs": [], "profiles": [], "vms": []}
+    extras = {}
     for line in sys.stdin.read().splitlines():
         f = line.split("\t")
-        if f[0] == "LIB":
+        if f[0] == "WARN":
+            out["warning"] = f[1] if len(f) > 1 else ""
+        elif f[0] == "L":
             du = shutil.disk_usage(f[1])
-            out["lib"] = {"path": f[1], "source": f[2], "warning": f[3] if len(f) > 3 else "",
-                          "free": du.free, "total": du.total}
-        elif f[0] == "COMUM":
-            out["comum"] = {"kernel": f[1] == "1", "overlay": f[2] == "1"}
-        elif f[0] == "LEGACY":
-            out["legacy"] = True
+            out["libs"].append({"path": f[1], "source": f[2], "default": f[3] == "1",
+                                "kernel": f[4] == "1", "overlay": f[5] == "1", "legacy": f[6] == "1",
+                                "free": du.free, "total": du.total})
         elif f[0] == "P":
+            extras[f[1]] = f[6] if len(f) > 6 else ""
             out["profiles"].append({"id": f[1], "name": f[2], "ssh": bool(f[3]), "native": bool(f[4]),
-                                    "battery": bool(f[5])})
+                                    "battery": bool(f[5]), "overlay_extra": extras[f[1]]})
         elif f[0] == "V":
-            name, profile, image = f[1], f[2], f[3]
-            vdir = os.path.join(out["lib"]["path"], name)
-            disk = os.path.join(vdir, "disco.qcow2")
-            vm = {"name": name, "profile": profile, "image": image,
+            name, profile, image, lib = f[1], f[2], f[3], f[4]
+            disk = os.path.join(lib, name, "disco.qcow2")
+            vm = {"name": name, "profile": profile, "image": image, "lib": lib,
                   "image_ok": bool(image) and os.path.exists(image),
                   "disk": os.path.exists(disk),
-                  "running": os.path.join(rundir, f"{name}.qmp") in running}
+                  "running": os.path.join(rundir, f"{name}.qmp") in running,
+                  "overlay_ok": overlay_ok(lib, extras.get(profile, ""))}
             vm.update(disk_info(disk) if vm["disk"] else {"used": None, "snapshots": []})
             out["vms"].append(vm)
+    # o overlay de cada perfil existe em alguma pasta? (o create copia de lá)
+    for p in out["profiles"]:
+        p["overlay_anywhere"] = any(overlay_ok(lib["path"], p["overlay_extra"]) for lib in out["libs"])
+    out["kernel_anywhere"] = any(lib["kernel"] for lib in out["libs"])
+    out["legacy"] = any(lib["legacy"] for lib in out["libs"])
     json.dump(out, sys.stdout, ensure_ascii=False)
     print()
 

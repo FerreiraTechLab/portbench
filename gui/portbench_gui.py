@@ -3,10 +3,12 @@
 
 É uma casca sobre o CLI: o estado vem de `portbench json` e cada ação chama um comando do portbench.
 * VMs: cada uma é uma pasta <pasta das VMs>/<vm>/ (vm.conf, disco.qcow2...), criada com `portbench create`.
+  Pode haver várias pastas das VMs (no PC, num pendrive...); a lista mostra as VMs de todas.
 * Tela: a VM roda com `portbench run <vm> --display dbus`; o QEMU exporta a tela no D-Bus da sessão
   (org.qemu) e o libmks a mostra aqui. Uma VM por vez (o nome org.qemu é único na sessão).
 * Console: comandos longos (ligar, criar, compilar, migrar) rodam num terminal (VTE); o console serial do
   CFW e a senha do sudo aparecem ali.
+* Shell: `portbench ssh <vm>` num segundo terminal (um shell de root na VM ligada).
 """
 import json
 import os
@@ -42,6 +44,16 @@ def mb(n):
     return f"{n / 1e6:.0f} MB" if n < 1e9 else gb(n)
 
 
+def home_short(path):
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
+
+
+def lib_label(lib):
+    """Nome curto de uma pasta das VMs: Pendrive PORTBENCH, Neste PC ou o caminho."""
+    return {"cartucho": "Pendrive PORTBENCH", "pc": "Neste PC"}.get(lib["source"], home_short(lib["path"]))
+
+
 def portbench(args, done=None, merge=True):
     """Roda `portbench <args>` sem travar a janela; done(ok, saída) quando terminar."""
     flags = Gio.SubprocessFlags.STDOUT_PIPE | (Gio.SubprocessFlags.STDERR_MERGE if merge
@@ -69,33 +81,59 @@ def last_line(text):
     return lines[-1] if lines else ""
 
 
+def pick_folder(parent, title, initial, callback):
+    """Seletor de pastas do GNOME; callback(caminho) se o usuário escolher."""
+    dlg = Gtk.FileDialog(title=title, modal=True)
+    if initial and os.path.isdir(initial):
+        dlg.set_initial_folder(Gio.File.new_for_path(initial))
+
+    def chosen(d, res):
+        try:
+            folder = d.select_folder_finish(res)
+        except GLib.Error:
+            return   # cancelado
+        callback(folder.get_path())
+
+    dlg.select_folder(parent, None, chosen)
+
+
 class NewVmDialog(Adw.Dialog):
-    """Nova VM: nome, CFW, imagem (seletor de arquivos) e, para .img de fora, copiar ou usar onde está."""
+    """Nova VM: imagem (seletor de arquivos), CFW, nome, onde salvar e, para .img de fora, copiar ou não."""
 
     def __init__(self, win):
-        super().__init__(title="Nova VM", content_width=560)
+        super().__init__(title="Nova VM", content_width=600)
         self.win = win
         self.path = None
         self.name_edited = False
         st = win.state
         self.profiles = st["profiles"]
         self.taken = {v["name"] for v in st["vms"]}
+        self.libs = [dict(lib) for lib in st["libs"]]
 
         page = Adw.PreferencesPage()
-        g1 = Adw.PreferencesGroup(description=f"A VM fica numa pasta com o nome dela, em {st['lib']['path']} "
-                                              f"({gb(st['lib']['free'])} livres).")
-        self.cfw = Adw.ComboRow(title="CFW e aparelho",
-                                model=Gtk.StringList.new([p["name"] for p in self.profiles]))
-        self.cfw.connect("notify::selected", lambda *_a: self.suggest_name())
-        self.name = Adw.EntryRow(title="Nome da VM (vira o nome da pasta)")
-        self.name.connect("changed", self.on_name_changed)
+        g1 = Adw.PreferencesGroup()
         self.img = Adw.ActionRow(title="Imagem oficial", subtitle="nenhuma escolhida (.img, .img.gz ou .img.xz)")
         pick = Gtk.Button(label="Escolher…", valign=Gtk.Align.CENTER)
         pick.connect("clicked", lambda _b: self.choose_image())
         self.img.add_suffix(pick)
         self.img.set_activatable_widget(pick)
+        self.cfw = Adw.ComboRow(title="CFW e aparelho",
+                                model=Gtk.StringList.new([p["name"] for p in self.profiles]))
+        self.cfw.connect("notify::selected", lambda *_a: self.suggest_name())
+        self.name = Adw.EntryRow(title="Nome da VM (vira o nome da pasta)")
+        self.name.connect("changed", self.on_name_changed)
         for r in (self.img, self.cfw, self.name):
             g1.add(r)
+
+        # onde salvar: as pastas das VMs conhecidas (PC, pendrive...) ou outra
+        g2 = Adw.PreferencesGroup(title="Onde salvar")
+        self.where = Adw.ComboRow(title="Pasta das VMs")
+        other = Gtk.Button(label="Outra pasta…", valign=Gtk.Align.CENTER)
+        other.connect("clicked", lambda _b: pick_folder(self.win, "Onde salvar a VM", os.path.expanduser("~"),
+                                                         self.add_folder))
+        self.where.add_suffix(other)
+        self.fill_where(next((i for i, lib in enumerate(self.libs) if lib["default"]), 0))
+        g2.add(self.where)
 
         # só para .img fora da pasta das VMs: o usuário escolhe a cada vez (nada marcado de início)
         self.how = Adw.PreferencesGroup(title="O que fazer com a imagem", visible=False)
@@ -113,11 +151,10 @@ class NewVmDialog(Adw.Dialog):
         self.how.add(self.place_row)
 
         self.note = Gtk.Label(wrap=True, xalign=0, css_classes=["dim-label"], margin_top=6)
-        page.add(g1)
-        page.add(self.how)
         g3 = Adw.PreferencesGroup()
         g3.add(self.note)
-        page.add(g3)
+        for g in (g1, g2, self.how, g3):
+            page.add(g)
 
         self.ok = Gtk.Button(label="Criar", css_classes=["suggested-action"], sensitive=False)
         self.ok.connect("clicked", lambda _b: self.create())
@@ -126,19 +163,42 @@ class NewVmDialog(Adw.Dialog):
         tv = Adw.ToolbarView(content=page)
         tv.add_top_bar(header)
         self.set_child(tv)
+        self.where.connect("notify::selected", lambda *_a: self.validate())   # só depois de tudo existir
         self.suggest_name()
-        self.validate()
 
+    # ---- onde salvar
+    def fill_where(self, select):
+        labels = [f"{lib_label(lib)} — {home_short(lib['path'])} ({gb(lib['free'])} livres)" if lib.get("free")
+                  else f"{home_short(lib['path'])} (nova)" for lib in self.libs]
+        self.where.set_model(Gtk.StringList.new(labels))
+        self.where.set_selected(select)
+
+    def add_folder(self, path):
+        path = os.path.realpath(path)
+        for i, lib in enumerate(self.libs):
+            if lib["path"] == path:
+                self.where.set_selected(i)
+                return
+        try:
+            st = os.statvfs(path)
+            free = st.f_bavail * st.f_frsize
+        except OSError:
+            free = 0
+        self.libs.append({"path": path, "source": "adicionada", "default": False, "free": free})
+        self.fill_where(len(self.libs) - 1)
+
+    def target(self):
+        i = self.where.get_selected()
+        return self.libs[i] if i != Gtk.INVALID_LIST_POSITION and i < len(self.libs) else None
+
+    # ---- CFW e nome
     def profile(self):
         i = self.cfw.get_selected()
         return self.profiles[i] if i != Gtk.INVALID_LIST_POSITION and i < len(self.profiles) else None
 
     def suggest_name(self):
-        if self.name_edited:
-            self.validate()
-            return
         p = self.profile()
-        if p:
+        if p and not self.name_edited:
             base, n, name = p["id"], 2, p["id"]
             while name in self.taken:
                 name, n = f"{base}-{n}", n + 1
@@ -150,6 +210,7 @@ class NewVmDialog(Adw.Dialog):
         self.name_edited = True
         self.validate()
 
+    # ---- imagem
     def choose_image(self):
         dlg = Gtk.FileDialog(title="Imagem oficial do CFW", modal=True)
         f = Gtk.FileFilter(name="Imagens de firmware (.img, .img.gz, .img.xz)")
@@ -174,23 +235,24 @@ class NewVmDialog(Adw.Dialog):
         size = os.path.getsize(path)
         base = os.path.basename(path)
         self.img.set_subtitle(f"{GLib.markup_escape_text(base)} ({gb(size)})")
-        # sugere o CFW pelo nome do arquivo
         low = base.lower()
-        for i, p in enumerate(self.profiles):
+        for i, p in enumerate(self.profiles):   # sugere o CFW pelo nome do arquivo
             if any(k in low for k in IMAGE_HINTS.get(p["id"], (p["id"],))):
                 self.cfw.set_selected(i)
                 break
-        lib = os.path.realpath(self.win.state["lib"]["path"])
-        is_img = not low.endswith((".gz", ".xz"))
-        inside = os.path.realpath(path).startswith(lib + os.sep)
-        self.how.set_visible(is_img and not inside)
         self.copy.set_active(False)
         self.place.set_active(False)
         self.copy_row.set_subtitle(f"A VM fica autocontida; ocupa {gb(size)} na pasta das VMs")
         self.validate()
 
+    def image_inside_target(self):
+        t = self.target()
+        return bool(t and self.path) and os.path.realpath(self.path).startswith(t["path"] + os.sep)
+
     def validate(self):
         name = self.name.get_text().strip()
+        is_img = bool(self.path) and not self.path.lower().endswith((".gz", ".xz"))
+        self.how.set_visible(is_img and not self.image_inside_target())
         problems = []
         if not self.path:
             problems.append("Escolha a imagem oficial do CFW.")
@@ -202,16 +264,24 @@ class NewVmDialog(Adw.Dialog):
             problems.append(f"Já existe uma VM “{name}”.")
         if self.how.get_visible() and not (self.copy.get_active() or self.place.get_active()):
             problems.append("Escolha se a imagem é copiada ou usada onde está.")
+        p = self.profile()
+        if p and not p["overlay_anywhere"]:
+            extra = f" do perfil (portbench overlay {p['id']})" if p["overlay_extra"] else " (portbench overlay)"
+            problems.append(f"Falta compilar o overlay{extra}; sem ele, a VM ficaria sem gráfico.")
         info = []
-        if self.path and self.path.lower().endswith((".gz", ".xz")):
+        t = self.target()
+        if t and not t.get("default") and t["source"] != "pc" and t["source"] != "cartucho":
+            info.append(f"A pasta {home_short(t['path'])} passa a aparecer na lista.")
+        if self.path and not is_img:
             info.append("A imagem compactada será descompactada na pasta da VM (ocupa o tamanho descompactado; "
                         "o muOS tem ~8 GB).")
+        info.append("Se a pasta ainda não tiver o kernel e o overlay, eles são copiados de outra (~260 MB, uma vez).")
         info.append("A criação roda na aba Console e pede a senha do sudo lá.")
         self.note.set_label("\n".join(problems + info))
         self.ok.set_sensitive(not problems)
 
     def create(self):
-        args = ["create", self.name.get_text().strip(), self.profile()["id"], self.path]
+        args = ["create", self.name.get_text().strip(), self.profile()["id"], self.path, "--pasta", self.target()["path"]]
         if self.how.get_visible():
             args.append("--copiar" if self.copy.get_active() else "--no-lugar")
         self.close()
@@ -221,47 +291,44 @@ class NewVmDialog(Adw.Dialog):
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="portbench")
-        self.set_default_size(1060, 680)
+        self.set_default_size(1080, 700)
         self.state = None          # último `portbench json`
         self.sel = None            # VM selecionada
         self.rows = {}             # VM -> Adw.ActionRow da lista
-        self.job = None            # (tipo, vm) do comando rodando no terminal: vm, create, provision, migrar, build
+        self.job = None            # (tipo, vm) do comando rodando no Console: vm, create, provision, migrar, build
         self.screen_vm = None      # VM da tela conectada (pelo -name portbench-<vm>)
         self.session = None
         self.display = None
+        self.shell_vm = None       # VM do shell (SSH) aberto na aba Shell
         self.closing = False
         self.refreshing = False
         self.snap_rows = []
         self.select_after = None   # VM a selecionar quando aparecer na lista
-        self._banner = None        # ação do aviso do topo: migrar, lib ou build
+        self._banner = None        # ação do aviso do topo
 
         self.toasts = Adw.ToastOverlay()
         split = Adw.NavigationSplitView()
         self.toasts.set_child(split)
         self.set_content(self.toasts)
 
-        # ---- barra lateral: VMs ----
+        # ---- barra lateral: VMs, agrupadas por pasta ----
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.list.connect("row-selected", self.on_select)
+        self.list.set_sort_func(self.sort_rows)
+        self.list.set_header_func(self.row_header)
         side_header = Adw.HeaderBar()
         add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Nova VM")
         add.connect("clicked", lambda _b: self.new_vm())
         side_header.pack_start(add)
         menu = Gio.Menu()
-        menu.append("Pasta das VMs…", "win.lib-choose")
-        menu.append("Voltar à pasta padrão", "win.lib-default")
-        side_header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
-                                            tooltip_text="Menu"))
-        for name, cb in (("lib-choose", self.lib_choose), ("lib-default", self.lib_default)):
-            act = Gio.SimpleAction.new(name, None)
-            act.connect("activate", lambda *_a, f=cb: f())
-            self.add_action(act)
+        menu.append("Adicionar pasta de VMs…", "win.lib-add")
+        side_header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
+        act = Gio.SimpleAction.new("lib-add", None)
+        act.connect("activate", lambda *_a: self.lib_add())
+        self.add_action(act)
         side = Adw.ToolbarView()
         side.add_top_bar(side_header)
         side.set_content(Gtk.ScrolledWindow(child=self.list, vexpand=True))
-        self.cart = Gtk.Label(wrap=True, xalign=0, css_classes=["dim-label", "caption"],
-                              margin_start=12, margin_end=12, margin_top=8, margin_bottom=8)
-        side.add_bottom_bar(self.cart)
         split.set_sidebar(Adw.NavigationPage(title="portbench", child=side))
 
         # ---- conteúdo ----
@@ -289,9 +356,11 @@ class Window(Adw.ApplicationWindow):
         split.set_content(self.content_page)
 
         self.stack.add_titled_with_icon(self.build_screen(), "tela", "Tela", "video-display-symbolic")
-        self.stack.add_titled_with_icon(self.build_console(), "console", "Console", "utilities-terminal-symbolic")
+        self.stack.add_titled_with_icon(self.build_shell(), "shell", "Shell", "utilities-terminal-symbolic")
+        self.stack.add_titled_with_icon(self.build_console(), "console", "Console", "dialog-information-symbolic")
         self.stack.add_titled_with_icon(self.build_snapshots(), "snapshots", "Snapshots", "document-save-symbolic")
         self.stack.add_titled_with_icon(self.build_battery(), "bateria", "Bateria", "battery-good-symbolic")
+        self.stack.connect("notify::visible-child-name", self.on_tab)
 
         self.connect("close-request", self.on_close)
         Gio.bus_watch_name(Gio.BusType.SESSION, "org.qemu", Gio.BusNameWatcherFlags.NONE,
@@ -325,6 +394,18 @@ class Window(Adw.ApplicationWindow):
         b = Gtk.Button(label=label, halign=Gtk.Align.CENTER, css_classes=["pill", "suggested-action"])
         b.connect("clicked", lambda _b: cb())
         return b
+
+    def build_shell(self):
+        self.shell_stack = Gtk.Stack()
+        self.shell_status = Adw.StatusPage(icon_name="utilities-terminal-symbolic", title="Shell da VM")
+        self.btn_shell = self.pill("Abrir shell", self.open_shell)
+        self.shell_status.set_child(self.btn_shell)
+        self.shell_term = Vte.Terminal(vexpand=True, hexpand=True, scrollback_lines=20000)
+        self.shell_term.connect("child-exited", self.on_shell_exited)
+        self.shell_stack.add_named(self.shell_status, "status")
+        self.shell_stack.add_named(Gtk.ScrolledWindow(child=self.shell_term), "term")
+        self._shell_end = None   # código de saída da última sessão
+        return self.shell_stack
 
     def build_console(self):
         self.term = Vte.Terminal(vexpand=True, hexpand=True, scrollback_lines=20000)
@@ -400,16 +481,34 @@ class Window(Adw.ApplicationWindow):
 
     def prof(self, pid):
         return next((p for p in self.state["profiles"] if p["id"] == pid),
-                    {"id": pid, "name": pid, "ssh": False, "native": False, "battery": False})
+                    {"id": pid, "name": pid, "ssh": False, "native": False, "battery": False,
+                     "overlay_extra": "", "overlay_anywhere": True})
+
+    def lib(self, path):
+        return next((lib for lib in self.state["libs"] if lib["path"] == path), None)
 
     def running_vm(self):
         return next((v for v in (self.state or {}).get("vms", []) if v["running"]), None)
 
+    def lib_index(self, path):
+        return next((i for i, lib in enumerate(self.state["libs"]) if lib["path"] == path), 99)
+
+    def sort_rows(self, a, b):
+        ka, kb = (self.lib_index(a.lib), a.vm), (self.lib_index(b.lib), b.vm)
+        return (ka > kb) - (ka < kb)
+
+    def row_header(self, row, before):
+        if before is not None and before.lib == row.lib:
+            row.set_header(None)
+            return
+        lib = self.lib(row.lib)
+        text = f"{lib_label(lib)} · {gb(lib['free'])} livres" if lib else row.lib
+        label = Gtk.Label(label=text, xalign=0, css_classes=["caption-heading", "dim-label"],
+                          margin_start=18, margin_top=12 if before else 6, margin_bottom=4,
+                          tooltip_text=row.lib)
+        row.set_header(label)
+
     def update_list(self):
-        lib = self.state["lib"]
-        src = {"cartucho": "pendrive PORTBENCH", "escolhida": "escolhida neste PC",
-               "pc": "padrão deste PC", "variavel": "PORTBENCH_DATA"}.get(lib["source"], lib["source"])
-        self.cart.set_label(f"{lib['path']}\n{src} · {gb(lib['free'])} livres de {gb(lib['total'])}")
         names = {v["name"] for v in self.state["vms"]}
         for name in list(self.rows):
             if name not in names:
@@ -423,8 +522,10 @@ class Window(Adw.ApplicationWindow):
                 row.dot = Gtk.Image(icon_name="media-record-symbolic")
                 row.add_prefix(row.dot)
                 row.vm = v["name"]
+                row.lib = v["lib"]   # antes do append: ele já chama a ordenação e o cabeçalho
                 self.rows[v["name"]] = row
                 self.list.append(row)
+            row.lib = v["lib"]
             if v["running"]:
                 sub, ok = "ligada", True
             elif v["disk"]:
@@ -434,6 +535,8 @@ class Window(Adw.ApplicationWindow):
             pname = self.prof(v["profile"])["name"]
             row.set_subtitle(GLib.markup_escape_text(f"{pname}\n{sub}"))
             row.dot.set_css_classes(["success"] if ok else ["dim-label"])
+        self.list.invalidate_sort()
+        self.list.invalidate_headers()
         want = self.select_after if self.select_after in self.rows else None
         if want:
             self.select_after = None
@@ -445,31 +548,46 @@ class Window(Adw.ApplicationWindow):
     def update_banner(self):
         st = self.state
         self._banner = None
+        button = None
+        v = self.vm()
         if st["legacy"]:
-            self.banner.set_title("Há VMs no formato antigo (pasta build/).")
-            self.banner.set_button_label("Migrar")
-            self._banner = "migrar"
-        elif st["lib"]["warning"]:
-            self.banner.set_title(GLib.markup_escape_text(st["lib"]["warning"]))
-            self.banner.set_button_label("Escolher pasta")
-            self._banner = "lib"
-        elif not (st["comum"]["kernel"] and st["comum"]["overlay"]):
-            falta = " e ".join(n for n, ok in (("o kernel", st["comum"]["kernel"]),
-                                               ("o overlay", st["comum"]["overlay"])) if not ok)
-            self.banner.set_title(f"Falta compilar {falta} nesta pasta (uma vez; leva de 20 a 60 min).")
-            self.banner.set_button_label("Compilar")
-            self._banner = "build"
+            title, button, self._banner = "Há VMs no formato antigo (pasta build/).", "Migrar", "migrar"
+        elif not st["kernel_anywhere"] or not any(lib["overlay"] for lib in st["libs"]):
+            falta = " e ".join(n for n, ok in (("o kernel", st["kernel_anywhere"]),
+                                               ("o overlay", any(lib["overlay"] for lib in st["libs"]))) if not ok)
+            title = f"Falta compilar {falta} (uma vez; leva de 20 a 60 min)."
+            button, self._banner = "Compilar", "build"
+        elif v and v["disk"] and not v["overlay_ok"]:
+            p = self.prof(v["profile"])
+            if p["overlay_anywhere"]:
+                title = f"A pasta de {v['name']} ainda não tem todo o overlay; atualizar a VM copia o que falta."
+                button, self._banner = "Atualizar a VM", "provision"
+            else:
+                title = f"Falta compilar o overlay do perfil {p['id']}: sem ele, {v['name']} liga sem gráfico."
+                button, self._banner = "Compilar e atualizar a VM", "extra"
+        elif st["warning"]:
+            title, self._banner = st["warning"], "info"
+        if self._banner:
+            self.banner.set_title(GLib.markup_escape_text(title))
+            self.banner.set_button_label(button)
         self.banner.set_revealed(self._banner is not None)
 
     def banner_action(self):
+        v = self.vm()
         if self._banner == "migrar":
             self.run_job("migrar", None, ["migrar"])
-        elif self._banner == "lib":
-            self.lib_choose()
         elif self._banner == "build":
-            missing = [c for c, ok in (("kernel", self.state["comum"]["kernel"]),
-                                       ("overlay", self.state["comum"]["overlay"])) if not ok]
+            st = self.state
+            missing = [c for c, ok in (("kernel", st["kernel_anywhere"]),
+                                       ("overlay", any(lib["overlay"] for lib in st["libs"]))) if not ok]
             self.run_job("build", None, ["sh", "-c", " && ".join(f"'{PORTBENCH}' {c}" for c in missing)], raw=True)
+        elif self._banner == "provision" and v:
+            self.run_job("provision", v["name"], ["provision", v["name"]])
+        elif self._banner == "extra" and v:
+            # a parte do overlay do perfil e, em seguida, levá-la para o disco da VM (provision pede o sudo)
+            self.run_job("build", v["name"],
+                         ["sh", "-c", f"'{PORTBENCH}' overlay {v['profile']} && '{PORTBENCH}' provision {v['name']}"],
+                         raw=True)
 
     def update_view(self):
         st = self.state
@@ -477,12 +595,13 @@ class Window(Adw.ApplicationWindow):
         v = self.vm()
         job_busy = self.job is not None
         other = self.running_vm()
+        self.update_shell(v)
         if v is None:
             self.content_page.set_title("portbench")
             for b in (self.btn_start, self.btn_stop, self.btn_power):
                 b.set_sensitive(False)
             self.screen_stack.set_visible_child_name("status")
-            self.status_page.set_title("Nenhuma VM nesta pasta")
+            self.status_page.set_title("Nenhuma VM")
             self.status_page.set_description("Crie uma a partir da imagem oficial do CFW.")
             self.native_group.set_visible(False)
             self.big_start.set_visible(False)
@@ -495,7 +614,7 @@ class Window(Adw.ApplicationWindow):
         p = self.prof(v["profile"])
         self.content_page.set_title(v["name"])
         busy = other is not None and other["name"] != v["name"]
-        can_start = v["disk"] and not v["running"] and not busy and not job_busy and st["comum"]["kernel"]
+        can_start = v["disk"] and not v["running"] and not busy and not job_busy and st["kernel_anywhere"]
         self.btn_start.set_sensitive(can_start)
         self.btn_stop.set_sensitive(v["running"])
         self.btn_power.set_sensitive(v["running"])
@@ -514,9 +633,9 @@ class Window(Adw.ApplicationWindow):
             self.btn_retry.set_sensitive(not job_busy and v["image_ok"])
             if mine and self.job[0] == "vm":
                 title, desc = "Ligando…", ("A tela aparece quando o QEMU a publicar. "
-                                           "O boot e o shell do CFW estão na aba Console.")
+                                           "O boot do CFW está na aba Console.")
             elif mine:
-                title, desc = "Criando a VM…", "Acompanhe na aba Console; a senha do sudo é pedida lá."
+                title, desc = "Trabalhando…", "Acompanhe na aba Console; a senha do sudo é pedida lá."
             elif v["running"]:
                 title, desc = ("Ligada fora da interface",
                                "Esta VM foi ligada pelo terminal, com a janela do próprio QEMU. "
@@ -528,10 +647,12 @@ class Window(Adw.ApplicationWindow):
                         f"A imagem de origem não está acessível:\n{GLib.markup_escape_text(v['image'] or '?')}")
             elif busy:
                 title, desc = "Desligada", f"Desligue {other['name']} antes: uma VM por vez."
-            elif not st["comum"]["kernel"]:
+            elif not st["kernel_anywhere"]:
                 title, desc = "Desligada", "Falta compilar o kernel (aviso acima)."
             else:
-                title, desc = "Desligada", GLib.markup_escape_text(p["name"])
+                where = self.lib(v["lib"])
+                title = "Desligada"
+                desc = GLib.markup_escape_text(f"{p['name']}\n{lib_label(where) if where else ''}: {v['lib']}")
             self.status_page.set_title(title)
             self.status_page.set_description(desc)
 
@@ -563,7 +684,79 @@ class Window(Adw.ApplicationWindow):
         if self.state:
             self.update_view()
 
-    # ------------------------------------------------------------------ terminal (comandos longos)
+    # ------------------------------------------------------------------ shell (SSH)
+    def update_shell(self, v):
+        connected = self.shell_vm is not None
+        if connected and (v is None or v["name"] != self.shell_vm):
+            # o shell aberto é de outra VM: mostra o status desta
+            self.shell_stack.set_visible_child_name("status")
+        elif connected:
+            self.shell_stack.set_visible_child_name("term")
+            return
+        else:
+            self.shell_stack.set_visible_child_name("status")
+        ssh = v is not None and self.prof(v["profile"])["ssh"]
+        if v is None or not v["running"]:
+            self.shell_status.set_description("Ligue a VM para abrir um shell de root nela (por SSH).")
+            self.btn_shell.set_visible(False)
+        elif not ssh:
+            self.shell_status.set_description("Este perfil não tem SSH.")
+            self.btn_shell.set_visible(False)
+        else:
+            if self._shell_end is not None and self._shell_end != 0:
+                desc = (f"A última sessão terminou com o código {self._shell_end}. "
+                        "Se a VM acabou de ligar, espere o boot terminar e tente de novo.")
+            elif self._shell_end == 0:
+                desc = "Sessão encerrada."
+            else:
+                desc = "Um shell de root na VM, por SSH (como portbench ssh)."
+            self.shell_status.set_description(desc)
+            self.btn_shell.set_label("Abrir de novo" if self._shell_end is not None else "Abrir shell")
+            self.btn_shell.set_visible(True)
+            self.btn_shell.set_sensitive(self.shell_vm is None)
+
+    def open_shell(self):
+        v = self.vm()
+        if v is None or not v["running"] or self.shell_vm is not None:
+            return
+        self.shell_term.reset(True, True)
+        self.shell_term.feed(f"portbench: conectando por SSH a {v['name']}…\r\n".encode())
+        self.shell_vm = v["name"]
+        self._shell_end = None
+        self.shell_term.spawn_async(Vte.PtyFlags.DEFAULT, ROOT, [PORTBENCH, "ssh", v["name"]], None,
+                                    GLib.SpawnFlags.DEFAULT, None, None, -1, None, self.on_shell_spawned)
+        self.shell_stack.set_visible_child_name("term")
+        self.shell_term.grab_focus()
+
+    def on_shell_spawned(self, _term, pid, error, *_args):
+        if error is not None or pid == -1:
+            self.shell_vm = None
+            self._shell_end = -1
+            if self.state:
+                self.update_view()
+
+    def on_shell_exited(self, _term, status):
+        try:
+            self._shell_end = os.waitstatus_to_exitcode(status)
+        except ValueError:
+            self._shell_end = status
+        self.shell_vm = None
+        if self.state:
+            self.update_view()
+
+    def on_tab(self, *_a):
+        # entrar na aba Shell com a VM ligada já abre o shell (uma vez; depois, pelo botão)
+        if self.stack.get_visible_child_name() == "shell" and self.state:
+            v = self.vm()
+            if v and v["running"] and self.shell_vm is None and self._shell_end is None \
+                    and self.prof(v["profile"])["ssh"]:
+                self.open_shell()
+            elif self.shell_vm:
+                self.shell_term.grab_focus()
+        elif self.stack.get_visible_child_name() == "console":
+            self.term.grab_focus()
+
+    # ------------------------------------------------------------------ Console (comandos longos)
     def run_job(self, kind, vm, args, raw=False):
         """Roda um comando no terminal da aba Console. kind: vm, create, provision, migrar, build."""
         if self.job is not None:
@@ -577,6 +770,7 @@ class Window(Adw.ApplicationWindow):
                               None, None, -1, None, self.on_spawned)
         if kind == "vm":
             self.stack.set_visible_child_name("tela")
+            self._shell_end = None   # nova sessão da VM: a aba Shell volta a abrir sozinha
         else:
             self.stack.set_visible_child_name("console")
             self.term.grab_focus()
@@ -603,9 +797,9 @@ class Window(Adw.ApplicationWindow):
         msgs = {
             "vm": ("VM desligada", "A VM saiu com erro; veja a aba Console"),
             "create": ("VM criada", "A criação falhou; veja a aba Console"),
-            "provision": ("Disco criado", "A criação do disco falhou; veja a aba Console"),
+            "provision": ("VM atualizada", "A atualização do disco falhou; veja a aba Console"),
             "migrar": ("Migração concluída", "A migração falhou; veja a aba Console"),
-            "build": ("Kernel e overlay compilados", "A compilação falhou; veja a aba Console"),
+            "build": ("Compilação concluída", "A compilação falhou; veja a aba Console"),
         }
         good, bad = msgs.get(kind, ("Pronto", "Falhou"))
         self.term.feed(f"\r\n[portbench: {'pronto' if ok else f'terminou com código {code}'}]\r\n".encode())
@@ -647,35 +841,11 @@ class Window(Adw.ApplicationWindow):
         v = self.vm()
         portbench(["power", v["name"]], lambda ok, out: self.toast(last_line(out)))
 
-    # ------------------------------------------------------------------ pasta das VMs
-    def lib_choose(self):
-        dlg = Gtk.FileDialog(title="Pasta das VMs", modal=True)
-        if self.state:
-            dlg.set_initial_folder(Gio.File.new_for_path(self.state["lib"]["path"]))
-
-        def chosen(d, res):
-            try:
-                folder = d.select_folder_finish(res)
-            except GLib.Error:
-                return
-            self.set_lib([folder.get_path()])
-
-        dlg.select_folder(self, None, chosen)
-
-    def lib_default(self):
-        self.set_lib(["--padrao"])
-
-    def set_lib(self, args):
-        if self.running_vm() or self.job:
-            self.toast("Desligue a VM e espere o comando da aba Console antes de trocar de pasta")
-            return
-
-        def done(ok, out):
-            self.toast(last_line(out))
-            self.sel = None
-            self.refresh()
-
-        portbench(["biblioteca", *args], done)
+    # ------------------------------------------------------------------ pastas das VMs
+    def lib_add(self):
+        def chosen(path):
+            portbench(["biblioteca", "adicionar", path], lambda ok, out: (self.toast(last_line(out)), self.refresh()))
+        pick_folder(self, "Adicionar pasta de VMs", os.path.expanduser("~"), chosen)
 
     # ------------------------------------------------------------------ tela (libmks)
     def qemu_appeared(self, conn, _name, _owner):

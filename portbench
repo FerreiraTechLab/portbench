@@ -3,15 +3,18 @@
 #
 #   portbench setup [--build]                 instala as dependências do Fedora (--build: também as de compilar)
 #   portbench gui                             interface gráfica (VMs, tela, console, snapshots, bateria)
-#   portbench biblioteca [pasta|--padrao]     mostra ou escolhe a pasta das VMs neste PC
-#   portbench data                            mostra a pasta das VMs, o espaço e o que há nela
+#   portbench bibliotecas                     lista as pastas das VMs (PC, pendrive PORTBENCH, adicionadas)
+#   portbench biblioteca adicionar|padrao|remover <pasta>
+#                                             adiciona uma pasta, escolhe a padrão ou tira da lista (não apaga)
+#   portbench data                            mostra as pastas das VMs, o espaço e o que há nelas
 #   portbench json                            estado da bancada em JSON (usado pela interface)
 #   portbench kernel                          compila o kernel genérico da VM (vai para <pasta das VMs>/comum)
-#   portbench overlay                         compila SDL KMSDRM + Mesa virgl + studio-pad (idem)
+#   portbench overlay [perfil]                compila SDL KMSDRM + Mesa virgl + studio-pad (idem);
+#                                             com perfil: só a parte extra dele (OVERLAY_EXTRA), ex.: rocknix
 #   portbench profiles                        lista os perfis (CFW + aparelho)
 #   portbench vms                             lista as VMs da pasta
-#   portbench create <vm> <perfil> <imagem> [--copiar|--no-lugar] [--tamanho 32G]
-#                                             cria a VM <pasta das VMs>/<vm>/ a partir da imagem oficial
+#   portbench create <vm> <perfil> <imagem> [--pasta P] [--copiar|--no-lugar] [--tamanho 32G]
+#                                             cria a VM <P>/<vm>/ (padrão: a pasta padrão) a partir da imagem oficial
 #                                             (.img, .img.gz ou .img.xz; compactada é descompactada na pasta da VM;
 #                                             .img de fora: --copiar para a pasta da VM ou --no-lugar)
 #   portbench provision <vm> [tamanho]        refaz/atualiza os arquivos do portbench no disco da VM
@@ -34,33 +37,50 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 die() { echo "portbench: $*" >&2; exit 1; }
 
-# ---------- pasta das VMs ("o cartucho") ----------
-# O repositório é o console; as VMs e o que elas usam ficam numa pasta à parte:
-#   <pasta>/comum/   kernel (Image-virt), overlay/, ssh/: servem para todas as VMs
+# ---------- pastas das VMs ----------
+# O repositório é o console; as VMs ficam em pastas à parte (no PC, num pendrive...), uma subpasta por VM:
+#   <pasta>/comum/   kernel (Image-virt), overlay/, ssh/: servem para as VMs daquela pasta
 #   <pasta>/<vm>/    vm.conf, disco.qcow2, imagem.img (se copiada/descompactada), arquivos gerados
-# Qual pasta: 1. PORTBENCH_DATA  2. a escolhida neste PC (portbench biblioteca <pasta>)
-#             3. um pendrive/HD com o rótulo PORTBENCH  4. ~/.local/share/portbench
+# Pastas conhecidas: um pendrive/HD com o rótulo PORTBENCH (se plugado), as adicionadas neste PC
+# (portbench biblioteca adicionar <pasta>) e ~/.local/share/portbench (sempre). Com PORTBENCH_DATA, só ela.
+# A padrão (onde compilar e criar VMs sem --pasta): PADRAO no config, senão a primeira da lista.
 CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/portbench
 CONFIG="$CONFIG_DIR/config"
-LIB=""; LIB_SRC=""; LIB_WARN=""
+PCLIB=${XDG_DATA_HOME:-$HOME/.local/share}/portbench
+CART=$(findmnt -n -o TARGET -S LABEL=PORTBENCH 2>/dev/null | head -n 1 || true)
+LIBS=(); LIB_WARN=""
+add_lib() {
+  local d
+  d=$(realpath -m "$1")
+  for x in "${LIBS[@]}"; do [ "$x" = "$d" ] && return 0; done
+  LIBS+=("$d")
+}
+conf_get() { [ -f "$CONFIG" ] && sed -n "s/^$1=//p" "$CONFIG" || true; }
 if [ -n "${PORTBENCH_DATA:-}" ]; then
-  LIB=$PORTBENCH_DATA; LIB_SRC=variavel
+  add_lib "$PORTBENCH_DATA"
 else
-  saved=$( [ -f "$CONFIG" ] && sed -n 's/^BIBLIOTECA=//p' "$CONFIG" | tail -n 1 || true)
-  if [ -n "$saved" ]; then
-    if [ -d "$saved" ]; then LIB=$saved; LIB_SRC=escolhida
-    else LIB_WARN="a pasta escolhida ($saved) não está acessível; o pendrive está plugado?"; fi
-  fi
-  if [ -z "$LIB" ]; then
-    LIB=$(findmnt -n -o TARGET -S LABEL=PORTBENCH 2>/dev/null | head -n 1)
-    [ -n "$LIB" ] && LIB_SRC=cartucho
-  fi
-  if [ -z "$LIB" ]; then LIB=${XDG_DATA_HOME:-$HOME/.local/share}/portbench; LIB_SRC=pc; fi
+  [ -n "$CART" ] && add_lib "$CART"
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    if [ -d "$d" ]; then add_lib "$d"; else LIB_WARN="${LIB_WARN:+$LIB_WARN; }$d não está acessível (pendrive fora?)"; fi
+  done < <(conf_get BIBLIOTECA)
+  mkdir -p "$PCLIB" 2>/dev/null || true
+  add_lib "$PCLIB"
 fi
+LIB=${LIBS[0]}
+pad=$(conf_get PADRAO | tail -n 1)
+if [ -n "$pad" ] && [ -z "${PORTBENCH_DATA:-}" ]; then
+  for x in "${LIBS[@]}"; do [ "$x" = "$(realpath -m "$pad")" ] && LIB=$x; done
+fi
+# de onde veio cada pasta (para mostrar)
+lib_source() {
+  if [ -n "${PORTBENCH_DATA:-}" ]; then echo variavel
+  elif [ "$1" = "$(realpath -m "${CART:-/nenhum}")" ]; then echo cartucho
+  elif [ "$1" = "$(realpath -m "$PCLIB")" ]; then echo pc
+  else echo adicionada; fi
+}
 COMUM="$LIB/comum"
-LEGACY="$LIB/build"            # formato antigo: tudo em <dados>/build (portbench migrar)
 mkdir -p "$COMUM" 2>/dev/null || die "não consegui usar a pasta das VMs: $LIB"
-[ -z "$LIB_WARN" ] || echo "portbench: aviso: $LIB_WARN; usando $LIB" >&2
 # rascunho grande e descartável (fonte do kernel), no disco do PC e não no cartucho
 CACHE=${PORTBENCH_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/portbench}
 # sockets ficam fora da pasta das VMs: caminho curto (limite de 108 bytes) e nada de socket no pendrive
@@ -84,14 +104,25 @@ valid_vm_name() {
   case "$1" in comum|build|imagens) die "'$1' é reservado; escolha outro nome" ;; esac
 }
 
+# pasta da VM <nome>, procurando em todas as pastas conhecidas
+find_vm() {
+  for l in "${LIBS[@]}"; do [ -f "$l/$1/vm.conf" ] && { echo "$l/$1"; return 0; }; done
+  return 1
+}
+
+# usa a pasta <lib>: comum/ e chave SSH dela
+use_lib() { LIBDIR=$1; COMUM="$LIBDIR/comum"; SSH_KEY="$COMUM/ssh/id_portbench"; mkdir -p "$COMUM"; }
+
 load_vm() {
   [ -n "${1:-}" ] || die "informe a VM (veja: portbench vms)"
   VM=$1
-  VDIR="$LIB/$VM"
-  if [ ! -f "$VDIR/vm.conf" ]; then
-    [ -f "$LEGACY/$VM.qcow2" ] && die "a VM '$VM' está no formato antigo ($LEGACY/$VM.qcow2); rode: portbench migrar"
-    die "VM '$VM' não existe em $LIB (veja: portbench vms; crie com: portbench create)"
+  if ! VDIR=$(find_vm "$VM"); then
+    for l in "${LIBS[@]}"; do
+      [ -f "$l/build/$VM.qcow2" ] && die "a VM '$VM' está no formato antigo ($l/build); rode: portbench migrar"
+    done
+    die "VM '$VM' não existe (veja: portbench vms; crie com: portbench create)"
   fi
+  use_lib "$(dirname "$VDIR")"
   local p
   p=$(sed -n 's/^PROFILE=//p' "$VDIR/vm.conf" | tr -d '"' | tail -n 1)
   load_profile "$p"
@@ -102,11 +133,38 @@ load_vm() {
   QMP_SOCK="$RUNDIR/$VM.qmp"
 }
 
+# Cada pasta tem o seu comum/: uma VM no PC não depende do pendrive. O que faltar (kernel, overlay, parte do
+# overlay do perfil) é copiado de outra pasta conhecida que tenha. Uso: sync_comum Image-virt overlay ...
+sync_comum() {
+  local item l
+  for item in "$@"; do
+    [ -e "$COMUM/$item" ] && continue
+    for l in "${LIBS[@]}"; do
+      [ "$l/comum" = "$COMUM" ] && continue
+      if [ -e "$l/comum/$item" ]; then
+        echo "portbench: copiando comum/$item de $l para $LIBDIR (uma vez)"
+        mkdir -p "$(dirname "$COMUM/$item")"
+        cp -a "$l/comum/$item" "$COMUM/$item.part" && mv "$COMUM/$item.part" "$COMUM/$item"
+        break
+      fi
+    done
+  done
+}
+
+# o que falta do overlay para o perfil carregado ("" = nada): o comum e a parte só dele (OVERLAY_EXTRA)
+overlay_missing() {
+  [ -d "$COMUM/overlay" ] || { echo "o overlay comum (portbench overlay)"; return; }
+  if [ -n "${OVERLAY_EXTRA:-}" ] && [ ! -d "$COMUM/overlay/${OVERLAY_EXTRA%%:*}" ]; then
+    echo "o overlay do perfil $PROFILE (portbench overlay $PROFILE)"
+  fi
+}
+
 # caminho da imagem de origem da VM (IMAGE no vm.conf: relativo à pasta da VM, ou absoluto)
 vm_image() { case "${IMAGE:-}" in "") echo "" ;; /*) echo "$IMAGE" ;; *) echo "$VDIR/$IMAGE" ;; esac; }
 
-# Chave SSH só da bancada: nunca as do usuário em ~/.ssh.
+# Chave SSH só da bancada (uma por pasta das VMs, em comum/ssh): nunca as do usuário em ~/.ssh.
 SSH_KEY="$COMUM/ssh/id_portbench"
+LIBDIR=$LIB
 ensure_ssh_key() {
   [ -f "$SSH_KEY" ] && return 0
   mkdir -p "$COMUM/ssh" && chmod 700 "$COMUM/ssh"
@@ -161,6 +219,7 @@ need_disk() {
 provision_vm() {
   local img size=${1:-$DEFAULT_SIZE}
   img=$(vm_image)
+  sync_comum overlay ${OVERLAY_EXTRA:+"overlay/${OVERLAY_EXTRA%%:*}"}
   [ -n "$img" ] && [ -f "$img" ] || die "a imagem da VM $VM não existe: ${img:-(IMAGE vazio em $VDIR/vm.conf)}"
   ensure_ssh_key
   exec sudo ROOT="$ROOT" COMUM="$COMUM" VDIR="$VDIR" "$ROOT/lib/provision.sh" "$PROFILE" "$img" "$size"
@@ -199,6 +258,14 @@ case "$cmd" in
     ;;
 
   overlay)
+    if [ -n "${1:-}" ]; then
+      # parte do overlay só de um perfil (OVERLAY_EXTRA no profile.conf), ex.: o Mesa do ROCKNIX
+      load_profile "$1"
+      [ -n "${OVERLAY_EXTRA:-}" ] || { echo "o perfil $PROFILE não precisa de nada além do overlay comum"; exit 0; }
+      IFS=: read -r x_dest x_ver x_prefix x_plat <<<"$OVERLAY_EXTRA"
+      echo "portbench: overlay do perfil $PROFILE ($x_dest, Mesa $x_ver) vai para $COMUM/overlay/$x_dest"
+      exec "$ROOT/overlay/mesa.sh" "$COMUM" "$x_ver" "$x_prefix" "$x_plat" "$x_dest"
+    fi
     echo "portbench: overlay vai para $COMUM"
     exec "$ROOT/overlay/build.sh" "$COMUM"
     ;;
@@ -208,63 +275,85 @@ case "$cmd" in
     exec python3 "$ROOT/gui/portbench_gui.py" "$@"
     ;;
 
-  biblioteca)
-    case "${1:-}" in
+  biblioteca|bibliotecas)
+    sub=${1:-}; [ "$cmd" = bibliotecas ] && sub=""
+    case "$sub" in
       "")
-        echo "$LIB"
-        case "$LIB_SRC" in
-          variavel) echo "  (PORTBENCH_DATA)" ;; escolhida) echo "  (escolhida neste PC: $CONFIG)" ;;
-          cartucho) echo "  (pendrive com o rótulo PORTBENCH)" ;; pc) echo "  (padrão: nenhuma escolhida e sem pendrive PORTBENCH)" ;;
-        esac ;;
-      --padrao|--padrão)
-        [ -f "$CONFIG" ] && sed -i '/^BIBLIOTECA=/d' "$CONFIG"
-        echo "voltou ao padrão: pendrive PORTBENCH, se houver; senão ${XDG_DATA_HOME:-$HOME/.local/share}/portbench" ;;
-      *)
-        d=$(realpath -m "$1")
-        mkdir -p "$d" 2>/dev/null && [ -w "$d" ] || die "não consigo gravar em $d"
+        for l in "${LIBS[@]}"; do
+          mark=" "; [ "$l" = "$LIB" ] && mark="*"
+          printf '%s %-48s %-10s %s livres\n' "$mark" "$l" "$(lib_source "$l")" "$(df -h --output=avail "$l" | tail -n 1 | tr -d ' ')"
+        done
+        echo "(* = padrão: onde 'kernel', 'overlay' e 'create' sem --pasta trabalham)"
+        [ -z "$LIB_WARN" ] || echo "aviso: $LIB_WARN" ;;
+      adicionar|padrao|padrão)
+        [ -n "${2:-}" ] || die "uso: portbench biblioteca $sub <pasta>"
+        d=$(realpath -m "$2")
+        mkdir -p "$d/comum" 2>/dev/null && [ -w "$d" ] || die "não consigo gravar em $d"
         fs=$(stat -f -c %T "$d")
         case "$fs" in msdos|vfat|exfat|fuseblk) echo "portbench: aviso: $d é $fs; prefira ext4 (FAT/exFAT não guardam links nem permissões)" >&2 ;; esac
-        mkdir -p "$CONFIG_DIR"
-        { [ -f "$CONFIG" ] && grep -v '^BIBLIOTECA=' "$CONFIG"; echo "BIBLIOTECA=$d"; } > "$CONFIG.tmp" || true
-        mv "$CONFIG.tmp" "$CONFIG"
-        mkdir -p "$d/comum"
-        echo "pasta das VMs neste PC: $d" ;;
+        mkdir -p "$CONFIG_DIR"; touch "$CONFIG"
+        # o pendrive PORTBENCH e a pasta do PC já são conhecidas; as outras ficam no config deste PC
+        if [ "$(lib_source "$d")" = adicionada ] && ! grep -qxF "BIBLIOTECA=$d" "$CONFIG"; then
+          echo "BIBLIOTECA=$d" >> "$CONFIG"
+        fi
+        if [ "$sub" != adicionar ]; then
+          sed -i '/^PADRAO=/d' "$CONFIG"; echo "PADRAO=$d" >> "$CONFIG"
+          echo "pasta padrão das VMs neste PC: $d"
+        else
+          echo "pasta das VMs adicionada: $d"
+        fi ;;
+      remover)
+        [ -n "${2:-}" ] || die "uso: portbench biblioteca remover <pasta>  (só tira da lista; não apaga nada)"
+        d=$(realpath -m "$2")
+        [ -f "$CONFIG" ] && sed -i "\|^BIBLIOTECA=$d\$|d; \|^PADRAO=$d\$|d" "$CONFIG"
+        echo "tirada da lista: $d (os arquivos continuam lá)" ;;
+      *) die "uso: portbench biblioteca [adicionar|padrao|remover <pasta>]" ;;
     esac
     ;;
 
   json)
-    # estado inteiro para a interface: pasta das VMs, comum/, perfis e VMs (ligada?, disco, snapshots)
+    # estado inteiro para a interface: pastas das VMs, perfis e VMs (ligada?, disco, snapshots)
     {
-      printf 'LIB\t%s\t%s\t%s\n' "$LIB" "$LIB_SRC" "$LIB_WARN"
-      printf 'COMUM\t%s\t%s\n' "$([ -f "$COMUM/Image-virt" ] && echo 1)" "$([ -d "$COMUM/overlay" ] && echo 1)"
-      [ -d "$LEGACY" ] && printf 'LEGACY\t1\n'
+      printf 'WARN\t%s\n' "$LIB_WARN"
+      for l in "${LIBS[@]}"; do
+        printf 'L\t%s\t%s\t%s\t%s\t%s\t%s\n' "$l" "$(lib_source "$l")" "$([ "$l" = "$LIB" ] && echo 1)" \
+          "$([ -f "$l/comum/Image-virt" ] && echo 1)" "$([ -d "$l/comum/overlay" ] && echo 1)" \
+          "$([ -d "$l/build" ] && echo 1)"
+      done
       for c in "$ROOT"/profiles/*/profile.conf; do
         [ -f "$c" ] || continue
         p=$(basename "$(dirname "$c")")
         # shellcheck source=/dev/null
         ( . "$c"; [ -f "$(dirname "$c")/local.conf" ] && . "$(dirname "$c")/local.conf"
-          printf 'P\t%s\t%s\t%s\t%s\t%s\n' "$p" "$NAME" "${SSH_HOST_PORT:-}" "${FRONTEND_START:-}" "${BATTERY_DRAIN:-}" )
+          printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$NAME" "${SSH_HOST_PORT:-}" "${FRONTEND_START:-}" \
+            "${BATTERY_DRAIN:-}" "$(x=${OVERLAY_EXTRA:-}; echo "${x%%:*}")" )
       done
-      for v in "$LIB"/*/vm.conf; do
-        [ -f "$v" ] || continue
-        ( VDIR=$(dirname "$v"); IMAGE=""; PROFILE=""
-          # shellcheck source=/dev/null
-          . "$v"
-          printf 'V\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" )
+      for l in "${LIBS[@]}"; do
+        for v in "$l"/*/vm.conf; do
+          [ -f "$v" ] || continue
+          ( VDIR=$(dirname "$v"); IMAGE=""; PROFILE=""
+            # shellcheck source=/dev/null
+            . "$v"
+            printf 'V\t%s\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" "$l" )
+        done
       done
     } | python3 -I "$ROOT/lib/status.py" "$RUNDIR"
     ;;
 
   data)
-    echo "pasta das VMs: $LIB ($LIB_SRC)"
-    df -h "$LIB" | tail -n 1 | awk '{print "  livre: " $4 " de " $2}'
-    echo "  comum: kernel $([ -f "$COMUM/Image-virt" ] && echo ok || echo FALTA) | overlay $([ -d "$COMUM/overlay" ] && echo ok || echo FALTA)"
-    for v in "$LIB"/*/vm.conf; do
-      [ -f "$v" ] || continue
-      d=$(dirname "$v")
-      printf '  %-16s %s\n' "$(basename "$d")" "$(du -sh "$d" | cut -f1)"
+    [ -z "$LIB_WARN" ] || echo "aviso: $LIB_WARN"
+    for l in "${LIBS[@]}"; do
+      mark=""; [ "$l" = "$LIB" ] && mark=" [padrão]"
+      echo "$l ($(lib_source "$l"))$mark"
+      df -h "$l" | tail -n 1 | awk '{print "  livre: " $4 " de " $2}'
+      echo "  comum: kernel $([ -f "$l/comum/Image-virt" ] && echo ok || echo -) | overlay $([ -d "$l/comum/overlay" ] && echo ok || echo -)"
+      for v in "$l"/*/vm.conf; do
+        [ -f "$v" ] || continue
+        d=$(dirname "$v")
+        printf '  %-16s %s\n' "$(basename "$d")" "$(du -sh "$d" | cut -f1)"
+      done
+      [ -d "$l/build" ] && echo "  formato antigo em $l/build: rode portbench migrar"
     done
-    [ -d "$LEGACY" ] && echo "  formato antigo em $LEGACY: rode portbench migrar"
     true
     ;;
 
@@ -278,36 +367,51 @@ case "$cmd" in
 
   vms)
     found=0
-    for v in "$LIB"/*/vm.conf; do
-      [ -f "$v" ] || continue
-      found=1
-      n=$(basename "$(dirname "$v")")
-      p=$(sed -n 's/^PROFILE=//p' "$v" | tr -d '"' | tail -n 1)
-      st=desligada; pgrep -f -- "-qmp unix:$RUNDIR/$n.qmp" >/dev/null && st=ligada
-      [ -f "$(dirname "$v")/disco.qcow2" ] || st="sem disco"
-      printf '%-16s %-10s %s\n' "$n" "$p" "$st"
+    for l in "${LIBS[@]}"; do
+      for v in "$l"/*/vm.conf; do
+        [ -f "$v" ] || continue
+        found=1
+        n=$(basename "$(dirname "$v")")
+        p=$(sed -n 's/^PROFILE=//p' "$v" | tr -d '"' | tail -n 1)
+        st=desligada; pgrep -f -- "-qmp unix:$RUNDIR/$n.qmp" >/dev/null && st=ligada
+        [ -f "$(dirname "$v")/disco.qcow2" ] || st="sem disco"
+        printf '%-16s %-10s %-10s %s\n' "$n" "$p" "$st" "$l"
+      done
     done
-    [ "$found" = 1 ] || echo "nenhuma VM em $LIB (crie com: portbench create <vm> <perfil> <imagem>)"
+    [ "$found" = 1 ] || echo "nenhuma VM (crie com: portbench create <vm> <perfil> <imagem>)"
     ;;
 
   create)
-    [ $# -ge 3 ] || die "uso: portbench create <vm> <perfil> <imagem(.img|.img.gz|.img.xz)> [--copiar|--no-lugar] [--tamanho 32G]"
+    [ $# -ge 3 ] || die "uso: portbench create <vm> <perfil> <imagem(.img|.img.gz|.img.xz)> [--pasta P] [--copiar|--no-lugar] [--tamanho 32G]"
     VM=$1; SRC=$3
     valid_vm_name "$VM"
     load_profile "$2"
     shift 3
-    HOW=""; SIZE=$DEFAULT_SIZE
+    HOW=""; SIZE=$DEFAULT_SIZE; TARGET=$LIB
     while [ $# -gt 0 ]; do
       case "$1" in
         --copiar) HOW=copiar ;;
         --no-lugar) HOW=lugar ;;
         --tamanho) SIZE=${2:?--tamanho 32G}; shift ;;
+        --pasta) TARGET=${2:?--pasta <pasta das VMs>}; shift ;;
         *) die "opção desconhecida: $1" ;;
       esac
       shift
     done
-    VDIR="$LIB/$VM"
-    [ -e "$VDIR/disco.qcow2" ] && die "a VM $VM já existe ($VDIR)"
+    other=$(find_vm "$VM" || true)
+    [ -z "$other" ] || die "já existe uma VM $VM ($other)"
+    TARGET=$(realpath -m "$TARGET")
+    mkdir -p "$TARGET/comum" 2>/dev/null && [ -w "$TARGET" ] || die "não consigo gravar em $TARGET"
+    if [ "$(lib_source "$TARGET")" = adicionada ] && ! grep -qxF "BIBLIOTECA=$TARGET" "$CONFIG" 2>/dev/null; then
+      mkdir -p "$CONFIG_DIR"; echo "BIBLIOTECA=$TARGET" >> "$CONFIG"   # passa a aparecer na lista
+      add_lib "$TARGET"
+    fi
+    use_lib "$TARGET"
+    VDIR="$TARGET/$VM"
+    # antes de descompactar gigabytes: o kernel e o overlay desta pasta (copiados de outra, se for preciso)
+    sync_comum Image-virt overlay ${OVERLAY_EXTRA:+"overlay/${OVERLAY_EXTRA%%:*}"}
+    miss=$(overlay_missing)
+    [ -z "$miss" ] || die "falta compilar $miss (nenhuma pasta das VMs tem); compile e rode o create de novo"
     [ -f "$SRC" ] || die "imagem não encontrada: $SRC"
     SRC=$(realpath "$SRC")
     mkdir -p "$VDIR"
@@ -358,41 +462,49 @@ case "$cmd" in
     ;;
 
   migrar)
-    [ -d "$LEGACY" ] || { echo "nada a migrar ($LEGACY não existe)"; exit 0; }
-    for f in Image-virt overlay ssh; do
-      if [ -e "$LEGACY/$f" ] && [ ! -e "$COMUM/$f" ]; then mv "$LEGACY/$f" "$COMUM/$f" && echo "comum/$f"; fi
+    n=0
+    for L in "${LIBS[@]}"; do
+      LEGACY="$L/build"
+      [ -d "$LEGACY" ] || continue
+      n=1; use_lib "$L"
+      echo "== $LEGACY"
+      for f in Image-virt overlay ssh; do
+        if [ -e "$LEGACY/$f" ] && [ ! -e "$COMUM/$f" ]; then mv "$LEGACY/$f" "$COMUM/$f" && echo "comum/$f"; fi
+      done
+      for q in "$LEGACY"/*.qcow2; do
+        [ -f "$q" ] || continue
+        p=$(basename "$q" .qcow2)
+        [ -f "$ROOT/profiles/$p/profile.conf" ] || { echo "pulando $q: perfil '$p' desconhecido"; continue; }
+        V="$L/$p"
+        [ -e "$V/disco.qcow2" ] && { echo "pulando $p: $V/disco.qcow2 já existe"; continue; }
+        # sem -U: falha se a VM estiver ligada (o QEMU trava o arquivo)
+        b=$(qemu-img info --output=json "$q" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("backing-filename",""))') \
+          || die "não consegui ler $q (desligue a VM $p antes)"
+        case "$b" in ""|/*) ;; *) b=$(realpath -m "$LEGACY/$b") ;; esac
+        mkdir -p "$V"
+        mv "$q" "$V/disco.qcow2"
+        rel=""
+        if [ -n "$b" ]; then
+          rel=$(realpath -m --relative-to="$V" "$b")
+          qemu-img rebase -u -F raw -b "$rel" "$V/disco.qcow2"
+        fi
+        printf '# VM do portbench, migrada de %s em %s\nPROFILE=%s\nIMAGE="%s"\n' "$LEGACY" "$(date +%F)" "$p" "$rel" > "$V/vm.conf"
+        ini=$( . "$ROOT/profiles/$p/profile.conf"; echo "${INITRD:-}")
+        if [ -n "$ini" ] && [ -f "$LEGACY/$ini" ]; then mv "$LEGACY/$ini" "$V/"; fi
+        echo "VM $p: $V (imagem: ${rel:-nenhuma})"
+      done
+      rm -f "$LEGACY"/*.qmp "$LEGACY"/*.dtb "$LEGACY"/*.dbg
+      if rmdir "$LEGACY" 2>/dev/null; then echo "formato antigo removido ($LEGACY)"; else echo "sobrou em $LEGACY: $(ls -A "$LEGACY" | tr '\n' ' ')"; fi
     done
-    for q in "$LEGACY"/*.qcow2; do
-      [ -f "$q" ] || continue
-      p=$(basename "$q" .qcow2)
-      [ -f "$ROOT/profiles/$p/profile.conf" ] || { echo "pulando $q: perfil '$p' desconhecido"; continue; }
-      V="$LIB/$p"
-      [ -e "$V/disco.qcow2" ] && { echo "pulando $p: $V/disco.qcow2 já existe"; continue; }
-      # sem -U: falha se a VM estiver ligada (o QEMU trava o arquivo)
-      b=$(qemu-img info --output=json "$q" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("backing-filename",""))') \
-        || die "não consegui ler $q (desligue a VM $p antes)"
-      case "$b" in ""|/*) ;; *) b=$(realpath -m "$LEGACY/$b") ;; esac
-      mkdir -p "$V"
-      mv "$q" "$V/disco.qcow2"
-      rel=""
-      if [ -n "$b" ]; then
-        rel=$(realpath -m --relative-to="$V" "$b")
-        qemu-img rebase -u -F raw -b "$rel" "$V/disco.qcow2"
-      fi
-      printf '# VM do portbench, migrada de %s em %s\nPROFILE=%s\nIMAGE="%s"\n' "$LEGACY" "$(date +%F)" "$p" "$rel" > "$V/vm.conf"
-      ini=$( . "$ROOT/profiles/$p/profile.conf"; echo "${INITRD:-}")
-      if [ -n "$ini" ] && [ -f "$LEGACY/$ini" ]; then mv "$LEGACY/$ini" "$V/"; fi
-      echo "VM $p: $V (imagem: ${rel:-nenhuma})"
-    done
-    rm -f "$LEGACY"/*.qmp "$LEGACY"/*.dtb "$LEGACY"/*.dbg
-    if rmdir "$LEGACY" 2>/dev/null; then echo "formato antigo removido ($LEGACY)"; else echo "sobrou em $LEGACY: $(ls -A "$LEGACY" | tr '\n' ' ')"; fi
+    [ "$n" = 1 ] || echo "nada a migrar"
     ;;
 
   run)
     load_vm "${1:-}"; shift
     need_disk
+    sync_comum Image-virt
     KERNEL="$COMUM/Image-virt"
-    [ -f "$KERNEL" ] || die "kernel não encontrado em $COMUM; rode: portbench kernel"
+    [ -f "$KERNEL" ] || die "kernel não encontrado em $COMUM nem em outra pasta das VMs; rode: portbench kernel"
     MODE=gl; AUDIO=pipewire; NET="user,id=n0"
     [ -n "${SSH_HOST_PORT:-}" ] && NET="$NET,hostfwd=tcp:127.0.0.1:$SSH_HOST_PORT-:22"
     while [ $# -gt 0 ]; do
