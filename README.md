@@ -23,6 +23,7 @@ tentar emular o hardware de cada aparelho.
 |---|---|---|---|---|
 | `muos` (RG40XX-H, H700) | ✅ primeiro boot e reset de fábrica completos | ✅ DHCP, gateway e DNS (download ⏳) | ✅ SDL KMSDRM + GLES 3.2 (virgl) | ✅ SDL recebe botões, direcional, gatilhos e analógicos |
 | `darkos` (RG351MP/R36, RK3326) | ✅ systemd; 1º boot (exFAT) feito no provision | ✅ NetworkManager, SSH na 2223 | ✅ SDL do próprio dArkOS + GL 4.3 (virgl); som pela placa direta | ✅ `GO-Super Gamepad` reconhecido pelo PortMaster |
+| `rocknix` (R36S, RK3326) | ✅ initramfs do próprio ROCKNIX; STORAGE expandida no provision | ✅ SSH na 2224 | ✅ Sway + EmulationStation com o Mesa virgl do portbench | ⏳ `r36s_Gamepad` criado; ports não testados |
 
 Leia [docs/fidelidade.md](docs/fidelidade.md) antes de confiar num resultado: o userland é o original,
 mas kernel, GPU e desempenho **não** são os do aparelho.
@@ -34,8 +35,8 @@ mas kernel, GPU e desempenho **não** são os do aparelho.
 sudo dnf install gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex perl openssl-devel elfutils-libelf-devel
 # overlay (compila em container arm64)
 sudo dnf install podman qemu-user-static
-# provisionamento
-sudo dnf install qemu-img gdisk
+# provisionamento (lzop: o ROCKNIX guarda o initramfs compactado com LZO dentro do KERNEL)
+sudo dnf install qemu-img gdisk lzop
 # rodar a VM com GPU virgl
 sudo dnf install qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer \
   qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
@@ -97,9 +98,11 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
   pede `--copiar` (VM autocontida) ou `--no-lugar` (sem cópia); num terminal, ele pergunta.
 * `run` aceita `--serial` (sem janela), `--display dbus` (tela para a interface), `--no-audio` e `--no-ssh`.
 * SSH com a VM ligada: `./portbench ssh muos` (shell) ou `./portbench ssh muos 'comando'`. Para copiar
-  arquivos: `scp -i <pasta das VMs>/comum/ssh/id_portbench -P 2222 arquivo root@127.0.0.1:/mnt/mmc/`.
+  arquivos: `scp -i <pasta das VMs>/comum/ssh/id_portbench -P <porta> arquivo root@127.0.0.1:/mnt/mmc/`.
   A chave é da bancada (`comum/ssh/`); as suas de `~/.ssh` não são usadas.
-  A porta 2222 só escuta em `127.0.0.1`.
+* **Cada VM tem a sua porta SSH** no PC (`SSH_HOST_PORT` no `vm.conf`; `./portbench vms` mostra), só em
+  `127.0.0.1`: a padrão do perfil (muOS 2222, dArkOS 2223, ROCKNIX 2224) se estiver livre, senão uma de 2230
+  a 2299. VMs criadas antes disso ganham a delas na próxima vez que forem usadas desligadas.
 * Desligar: `./portbench stop muos` desliga pelo próprio muOS (como no menu); só força se ele não responder.
 * Botão de energia: `./portbench power muos` dá um toque no botão, e o muOS reage como no aparelho
   (no padrão, suspende e volta; o SSH volta sozinho em cerca de 30 s).
@@ -119,7 +122,6 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 * Teclas do gamepad: `/opt/studio/keymap.conf` dentro da VM (padrão em [guest/keymap.conf](guest/keymap.conf)).
 * `./portbench provision <vm>` sobre um disco existente só atualiza os arquivos do portbench nele.
 * Para recomeçar do zero: apague `<vm>/disco.qcow2` e rode `./portbench provision <vm>`.
-* Várias VMs do mesmo CFW (ex.: `muos` e `muos-teste`) usam a mesma porta SSH: uma ligada por vez.
 
 ### dArkOS (RG351MP / R36S / R36H)
 
@@ -133,6 +135,17 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 
 Ports em `/roms/ports`; o autorun (`/roms/portbench-autorun.sh`) roda como `ark`, como o EmulationStation.
 Detalhes e limitações: [docs/darkos.md](docs/darkos.md).
+
+### ROCKNIX (R36S / RG351M/V / Odroid Go2/Go3)
+
+```bash
+./portbench overlay rocknix                 # uma vez: o Mesa virgl da mesma versão do ROCKNIX (~20–40 min)
+./portbench create rocknix rocknix ROCKNIX-RK3326.aarch64-20261101-a.img.gz
+./portbench run rocknix                     # Sway + EmulationStation do próprio ROCKNIX
+```
+
+O PortMaster é instalado pelo próprio menu ("Start PortMaster") na primeira vez, em `/storage/roms/ports/PortMaster`.
+O sistema (squashfs) nunca é alterado: o portbench mora na STORAGE. Detalhes: [docs/rocknix.md](docs/rocknix.md).
 
 ### Desempenho (paridade parcial)
 
@@ -199,7 +212,7 @@ docs/                   achados por CFW e limites de fidelidade
 ## Novo perfil
 
 1. Monte a imagem (`losetup -fP`) e inspecione: partição raiz, init, glibc, backends do SDL, onde fica
-   o PortMaster, como a configuração é lida. Veja [docs/muos.md](docs/muos.md) e [docs/darkos.md](docs/darkos.md) como exemplos.
+   o PortMaster, como a configuração é lida. Veja [docs/muos.md](docs/muos.md), [docs/darkos.md](docs/darkos.md) e [docs/rocknix.md](docs/rocknix.md) como exemplos.
 2. Copie `profiles/muos/` e ajuste `profile.conf`.
 3. Reescreva `profile_provision` em `provision.sh`: fazer o CFW montar os discos `vdaN`, achar o ponto
    onde ele abre a interface e colocar `/opt/studio/launch.sh` ali, e garantir um shell no serial.

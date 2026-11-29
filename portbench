@@ -126,11 +126,40 @@ load_vm() {
   local p
   p=$(sed -n 's/^PROFILE=//p' "$VDIR/vm.conf" | tr -d '"' | tail -n 1)
   load_profile "$p"
-  # shellcheck source=/dev/null
-  . "$VDIR/vm.conf"              # ajustes desta VM (CPUS, RAM...) por cima do perfil
-  DISK="$VDIR/disco.qcow2"
-  KNOWN="$VDIR/known_hosts"      # por VM: duas VMs do mesmo perfil usam a mesma porta com chaves diferentes
   QMP_SOCK="$RUNDIR/$VM.qmp"
+  # VM de antes da porta por VM: ganha a dela agora (só desligada, para não mudar a de uma VM rodando)
+  if [ -n "${SSH_HOST_PORT:-}" ] && ! grep -q '^SSH_HOST_PORT=' "$VDIR/vm.conf" && vm_off; then
+    local port
+    port=$(alloc_port "$SSH_HOST_PORT")
+    printf 'SSH_HOST_PORT=%s     # porta no PC (127.0.0.1) que chega no SSH desta VM\n' "$port" >> "$VDIR/vm.conf"
+    echo "portbench: a VM $VM agora usa a porta SSH $port (só dela)" >&2
+  fi
+  # shellcheck source=/dev/null
+  . "$VDIR/vm.conf"              # ajustes desta VM (porta SSH, CPUS, RAM...) por cima do perfil
+  DISK="$VDIR/disco.qcow2"
+  KNOWN="$VDIR/known_hosts"      # por VM: a chave da VM fica junto dela
+}
+
+# Porta SSH no PC: cada VM tem a sua (SSH_HOST_PORT no vm.conf), para duas VMs poderem ficar ligadas juntas.
+# alloc_port <preferida>: a preferida (a do perfil), senão a primeira de 2230 a 2299 (acima das portas padrão
+# dos perfis, 2222-2224, para não tomar a de outro CFW) que nenhuma VM conhecida use e em que nada escute no PC.
+ssh_ports_in_use() {
+  for l in "${LIBS[@]}"; do
+    for v in "$l"/*/vm.conf; do
+      [ -f "$v" ] && sed -n 's/^SSH_HOST_PORT=\([0-9]*\).*/\1/p' "$v"
+    done
+  done
+  return 0
+}
+alloc_port() {
+  local used p
+  used=$(ssh_ports_in_use)
+  for p in "$1" $(seq 2230 2299); do
+    grep -qx "$p" <<<"$used" && continue
+    ss -ltnH "sport = :$p" 2>/dev/null | grep -q . && continue
+    echo "$p"; return 0
+  done
+  die "nenhuma porta SSH livre entre 2230 e 2299"
 }
 
 # Cada pasta tem o seu comum/: uma VM no PC não depende do pendrive. O que faltar (kernel, overlay, parte do
@@ -331,10 +360,13 @@ case "$cmd" in
       for l in "${LIBS[@]}"; do
         for v in "$l"/*/vm.conf; do
           [ -f "$v" ] || continue
-          ( VDIR=$(dirname "$v"); IMAGE=""; PROFILE=""
+          ( VDIR=$(dirname "$v"); IMAGE=""; PROFILE=""; SSH_HOST_PORT=""
+            p=$(sed -n 's/^PROFILE=//p' "$v" | tr -d '"' | tail -n 1)
+            # shellcheck source=/dev/null
+            [ -f "$ROOT/profiles/$p/profile.conf" ] && . "$ROOT/profiles/$p/profile.conf"
             # shellcheck source=/dev/null
             . "$v"
-            printf 'V\t%s\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" "$l" )
+            printf 'V\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" "$l" "${SSH_HOST_PORT:-}" )
         done
       done
     } | python3 -I "$ROOT/lib/status.py" "$RUNDIR"
@@ -375,10 +407,13 @@ case "$cmd" in
         p=$(sed -n 's/^PROFILE=//p' "$v" | tr -d '"' | tail -n 1)
         st=desligada; pgrep -f -- "-qmp unix:$RUNDIR/$n.qmp" >/dev/null && st=ligada
         [ -f "$(dirname "$v")/disco.qcow2" ] || st="sem disco"
-        printf '%-16s %-10s %-10s %s\n' "$n" "$p" "$st" "$l"
+        port=$(sed -n 's/^SSH_HOST_PORT=\([0-9]*\).*/\1/p' "$v" | tail -n 1)
+        [ -n "$port" ] || port="$( . "$ROOT/profiles/$p/profile.conf" 2>/dev/null; echo "${SSH_HOST_PORT:--}")*"
+        printf '%-16s %-10s %-10s %-6s %s\n' "$n" "$p" "$st" "$port" "$l"
       done
     done
     [ "$found" = 1 ] || echo "nenhuma VM (crie com: portbench create <vm> <perfil> <imagem>)"
+    [ "$found" = 0 ] || echo "(porta com * = a do perfil, ainda sem porta própria: ganha uma ao ser usada desligada)"
     ;;
 
   create)
@@ -451,7 +486,11 @@ case "$cmd" in
       *) die "formato não suportado: $SRC (use .img, .img.gz ou .img.xz)" ;;
     esac
     printf '# VM do portbench, criada em %s\nPROFILE=%s\nIMAGE="%s"\n' "$(date +%F)" "$PROFILE" "$IMAGE" > "$VDIR/vm.conf"
-    echo "portbench: VM $VM ($NAME) em $VDIR"
+    if [ -n "${SSH_HOST_PORT:-}" ]; then
+      port=$(alloc_port "$SSH_HOST_PORT")
+      printf 'SSH_HOST_PORT=%s     # porta no PC (127.0.0.1) que chega no SSH desta VM\n' "$port" >> "$VDIR/vm.conf"
+    fi
+    echo "portbench: VM $VM ($NAME) em $VDIR${port:+, SSH na porta $port}"
     load_vm "$VM"
     provision_vm "$SIZE"
     ;;
@@ -560,8 +599,12 @@ case "$cmd" in
         done
       fi
       DBUS_GL="gl=on${RN:+,rendernode=$RN}"
-      echo "portbench: tela no D-Bus (org.qemu), renderizando em ${RN:-GPU padrão do EGL}"
-      VIDEO=(-device "virtio-gpu-gl-pci,xres=$XRES,yres=$YRES" -display "dbus,$DBUS_GL" -serial mon:stdio)
+      # Barramento D-Bus só desta VM: o QEMU publica a tela como org.qemu, nome único por barramento; com um
+      # barramento por VM, a interface mostra várias VMs ao mesmo tempo. Ele nasce e morre com esta execução.
+      BUS="$RUNDIR/$VM.bus"
+      echo "portbench: tela no D-Bus em $BUS (org.qemu), renderizando em ${RN:-GPU padrão do EGL}"
+      VIDEO=(-device "virtio-gpu-gl-pci,xres=$XRES,yres=$YRES" -display "dbus,addr=unix:path=$BUS,$DBUS_GL"
+             -serial mon:stdio)
     else
       VIDEO=(-device "virtio-gpu-gl-pci,xres=$XRES,yres=$YRES" -display gtk,gl=on -serial mon:stdio)
     fi
@@ -598,8 +641,8 @@ case "$cmd" in
     echo "portbench: $VM — $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
     echo "portbench: $CPUS vCPU ($CPU), ${RAM} MB, limite de CPU: ${CPU_LIMIT:-0}% (0 = sem limite)"
     case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $VM)" ;; esac
-    exec "${LIMIT[@]}" qemu-system-aarch64 \
-      -name "portbench-$VM" \
+    QEMU=("${LIMIT[@]}" qemu-system-aarch64
+      -name "portbench-$VM"
       -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
       -kernel "$KERNEL" \
       -append "$ROOT_ARGS console=ttyAMA0 $VIDEO_ARG$KERNEL_ARGS$TP" "${EXTRA[@]}" \
@@ -608,7 +651,20 @@ case "$cmd" in
       "${VIDEO[@]}" \
       -device virtio-keyboard-pci \
       -audiodev "$AUDIO,id=snd0" -device virtio-sound-pci,audiodev=snd0 \
-      -qmp "unix:$(QMP),server,nowait"
+      -qmp "unix:$(QMP),server,nowait")
+    if [ "$MODE" != dbus ]; then exec "${QEMU[@]}"; fi
+    # tela no D-Bus: o barramento da VM sobe antes do QEMU e é encerrado depois dele (também se a interface
+    # fechar o terminal: o SIGHUP chega aos dois)
+    if [ -f "$BUS.pid" ]; then kill "$(cat "$BUS.pid")" 2>/dev/null || true; fi
+    rm -f "$BUS" "$BUS.pid"
+    dbus-daemon --session --nofork --nopidfile --address="unix:path=$BUS" </dev/null >/dev/null 2>&1 &
+    DPID=$!
+    echo "$DPID" > "$BUS.pid"
+    trap 'kill "$DPID" 2>/dev/null; rm -f "$BUS" "$BUS.pid"' EXIT
+    trap 'exit 129' HUP; trap 'exit 143' TERM
+    for _ in $(seq 1 50); do [ -S "$BUS" ] && break; sleep 0.1; done
+    [ -S "$BUS" ] || die "não consegui iniciar o barramento D-Bus da tela ($BUS)"
+    "${QEMU[@]}" || exit $?
     ;;
 
   ssh)

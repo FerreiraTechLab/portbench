@@ -4,11 +4,12 @@
 É uma casca sobre o CLI: o estado vem de `portbench json` e cada ação chama um comando do portbench.
 * VMs: cada uma é uma pasta <pasta das VMs>/<vm>/ (vm.conf, disco.qcow2...), criada com `portbench create`.
   Pode haver várias pastas das VMs (no PC, num pendrive...); a lista mostra as VMs de todas.
-* Tela: a VM roda com `portbench run <vm> --display dbus`; o QEMU exporta a tela no D-Bus da sessão
-  (org.qemu) e o libmks a mostra aqui. Uma VM por vez (o nome org.qemu é único na sessão).
+* Tela: a VM roda com `portbench run <vm> --display dbus`; o QEMU exporta a tela (org.qemu) num barramento
+  D-Bus só dela ($XDG_RUNTIME_DIR/portbench/<vm>.bus) e o libmks a mostra aqui. Várias VMs ao mesmo tempo:
+  cada uma tem a sua tela, o seu Console e o seu Shell; as abas mostram a VM selecionada.
 * Console: comandos longos (ligar, criar, compilar, migrar) rodam num terminal (VTE); o console serial do
   CFW e a senha do sudo aparecem ali.
-* Shell: `portbench ssh <vm>` num segundo terminal (um shell de root na VM ligada).
+* Shell: `portbench ssh <vm>` num terminal por VM (um shell de root na VM ligada).
 """
 import json
 import os
@@ -288,18 +289,25 @@ class NewVmDialog(Adw.Dialog):
         self.win.run_job("create", args[1], args)
 
 
+GERAL = "_geral"   # terminal do Console para comandos que não são de uma VM (compilar, migrar)
+
+
 class Window(Adw.ApplicationWindow):
+    """Várias VMs podem ficar ligadas: cada uma tem a sua tela, o seu Console (serial) e o seu Shell (SSH);
+    as abas mostram a VM selecionada na lista."""
+
     def __init__(self, app):
         super().__init__(application=app, title="portbench")
         self.set_default_size(1080, 700)
         self.state = None          # último `portbench json`
         self.sel = None            # VM selecionada
         self.rows = {}             # VM -> Adw.ActionRow da lista
-        self.job = None            # (tipo, vm) do comando rodando no Console: vm, create, provision, migrar, build
-        self.screen_vm = None      # VM da tela conectada (pelo -name portbench-<vm>)
-        self.session = None
-        self.display = None
-        self.shell_vm = None       # VM do shell (SSH) aberto na aba Shell
+        self.jobs = {}             # chave (VM ou GERAL) -> tipo do comando no Console: vm, create, provision, migrar, build
+        self.terms = {}            # chave -> Vte.Terminal do Console
+        self.shells = {}           # VM -> Vte.Terminal do Shell
+        self.shell_live = set()    # VMs com sessão SSH aberta
+        self.shell_end = {}        # VM -> código de saída da última sessão SSH
+        self.screens = {}          # VM -> {"bus", "conn", "watch", "session", "display"}
         self.closing = False
         self.refreshing = False
         self.snap_rows = []
@@ -363,8 +371,6 @@ class Window(Adw.ApplicationWindow):
         self.stack.connect("notify::visible-child-name", self.on_tab)
 
         self.connect("close-request", self.on_close)
-        Gio.bus_watch_name(Gio.BusType.SESSION, "org.qemu", Gio.BusNameWatcherFlags.NONE,
-                           self.qemu_appeared, self.qemu_vanished)
         GLib.timeout_add_seconds(3, self.tick)
         self.refresh()
 
@@ -400,17 +406,16 @@ class Window(Adw.ApplicationWindow):
         self.shell_status = Adw.StatusPage(icon_name="utilities-terminal-symbolic", title="Shell da VM")
         self.btn_shell = self.pill("Abrir shell", self.open_shell)
         self.shell_status.set_child(self.btn_shell)
-        self.shell_term = Vte.Terminal(vexpand=True, hexpand=True, scrollback_lines=20000)
-        self.shell_term.connect("child-exited", self.on_shell_exited)
         self.shell_stack.add_named(self.shell_status, "status")
-        self.shell_stack.add_named(Gtk.ScrolledWindow(child=self.shell_term), "term")
-        self._shell_end = None   # código de saída da última sessão
         return self.shell_stack
 
     def build_console(self):
-        self.term = Vte.Terminal(vexpand=True, hexpand=True, scrollback_lines=20000)
-        self.term.connect("child-exited", self.on_job_exited)
-        return Gtk.ScrolledWindow(child=self.term)
+        self.console_stack = Gtk.Stack()
+        self.console_status = Adw.StatusPage(icon_name="dialog-information-symbolic", title="Console",
+                                             description="O console serial da VM (boot do CFW) e os comandos longos "
+                                                         "(criar, compilar) aparecem aqui.")
+        self.console_stack.add_named(self.console_status, "status")
+        return self.console_stack
 
     def build_snapshots(self):
         page = Adw.PreferencesPage()
@@ -471,6 +476,7 @@ class Window(Adw.ApplicationWindow):
             except ValueError:
                 return
             self.update_list()
+            self.sync_screens()
             self.update_view()
 
         portbench(["json"], done, merge=False)   # só stdout: avisos vão para o stderr
@@ -487,8 +493,8 @@ class Window(Adw.ApplicationWindow):
     def lib(self, path):
         return next((lib for lib in self.state["libs"] if lib["path"] == path), None)
 
-    def running_vm(self):
-        return next((v for v in (self.state or {}).get("vms", []) if v["running"]), None)
+    def running_vms(self):
+        return [v for v in (self.state or {}).get("vms", []) if v["running"]]
 
     def lib_index(self, path):
         return next((i for i, lib in enumerate(self.state["libs"]) if lib["path"] == path), 99)
@@ -528,6 +534,8 @@ class Window(Adw.ApplicationWindow):
             row.lib = v["lib"]
             if v["running"]:
                 sub, ok = "ligada", True
+            elif v["name"] in self.jobs:
+                sub, ok = "trabalhando…", None
             elif v["disk"]:
                 sub, ok = f"desligada · {mb(v['used'] or 0)}", None
             else:
@@ -542,7 +550,8 @@ class Window(Adw.ApplicationWindow):
             self.select_after = None
             self.list.select_row(self.rows[want])
         elif self.sel is None and self.state["vms"]:
-            first = self.running_vm() or self.state["vms"][0]
+            run = self.running_vms()
+            first = run[0] if run else self.state["vms"][0]
             self.list.select_row(self.rows[first["name"]])
 
     def update_banner(self):
@@ -550,11 +559,11 @@ class Window(Adw.ApplicationWindow):
         self._banner = None
         button = None
         v = self.vm()
+        has_overlay = any(lib["overlay"] for lib in st["libs"])
         if st["legacy"]:
             title, button, self._banner = "Há VMs no formato antigo (pasta build/).", "Migrar", "migrar"
-        elif not st["kernel_anywhere"] or not any(lib["overlay"] for lib in st["libs"]):
-            falta = " e ".join(n for n, ok in (("o kernel", st["kernel_anywhere"]),
-                                               ("o overlay", any(lib["overlay"] for lib in st["libs"]))) if not ok)
+        elif not st["kernel_anywhere"] or not has_overlay:
+            falta = " e ".join(n for n, ok in (("o kernel", st["kernel_anywhere"]), ("o overlay", has_overlay)) if not ok)
             title = f"Falta compilar {falta} (uma vez; leva de 20 a 60 min)."
             button, self._banner = "Compilar", "build"
         elif v and v["disk"] and not v["overlay_ok"]:
@@ -575,12 +584,15 @@ class Window(Adw.ApplicationWindow):
     def banner_action(self):
         v = self.vm()
         if self._banner == "migrar":
-            self.run_job("migrar", None, ["migrar"])
+            if self.running_vms():
+                self.toast("Desligue as VMs antes de migrar")
+                return
+            self.run_job("migrar", GERAL, ["migrar"])
         elif self._banner == "build":
             st = self.state
             missing = [c for c, ok in (("kernel", st["kernel_anywhere"]),
                                        ("overlay", any(lib["overlay"] for lib in st["libs"]))) if not ok]
-            self.run_job("build", None, ["sh", "-c", " && ".join(f"'{PORTBENCH}' {c}" for c in missing)], raw=True)
+            self.run_job("build", GERAL, ["sh", "-c", " && ".join(f"'{PORTBENCH}' {c}" for c in missing)], raw=True)
         elif self._banner == "provision" and v:
             self.run_job("provision", v["name"], ["provision", v["name"]])
         elif self._banner == "extra" and v:
@@ -593,45 +605,43 @@ class Window(Adw.ApplicationWindow):
         st = self.state
         self.update_banner()
         v = self.vm()
-        job_busy = self.job is not None
-        other = self.running_vm()
+        self.update_console(v)
         self.update_shell(v)
         if v is None:
             self.content_page.set_title("portbench")
             for b in (self.btn_start, self.btn_stop, self.btn_power):
                 b.set_sensitive(False)
-            self.screen_stack.set_visible_child_name("status")
+            self.show_display(None)
             self.status_page.set_title("Nenhuma VM")
             self.status_page.set_description("Crie uma a partir da imagem oficial do CFW.")
             self.native_group.set_visible(False)
             self.big_start.set_visible(False)
             self.btn_retry.set_visible(False)
             self.btn_new.set_visible(True)
-            self.btn_new.set_sensitive(not job_busy)
             self.snap_page.set_sensitive(False)
             self.bat_page.set_sensitive(False)
             return
         p = self.prof(v["profile"])
         self.content_page.set_title(v["name"])
-        busy = other is not None and other["name"] != v["name"]
-        can_start = v["disk"] and not v["running"] and not busy and not job_busy and st["kernel_anywhere"]
+        mine = self.jobs.get(v["name"])
+        can_start = v["disk"] and not v["running"] and not mine and st["kernel_anywhere"]
         self.btn_start.set_sensitive(can_start)
         self.btn_stop.set_sensitive(v["running"])
         self.btn_power.set_sensitive(v["running"])
         self.btn_new.set_visible(False)
 
-        if v["running"] and self.screen_vm == v["name"] and self.display is not None:
-            self.screen_stack.set_visible_child_name("display")
+        scr = self.screens.get(v["name"])
+        if v["running"] and scr and scr.get("display") is not None:
+            self.show_display(v["name"])
         else:
-            self.screen_stack.set_visible_child_name("status")
-            mine = self.job and self.job[1] == v["name"]
+            self.show_display(None)
             off = v["disk"] and not v["running"]
             self.native_group.set_visible(off and p["native"] and not mine)
             self.big_start.set_visible(off and not mine)
             self.big_start.set_sensitive(can_start)
             self.btn_retry.set_visible(not v["disk"] and not mine)
-            self.btn_retry.set_sensitive(not job_busy and v["image_ok"])
-            if mine and self.job[0] == "vm":
+            self.btn_retry.set_sensitive(not mine and v["image_ok"])
+            if mine == "vm" or (v["running"] and v["bus"]):
                 title, desc = "Ligando…", ("A tela aparece quando o QEMU a publicar. "
                                            "O boot do CFW está na aba Console.")
             elif mine:
@@ -645,14 +655,13 @@ class Window(Adw.ApplicationWindow):
                 desc = ("A imagem está pronta, mas o disco não foi criado (a senha do sudo foi cancelada?)."
                         if v["image_ok"] else
                         f"A imagem de origem não está acessível:\n{GLib.markup_escape_text(v['image'] or '?')}")
-            elif busy:
-                title, desc = "Desligada", f"Desligue {other['name']} antes: uma VM por vez."
             elif not st["kernel_anywhere"]:
                 title, desc = "Desligada", "Falta compilar o kernel (aviso acima)."
             else:
                 where = self.lib(v["lib"])
+                ssh = f"\nSSH: 127.0.0.1:{v['ssh_port']}" if v.get("ssh_port") else ""
                 title = "Desligada"
-                desc = GLib.markup_escape_text(f"{p['name']}\n{lib_label(where) if where else ''}: {v['lib']}")
+                desc = GLib.markup_escape_text(f"{p['name']}\n{lib_label(where) if where else ''}: {v['lib']}{ssh}")
             self.status_page.set_title(title)
             self.status_page.set_description(desc)
 
@@ -683,18 +692,188 @@ class Window(Adw.ApplicationWindow):
         self.sel = row.vm
         if self.state:
             self.update_view()
+            self.on_tab()
 
-    # ------------------------------------------------------------------ shell (SSH)
-    def update_shell(self, v):
-        connected = self.shell_vm is not None
-        if connected and (v is None or v["name"] != self.shell_vm):
-            # o shell aberto é de outra VM: mostra o status desta
-            self.shell_stack.set_visible_child_name("status")
-        elif connected:
-            self.shell_stack.set_visible_child_name("term")
+    # ------------------------------------------------------------------ tela (libmks), uma por VM
+    def sync_screens(self):
+        """Conecta a tela de cada VM ligada com barramento próprio; solta as das que desligaram."""
+        live = {v["name"]: v["bus"] for v in self.state["vms"] if v["running"] and v["bus"]}
+        for name in list(self.screens):
+            if name not in live or self.screens[name]["bus"] != live[name]:
+                self.drop_screen(name)
+        for name, bus in live.items():
+            if name not in self.screens:
+                self.connect_screen(name, bus)
+
+    def connect_screen(self, name, bus):
+        entry = {"bus": bus, "conn": None, "watch": 0, "session": None, "display": None}
+        self.screens[name] = entry
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+
+        def connected(_o, res):
+            if self.screens.get(name) is not entry:
+                return
+            try:
+                entry["conn"] = Gio.DBusConnection.new_for_address_finish(res)
+            except GLib.Error:
+                self.screens.pop(name, None)   # o barramento ainda não aceita conexões: tenta no próximo ciclo
+                return
+            entry["watch"] = Gio.bus_watch_name_on_connection(
+                entry["conn"], "org.qemu", Gio.BusNameWatcherFlags.NONE,
+                lambda conn, *_a: self.qemu_appeared(name, entry, conn),
+                lambda *_a: self.qemu_vanished(name, entry))
+
+        Gio.DBusConnection.new_for_address(f"unix:path={bus}", flags, None, None, connected)
+
+    def qemu_appeared(self, name, entry, conn):
+        def got(_o, res):
+            if self.screens.get(name) is not entry:
+                return
+            try:
+                session = Mks.Session.new_for_connection_finish(res)
+            except GLib.Error as e:
+                self.toast(f"Tela de {name}: não conectou ({e.message})")
+                return
+            screen = session.ref_screen()
+            if screen is None:
+                return
+            entry["session"] = session   # manter a sessão viva
+            display = Mks.Display(hexpand=True, vexpand=True)
+            display.set_auto_resize(False)   # o portbench fixa a resolução do aparelho
+            display.set_screen(screen)
+            entry["display"] = display
+            if self.state:
+                self.update_view()
+            if self.sel == name and self.stack.get_visible_child_name() == "tela":
+                display.grab_focus()
+
+        Mks.Session.new_for_connection(conn, GLib.PRIORITY_DEFAULT, None, got)
+
+    def qemu_vanished(self, name, entry):
+        if self.screens.get(name) is entry:
+            self.hide_display(entry)
+            entry["display"] = entry["session"] = None
+            if self.state:
+                self.update_view()
+
+    def drop_screen(self, name):
+        entry = self.screens.pop(name, None)
+        if not entry:
             return
+        self.hide_display(entry)
+        if entry["watch"]:
+            Gio.bus_unwatch_name(entry["watch"])
+        if entry["conn"] is not None:
+            entry["conn"].close(None, None, None)
+
+    def hide_display(self, entry):
+        d = entry.get("display")
+        if d is not None and d.get_parent() is self.display_holder:
+            self.display_holder.remove(d)
+
+    def show_display(self, name):
+        """Mostra a tela da VM <name> (ou a página de status, com None)."""
+        want = self.screens[name]["display"] if name in self.screens else None
+        child = self.display_holder.get_first_child()
+        if child is not None and child is not want:
+            self.display_holder.remove(child)
+        if want is not None and want.get_parent() is None:
+            self.display_holder.append(want)
+        self.screen_stack.set_visible_child_name("display" if want is not None else "status")
+
+    # ------------------------------------------------------------------ Console (serial e comandos longos)
+    def term_for(self, key):
+        t = self.terms.get(key)
+        if t is None:
+            t = Vte.Terminal(vexpand=True, hexpand=True, scrollback_lines=20000)
+            t.connect("child-exited", lambda term, status, k=key: self.on_job_exited(k, status))
+            self.terms[key] = t
+            self.console_stack.add_named(Gtk.ScrolledWindow(child=t), key)
+        return t
+
+    def console_key(self, v):
+        """O terminal do Console a mostrar: o da VM selecionada; senão, o dos comandos gerais."""
+        if v is not None and v["name"] in self.terms:
+            return v["name"]
+        return GERAL if GERAL in self.terms else None
+
+    def update_console(self, v):
+        key = self.console_key(v)
+        self.console_stack.set_visible_child_name(key or "status")
+
+    def run_job(self, kind, key, args, raw=False):
+        """Roda um comando no Console de <key> (uma VM ou GERAL). kind: vm, create, provision, migrar, build."""
+        if key in self.jobs:
+            self.toast("Já há um comando rodando para esta VM (aba Console)")
+            return False
+        argv = args if raw else [PORTBENCH, *args]
+        t = self.term_for(key)
+        t.reset(True, True)
+        t.feed(f"$ {' '.join(argv)}\r\n\r\n".encode())
+        self.jobs[key] = kind
+        t.spawn_async(Vte.PtyFlags.DEFAULT, ROOT, argv, None, GLib.SpawnFlags.DEFAULT,
+                      None, None, -1, None, lambda term, pid, err, *_a, k=key: self.on_spawned(k, pid, err))
+        if key != GERAL:
+            self.select_after = key
+            if self.sel != key and key in self.rows:
+                self.list.select_row(self.rows[key])
+        if kind == "vm":
+            self.stack.set_visible_child_name("tela")
+            self.shell_end.pop(key, None)   # nova sessão da VM: a aba Shell volta a abrir sozinha
         else:
-            self.shell_stack.set_visible_child_name("status")
+            self.stack.set_visible_child_name("console")
+            self.console_stack.set_visible_child_name(key)
+            t.grab_focus()
+        GLib.timeout_add(800, lambda: (self.refresh(), GLib.SOURCE_REMOVE)[1])
+        if self.state:
+            self.update_view()
+        return True
+
+    def on_spawned(self, key, pid, error):
+        if error is not None or pid == -1:
+            self.jobs.pop(key, None)
+            self.toast(f"Não consegui iniciar: {error.message if error else 'erro'}")
+
+    def on_job_exited(self, key, status):
+        try:
+            code = os.waitstatus_to_exitcode(status)   # o VTE entrega o status cru do wait()
+        except ValueError:
+            code = status
+        kind = self.jobs.pop(key, None)
+        ok = code == 0
+        who = "" if key == GERAL else f"{key}: "
+        msgs = {
+            "vm": ("desligada", "saiu com erro; veja a aba Console"),
+            "create": ("VM criada", "a criação falhou; veja a aba Console"),
+            "provision": ("VM atualizada", "a atualização do disco falhou; veja a aba Console"),
+            "migrar": ("migração concluída", "a migração falhou; veja a aba Console"),
+            "build": ("compilação concluída", "a compilação falhou; veja a aba Console"),
+        }
+        good, bad = msgs.get(kind, ("pronto", "falhou"))
+        self.terms[key].feed(f"\r\n[portbench: {'pronto' if ok else f'terminou com código {code}'}]\r\n".encode())
+        self.toast(who + (good if ok else bad))
+        if ok and kind in ("create", "provision") and key != GERAL:
+            self.select_after = key
+            self.stack.set_visible_child_name("tela")
+        self.refresh()
+        if self.closing and not any(k == "vm" for k in self.jobs.values()):
+            self.close()
+
+    # ------------------------------------------------------------------ Shell (SSH), um por VM
+    def shell_for(self, name):
+        t = self.shells.get(name)
+        if t is None:
+            t = Vte.Terminal(vexpand=True, hexpand=True, scrollback_lines=20000)
+            t.connect("child-exited", lambda term, status, n=name: self.on_shell_exited(n, status))
+            self.shells[name] = t
+            self.shell_stack.add_named(Gtk.ScrolledWindow(child=t), name)
+        return t
+
+    def update_shell(self, v):
+        if v is not None and v["name"] in self.shell_live:
+            self.shell_stack.set_visible_child_name(v["name"])
+            return
+        self.shell_stack.set_visible_child_name("status")
         ssh = v is not None and self.prof(v["profile"])["ssh"]
         if v is None or not v["running"]:
             self.shell_status.set_description("Ligue a VM para abrir um shell de root nela (por SSH).")
@@ -703,113 +882,68 @@ class Window(Adw.ApplicationWindow):
             self.shell_status.set_description("Este perfil não tem SSH.")
             self.btn_shell.set_visible(False)
         else:
-            if self._shell_end is not None and self._shell_end != 0:
-                desc = (f"A última sessão terminou com o código {self._shell_end}. "
+            end = self.shell_end.get(v["name"])
+            if end is not None and end != 0:
+                desc = (f"A última sessão terminou com o código {end}. "
                         "Se a VM acabou de ligar, espere o boot terminar e tente de novo.")
-            elif self._shell_end == 0:
+            elif end == 0:
                 desc = "Sessão encerrada."
             else:
-                desc = "Um shell de root na VM, por SSH (como portbench ssh)."
+                port = f" na porta {v['ssh_port']} do PC" if v.get("ssh_port") else ""
+                desc = f"Um shell de root na VM, por SSH{port} (como portbench ssh)."
             self.shell_status.set_description(desc)
-            self.btn_shell.set_label("Abrir de novo" if self._shell_end is not None else "Abrir shell")
+            self.btn_shell.set_label("Abrir de novo" if end is not None else "Abrir shell")
             self.btn_shell.set_visible(True)
-            self.btn_shell.set_sensitive(self.shell_vm is None)
 
     def open_shell(self):
         v = self.vm()
-        if v is None or not v["running"] or self.shell_vm is not None:
+        if v is None or not v["running"] or v["name"] in self.shell_live:
             return
-        self.shell_term.reset(True, True)
-        self.shell_term.feed(f"portbench: conectando por SSH a {v['name']}…\r\n".encode())
-        self.shell_vm = v["name"]
-        self._shell_end = None
-        self.shell_term.spawn_async(Vte.PtyFlags.DEFAULT, ROOT, [PORTBENCH, "ssh", v["name"]], None,
-                                    GLib.SpawnFlags.DEFAULT, None, None, -1, None, self.on_shell_spawned)
-        self.shell_stack.set_visible_child_name("term")
-        self.shell_term.grab_focus()
+        name = v["name"]
+        t = self.shell_for(name)
+        t.reset(True, True)
+        t.feed(f"portbench: conectando por SSH a {name}…\r\n".encode())
+        self.shell_live.add(name)
+        self.shell_end.pop(name, None)
 
-    def on_shell_spawned(self, _term, pid, error, *_args):
-        if error is not None or pid == -1:
-            self.shell_vm = None
-            self._shell_end = -1
-            if self.state:
-                self.update_view()
+        def spawned(_term, pid, error, *_a):
+            if error is not None or pid == -1:
+                self.shell_live.discard(name)
+                self.shell_end[name] = -1
+                if self.state:
+                    self.update_view()
 
-    def on_shell_exited(self, _term, status):
+        t.spawn_async(Vte.PtyFlags.DEFAULT, ROOT, [PORTBENCH, "ssh", name], None, GLib.SpawnFlags.DEFAULT,
+                      None, None, -1, None, spawned)
+        self.shell_stack.set_visible_child_name(name)
+        t.grab_focus()
+
+    def on_shell_exited(self, name, status):
         try:
-            self._shell_end = os.waitstatus_to_exitcode(status)
+            self.shell_end[name] = os.waitstatus_to_exitcode(status)
         except ValueError:
-            self._shell_end = status
-        self.shell_vm = None
+            self.shell_end[name] = status
+        self.shell_live.discard(name)
         if self.state:
             self.update_view()
 
     def on_tab(self, *_a):
-        # entrar na aba Shell com a VM ligada já abre o shell (uma vez; depois, pelo botão)
-        if self.stack.get_visible_child_name() == "shell" and self.state:
-            v = self.vm()
-            if v and v["running"] and self.shell_vm is None and self._shell_end is None \
-                    and self.prof(v["profile"])["ssh"]:
+        if not self.state:
+            return
+        tab = self.stack.get_visible_child_name()
+        v = self.vm()
+        if tab == "shell" and v:
+            # entrar na aba Shell com a VM ligada já abre o shell (uma vez; depois, pelo botão)
+            if v["name"] in self.shell_live:
+                self.shells[v["name"]].grab_focus()
+            elif v["running"] and v["name"] not in self.shell_end and self.prof(v["profile"])["ssh"]:
                 self.open_shell()
-            elif self.shell_vm:
-                self.shell_term.grab_focus()
-        elif self.stack.get_visible_child_name() == "console":
-            self.term.grab_focus()
-
-    # ------------------------------------------------------------------ Console (comandos longos)
-    def run_job(self, kind, vm, args, raw=False):
-        """Roda um comando no terminal da aba Console. kind: vm, create, provision, migrar, build."""
-        if self.job is not None:
-            self.toast("Já há um comando rodando na aba Console")
-            return False
-        argv = args if raw else [PORTBENCH, *args]
-        self.term.reset(True, True)
-        self.term.feed(f"$ {' '.join(argv)}\r\n\r\n".encode())
-        self.job = (kind, vm)
-        self.term.spawn_async(Vte.PtyFlags.DEFAULT, ROOT, argv, None, GLib.SpawnFlags.DEFAULT,
-                              None, None, -1, None, self.on_spawned)
-        if kind == "vm":
-            self.stack.set_visible_child_name("tela")
-            self._shell_end = None   # nova sessão da VM: a aba Shell volta a abrir sozinha
-        else:
-            self.stack.set_visible_child_name("console")
-            self.term.grab_focus()
-        if vm:
-            self.select_after = vm
-        GLib.timeout_add(800, lambda: (self.refresh(), GLib.SOURCE_REMOVE)[1])
-        if self.state:
-            self.update_view()
-        return True
-
-    def on_spawned(self, _term, pid, error, *_args):
-        if error is not None or pid == -1:
-            self.job = None
-            self.toast(f"Não consegui iniciar: {error.message if error else 'erro'}")
-
-    def on_job_exited(self, _term, status):
-        try:
-            code = os.waitstatus_to_exitcode(status)   # o VTE entrega o status cru do wait()
-        except ValueError:
-            code = status
-        kind, vm = self.job or (None, None)
-        self.job = None
-        ok = code == 0
-        msgs = {
-            "vm": ("VM desligada", "A VM saiu com erro; veja a aba Console"),
-            "create": ("VM criada", "A criação falhou; veja a aba Console"),
-            "provision": ("VM atualizada", "A atualização do disco falhou; veja a aba Console"),
-            "migrar": ("Migração concluída", "A migração falhou; veja a aba Console"),
-            "build": ("Compilação concluída", "A compilação falhou; veja a aba Console"),
-        }
-        good, bad = msgs.get(kind, ("Pronto", "Falhou"))
-        self.term.feed(f"\r\n[portbench: {'pronto' if ok else f'terminou com código {code}'}]\r\n".encode())
-        self.toast(good if ok else bad)
-        if ok and kind in ("create", "provision"):
-            self.select_after = vm
-            self.stack.set_visible_child_name("tela")
-        self.refresh()
-        if self.closing:
-            self.close()
+        elif tab == "console":
+            key = self.console_key(v)
+            if key:
+                self.terms[key].grab_focus()
+        elif tab == "tela" and v and v["name"] in self.screens and self.screens[v["name"]]["display"]:
+            self.screens[v["name"]]["display"].grab_focus()
 
     # ------------------------------------------------------------------ VM
     def start(self):
@@ -831,58 +965,25 @@ class Window(Adw.ApplicationWindow):
         if self.state:
             NewVmDialog(self).present(self)
 
-    def stop(self):
-        v = self.vm()
-        self.btn_stop.set_sensitive(False)
+    def stop(self, name=None):
+        v = self.vm(name)
+        if v is None:
+            return
+        if name is None:
+            self.btn_stop.set_sensitive(False)
         self.toast(f"Desligando {v['name']}…")
-        portbench(["stop", v["name"]], lambda ok, out: (self.toast(last_line(out) or "pronto"), self.refresh()))
+        portbench(["stop", v["name"]], lambda ok, out: (self.toast(f"{v['name']}: {last_line(out) or 'pronto'}"),
+                                                        self.refresh()))
 
     def power(self):
         v = self.vm()
-        portbench(["power", v["name"]], lambda ok, out: self.toast(last_line(out)))
+        portbench(["power", v["name"]], lambda ok, out: self.toast(f"{v['name']}: {last_line(out)}"))
 
     # ------------------------------------------------------------------ pastas das VMs
     def lib_add(self):
         def chosen(path):
             portbench(["biblioteca", "adicionar", path], lambda ok, out: (self.toast(last_line(out)), self.refresh()))
         pick_folder(self, "Adicionar pasta de VMs", os.path.expanduser("~"), chosen)
-
-    # ------------------------------------------------------------------ tela (libmks)
-    def qemu_appeared(self, conn, _name, _owner):
-        Mks.Session.new_for_connection(conn, GLib.PRIORITY_DEFAULT, None, self.on_session)
-
-    def on_session(self, _obj, res):
-        try:
-            session = Mks.Session.new_for_connection_finish(res)
-        except GLib.Error as e:
-            self.toast(f"Tela: não conectou ({e.message})")
-            return
-        screen = session.ref_screen()
-        if screen is None:
-            return
-        self.session = session   # manter a sessão viva
-        name = session.get_name() or ""
-        self.screen_vm = name[len("portbench-"):] if name.startswith("portbench-") else None
-        self.drop_display()
-        self.display = Mks.Display(hexpand=True, vexpand=True)
-        self.display.set_auto_resize(False)   # o portbench fixa a resolução do aparelho
-        self.display.set_screen(screen)
-        self.display_holder.append(self.display)
-        if self.state:
-            self.update_view()
-        self.display.grab_focus()
-
-    def qemu_vanished(self, _conn, _name):
-        self.session = None
-        self.screen_vm = None
-        self.drop_display()
-        if self.state:
-            self.update_view()
-
-    def drop_display(self):
-        if self.display is not None:
-            self.display_holder.remove(self.display)
-            self.display = None
 
     # ------------------------------------------------------------------ snapshots
     def snapshot_save(self):
@@ -935,18 +1036,20 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=4))
 
     def on_close(self, _win):
-        if self.job and self.job[0] != "vm":
+        others = [k for k, kind in self.jobs.items() if kind != "vm"]
+        if others:
             # matar create/provision no meio deixaria o disco conectado (qemu-nbd) e montado
             dlg = Adw.AlertDialog(heading="Ainda há um comando rodando",
                                   body="Espere terminar (aba Console) antes de fechar.")
             dlg.add_response("ok", "Entendi")
             dlg.choose(self, None, None)
             return True
-        if not self.job:
+        vms = [k for k, kind in self.jobs.items() if kind == "vm"]
+        if not vms:
             return False
-        vm = self.job[1]
-        dlg = Adw.AlertDialog(heading="Desligar a VM antes de sair?",
-                              body=f"A VM {vm} roda dentro desta janela. "
+        names = ", ".join(vms)
+        dlg = Adw.AlertDialog(heading=f"Desligar {'a VM' if len(vms) == 1 else f'as {len(vms)} VMs'} antes de sair?",
+                              body=f"{names} {'roda' if len(vms) == 1 else 'rodam'} dentro desta janela. "
                                    "Fechar sem desligar seria como tirar a bateria.")
         dlg.add_response("cancel", "Cancelar")
         dlg.add_response("stop", "Desligar e sair")
@@ -955,8 +1058,8 @@ class Window(Adw.ApplicationWindow):
         def chosen(d, res):
             if d.choose_finish(res) == "stop":
                 self.closing = True
-                self.toast("Desligando pelo CFW…")
-                portbench(["stop", vm])
+                for name in vms:
+                    self.stop(name)
 
         dlg.choose(self, None, chosen)
         return True

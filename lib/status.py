@@ -6,7 +6,7 @@ Entrada (stdin), uma linha por item, separada por TAB:
   L     <pasta das VMs>  <cartucho|pc|adicionada|variavel>  <1 se padrão>  <1 se tem kernel>  <1 se tem overlay>
         <1 se tem build/ antigo>
   P     <perfil>  <NAME>  <SSH_HOST_PORT>  <FRONTEND_START>  <BATTERY_DRAIN>  <parte extra do overlay (OVERLAY_EXTRA)>
-  V     <vm>  <perfil>  <imagem de origem>  <pasta das VMs>
+  V     <vm>  <perfil>  <imagem de origem>  <pasta das VMs>  <porta SSH no PC>
 Argumento: <pasta dos sockets QMP> (<vm>.qmp)
 """
 import json
@@ -74,9 +74,12 @@ def main():
             name, profile, image, lib = f[1], f[2], f[3], f[4]
             disk = os.path.join(lib, name, "disco.qcow2")
             vm = {"name": name, "profile": profile, "image": image, "lib": lib,
+                  "ssh_port": f[5] if len(f) > 5 else "",
                   "image_ok": bool(image) and os.path.exists(image),
                   "disk": os.path.exists(disk),
                   "running": os.path.join(rundir, f"{name}.qmp") in running,
+                  # barramento D-Bus da tela (portbench run --display dbus); só existe com a VM ligada assim
+                  "bus": os.path.join(rundir, f"{name}.bus") if os.path.exists(os.path.join(rundir, f"{name}.bus")) else "",
                   "overlay_ok": overlay_ok(lib, extras.get(profile, ""))}
             vm.update(disk_info(disk) if vm["disk"] else {"used": None, "snapshots": []})
             out["vms"].append(vm)
