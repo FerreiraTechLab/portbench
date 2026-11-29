@@ -55,8 +55,8 @@ partprobe "$NBD" 2>/dev/null || true; sleep 1
 
 mkdir -p "$MNT"
 mount "${NBD}p$ROOT_PART" "$MNT"
-# onde os arquivos do portbench ficam na partição provisionada (ROCKNIX: /storage/.portbench/opt/studio,
-# que um overlay no boot mostra como /opt/studio)
+# onde os arquivos do portbench ficam na partição provisionada (STUDIO_HOST; ROCKNIX: /.opt/studio, que é
+# /storage/.opt/studio e aparece como /opt/studio; AmberELEC: /.portbench/studio, sem /opt)
 S="$MNT${STUDIO_HOST:-/opt/studio}"
 mkdir -p "$S/bin"
 

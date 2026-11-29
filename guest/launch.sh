@@ -1,12 +1,16 @@
 #!/bin/sh
 # guest/launch.sh — roda dentro da VM no ponto em que o CFW abriria a interface dele.
-# Comum a todos os perfis; o que muda por CFW vem de /opt/studio/profile.env.
+# Comum a todos os perfis; o que muda por CFW vem de <pasta do portbench>/profile.env.
+# A pasta é a deste script: /opt/studio na maioria dos CFWs; no AmberELEC, que não tem /opt,
+# /storage/.portbench/studio.
 exec >/dev/ttyAMA0 2>&1
-. /opt/studio/profile.env
+S=$(cd "$(dirname "$0")" && pwd)
+export PORTBENCH_STUDIO="$S"
+. "$S/profile.env"
 say() { echo "[studio] $*"; }
 
 say "===== $PROFILE_NAME: chegou ao ponto da interface ====="
-pgrep -f /opt/studio/battery.sh >/dev/null || /opt/studio/battery.sh &
+pgrep -f "$S/battery.sh" >/dev/null || "$S/battery.sh" &
 say "montagens:"; grep -E 'vd[a-z]|/mnt/' /proc/mounts
 
 # ---- rede ----
@@ -19,7 +23,7 @@ ssh_up() { { netstat -tln 2>/dev/null || ss -tln 2>/dev/null; } | grep -q ':22 '
   while :; do
     if ! has_ip && command -v udhcpc >/dev/null; then   # sem udhcpc (ex.: Debian), o DHCP é do próprio CFW
       ip link set eth0 up 2>/dev/null
-      udhcpc -i eth0 -s /opt/studio/udhcpc.script -n -q -t 5 -T 2 >/dev/null 2>&1
+      udhcpc -i eth0 -s "$S/udhcpc.script" -n -q -t 5 -T 2 >/dev/null 2>&1
     fi
     if [ -n "${SSH_START:-}" ] && [ $((n % 6)) -eq 0 ] && has_ip && ! ssh_up; then
       $SSH_START >/dev/null 2>&1   # a cada 30 s no máximo: o servidor leva alguns segundos para abrir a porta
@@ -36,8 +40,8 @@ LINE=""
 for f in $GCDB_PATHS; do
   LINE=$(grep -m 1 "$PAD_NAME" "$f" 2>/dev/null) && { say "gamepad: mapeamento '$PAD_NAME' de $f"; break; }
 done
-if [ -n "$LINE" ] && [ -x /opt/studio/bin/studio-pad ]; then
-  /opt/studio/bin/studio-pad "$LINE" /opt/studio/keymap.conf &
+if [ -n "$LINE" ] && [ -x "$S/bin/studio-pad" ]; then
+  "$S/bin/studio-pad" "$LINE" "$S/keymap.conf" &
   sleep 2
   # alguns CFWs/PortMaster reconhecem o aparelho pelo caminho físico do controle (ex.: odroidgo3-joypad)
   if [ -n "${PAD_BYPATH:-}" ]; then
@@ -76,7 +80,7 @@ fi
 
 # ---- gráfico ----
 say "dri: $(ls /dev/dri 2>&1 | tr '\n' ' ')"
-if [ "${PORTBENCH_SELFTEST:-1}" = 1 ] && cd /opt/studio/bin 2>/dev/null; then
+if [ "${PORTBENCH_SELFTEST:-1}" = 1 ] && cd "$S/bin" 2>/dev/null; then
   if [ -x ./kmscube ]; then
     say "kmscube (Mesa+KMS sem SDL), 8 s..."
     timeout 8 ./kmscube >/dev/null 2>/tmp/kmscube.err

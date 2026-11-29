@@ -2,9 +2,10 @@
 # guest/battery.sh — bateria virtual da VM, sobre o driver test_power do kernel.
 # O sistema vê test_battery/test_usb em /sys/class/power_supply como uma bateria real.
 #
-# Estado (sobrevive a reinícios, como uma bateria de verdade): /opt/studio/battery.state
+# Estado (sobrevive a reinícios, como uma bateria de verdade): <pasta do portbench>/battery.state
 #   carga em milésimos de %, ex.: 80000 = 80%
-# Configuração (o portbench battery grava aqui pelo SSH): /opt/studio/battery.conf
+# Configuração (o portbench battery grava aqui pelo SSH): <pasta do portbench>/battery.conf
+# (a pasta é a deste script: /opt/studio, ou /storage/.portbench/studio no AmberELEC)
 #   DRAIN=0.5      % por minuto descarregando
 #   CHARGE=2       % por minuto no carregador
 #   CHARGER=0      1 = carregador ligado
@@ -13,8 +14,9 @@
 # Pedido pontual: /run/portbench/battery.set com a nova carga em % (é consumido)
 
 P=/sys/module/test_power/parameters
-STATE=/opt/studio/battery.state
-CONF=/opt/studio/battery.conf
+S=$(cd "$(dirname "$0")" && pwd)
+STATE=$S/battery.state
+CONF=$S/battery.conf
 SET=/run/portbench/battery.set
 TICK=5
 

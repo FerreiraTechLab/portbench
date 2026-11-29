@@ -308,6 +308,7 @@ class Window(Adw.ApplicationWindow):
         self.shell_live = set()    # VMs com sessão SSH aberta
         self.shell_end = {}        # VM -> código de saída da última sessão SSH
         self.screens = {}          # VM -> {"bus", "conn", "watch", "session", "display"}
+        self.stopping = set()      # VMs com um "portbench stop" em andamento
         self.closing = False
         self.refreshing = False
         self.snap_rows = []
@@ -627,6 +628,8 @@ class Window(Adw.ApplicationWindow):
         can_start = v["disk"] and not v["running"] and not mine and st["kernel_anywhere"]
         self.btn_start.set_sensitive(can_start)
         self.btn_stop.set_sensitive(v["running"])
+        self.btn_stop.set_tooltip_text("Forçar o desligamento" if v["name"] in self.stopping
+                                       else "Desligar pelo próprio CFW")
         self.btn_power.set_sensitive(v["running"])
         self.btn_new.set_visible(False)
 
@@ -969,11 +972,38 @@ class Window(Adw.ApplicationWindow):
         v = self.vm(name)
         if v is None:
             return
-        if name is None:
-            self.btn_stop.set_sensitive(False)
-        self.toast(f"Desligando {v['name']}…")
-        portbench(["stop", v["name"]], lambda ok, out: (self.toast(f"{v['name']}: {last_line(out) or 'pronto'}"),
-                                                        self.refresh()))
+        vm = v["name"]
+        if vm in self.stopping:
+            # já está desligando: o segundo clique oferece forçar (VM travada, sem SSH nem botão)
+            if name is None:
+                self.force_stop(vm)
+            return
+        self.stopping.add(vm)
+        self.toast(f"Desligando {vm}… (clique de novo no ■ para forçar)")
+
+        def done(ok, out):
+            self.stopping.discard(vm)
+            self.toast(f"{vm}: {last_line(out) or 'pronto'}")
+            self.refresh()
+
+        portbench(["stop", vm], done)
+        if self.state:
+            self.update_view()
+
+    def force_stop(self, vm):
+        dlg = Adw.AlertDialog(heading=f"Desligar {vm} à força?",
+                              body="Como tirar a bateria: o que não foi gravado se perde. Use quando a VM travou "
+                                   "(ex.: parou no boot). Depois, se precisar: portbench fsck " + vm)
+        dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("force", "Forçar")
+        dlg.set_response_appearance("force", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def chosen(d, res):
+            if d.choose_finish(res) == "force":
+                portbench(["stop", vm, "--forcar"], lambda ok, out: (self.toast(f"{vm}: {last_line(out)}"),
+                                                                     self.refresh()))
+
+        dlg.choose(self, None, chosen)
 
     def power(self):
         v = self.vm()

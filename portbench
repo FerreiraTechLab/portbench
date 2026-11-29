@@ -28,7 +28,9 @@
 #   portbench battery <vm> [N|drain R|charge R|charger on|off|cutoff on|off]
 #                                             mostra ou muda a bateria virtual (N = carga em %)
 #   portbench power <vm>                      aperta o botão de energia virtual
-#   portbench stop <vm>                       desliga pelo próprio CFW (ou força, se não responder)
+#   portbench stop <vm> [--forcar]            desliga pelo próprio CFW (ou força, se não responder);
+#                                             --forcar: encerra o QEMU na hora (VM travada)
+#   portbench fsck <vm>                       checa e conserta os sistemas de arquivos do disco (VM desligada)
 #   portbench snapshot <vm> <nome>            guarda o estado atual do disco
 #   portbench restore <vm> <nome>             volta para um estado guardado
 #   portbench snapshots <vm>                  lista os estados guardados
@@ -259,7 +261,7 @@ case "$cmd" in
   setup)
     # Para cada PC novo. O kernel e o overlay compilados (comum/) servem em qualquer PC: só quem compila
     # precisa do --build.
-    PKGS=(qemu-img gdisk lzop e2fsprogs util-linux python3 openssh-clients xz gzip  # provision/create
+    PKGS=(qemu-img gdisk lzop e2fsprogs dosfstools exfatprogs util-linux python3 openssh-clients xz gzip  # provision/create/fsck
           qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer            # run
           qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
           python3-gobject gtk4 libadwaita vte291-gtk4 libmks qemu-ui-dbus)           # gui
@@ -283,7 +285,15 @@ case "$cmd" in
   kernel)
     echo "portbench: fonte em $CACHE; o kernel pronto vai para $COMUM"
     mkdir -p "$CACHE"
-    KERNEL_WORK="$CACHE" exec "$ROOT/kernel/build.sh" "$COMUM"
+    KERNEL_WORK="$CACHE" "$ROOT/kernel/build.sh" "$COMUM"
+    # as outras pastas das VMs que já têm um kernel recebem o novo (a cópia automática só cobre o que falta)
+    for l in "${LIBS[@]}"; do
+      [ "$l/comum" = "$COMUM" ] && continue
+      if [ -f "$l/comum/Image-virt" ]; then
+        cp "$COMUM/Image-virt" "$l/comum/Image-virt.part" && mv "$l/comum/Image-virt.part" "$l/comum/Image-virt"
+        echo "portbench: kernel novo também em $l/comum"
+      fi
+    done
     ;;
 
   overlay)
@@ -291,9 +301,10 @@ case "$cmd" in
       # parte do overlay só de um perfil (OVERLAY_EXTRA no profile.conf), ex.: o Mesa do ROCKNIX
       load_profile "$1"
       [ -n "${OVERLAY_EXTRA:-}" ] || { echo "o perfil $PROFILE não precisa de nada além do overlay comum"; exit 0; }
-      IFS=: read -r x_dest x_ver x_prefix x_plat <<<"$OVERLAY_EXTRA"
-      echo "portbench: overlay do perfil $PROFILE ($x_dest, Mesa $x_ver) vai para $COMUM/overlay/$x_dest"
-      exec "$ROOT/overlay/mesa.sh" "$COMUM" "$x_ver" "$x_prefix" "$x_plat" "$x_dest"
+      # destino:versão:prefixo:plataformas[:base do container[:glvnd]]
+      IFS=: read -r x_dest x_ver x_prefix x_plat x_base x_glvnd <<<"$OVERLAY_EXTRA"
+      echo "portbench: overlay do perfil $PROFILE ($x_dest, Mesa $x_ver, Debian ${x_base:-trixie}) vai para $COMUM/overlay/$x_dest"
+      exec "$ROOT/overlay/mesa.sh" "$COMUM" "$x_ver" "$x_prefix" "$x_plat" "$x_dest" "${x_base:-trixie}" "${x_glvnd:-sim}"
     fi
     echo "portbench: overlay vai para $COMUM"
     exec "$ROOT/overlay/build.sh" "$COMUM"
@@ -679,7 +690,8 @@ case "$cmd" in
   battery)
     load_vm "${1:-}"; shift
     SSH=("$0" ssh "$VM")
-    conf() { "${SSH[@]}" "sed -i '/^$1=/d' /opt/studio/battery.conf; echo '$1=$2' >> /opt/studio/battery.conf"; }
+    ST=${STUDIO_GUEST:-/opt/studio}   # pasta do portbench dentro da VM (AmberELEC: /storage/.portbench/studio)
+    conf() { "${SSH[@]}" "sed -i '/^$1=/d' $ST/battery.conf; echo '$1=$2' >> $ST/battery.conf"; }
     onoff() { case "$1" in on) echo 1 ;; off) echo 0 ;; *) die "use on ou off" ;; esac; }
     num() { [[ "$1" =~ ^[0-9]+(\.[0-9])?$ ]] || die "valor inválido: $1 (ex.: 2 ou 0.5)"; echo "$1"; }
     case "${1:-}" in
@@ -694,7 +706,7 @@ case "$cmd" in
     [ -z "${1:-}" ] || sleep 6   # um ciclo do battery.sh
     "${SSH[@]}" "B=/sys/class/power_supply/${BATTERY_NAME:-test_battery}; U=/sys/class/power_supply/${CHARGER_NAME:-test_usb}"'
       echo "carga: $(cat $B/capacity)% ($(cat $B/status)) | tensão: $(( $(cat $B/voltage_now) / 1000 )) mV | carregador: $([ "$(cat $U/online)" = 1 ] && echo ligado || echo desligado)"
-      . /opt/studio/battery.conf; echo "descarga: $DRAIN %/min | carga: $CHARGE %/min | desliga em 0%: $([ "$CUTOFF" = 1 ] && echo sim || echo não)"
+      . '"$ST"'/battery.conf; echo "descarga: $DRAIN %/min | carga: $CHARGE %/min | desliga em 0%: $([ "$CUTOFF" = 1 ] && echo sim || echo não)"
       '"${BATTERY_VIEW:-}"
     ;;
 
@@ -730,6 +742,13 @@ case "$cmd" in
   stop)
     load_vm "${1:-}"
     [ -S "$(QMP)" ] && ! vm_off || die "VM $VM não está ligada"
+    if [ "${2:-}" = --forcar ] || [ "${2:-}" = --forçar ]; then
+      # VM travada (ex.: parada no initramfs, sem SSH nem botão): como tirar a bateria, na hora
+      echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: portbench fsck $VM"
+      qmp quit || true
+      for _ in $(seq 1 20); do vm_off && { echo "desligada"; exit 0; }; sleep 0.5; done
+      die "o QEMU não saiu"
+    fi
     sent=0
     if [ -n "${HALT_CMD:-}" ] && [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$SSH_KEY" ]; then
       # 1. SSH, algumas vezes: a VM pode estar subindo ou com a rede reiniciando
@@ -756,8 +775,16 @@ case "$cmd" in
       fi
     fi
     vm_off && { echo "desligada"; exit 0; }
-    echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: qemu-img check $DISK"
+    echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: portbench fsck $VM"
     qmp quit || true
+    ;;
+
+  fsck)
+    # depois de uma queda (pendrive desconectado, VM desligada à força): checa e conserta o disco por dentro
+    load_vm "${1:-}"; need_disk
+    vm_off || die "desligue a VM $VM antes (portbench stop $VM)"
+    echo "portbench: checando os sistemas de arquivos de $VM ($DISK)"
+    exec sudo "$ROOT/lib/fsck.sh" "$DISK"
     ;;
 
   snapshot)

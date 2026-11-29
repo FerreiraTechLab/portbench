@@ -8,6 +8,8 @@ source "$controlfolder/control.txt"
 get_controls
 
 GAMEDIR="/$directory/ports/love-teste"
+# como os ports do PortMaster: a saída fica em log.txt (o frontend do CFW a joga fora)
+> "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 source "$controlfolder/runtimes/love_11.5/love.txt"
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 export XDG_DATA_HOME="$GAMEDIR/saves"

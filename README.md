@@ -24,6 +24,7 @@ tentar emular o hardware de cada aparelho.
 | `muos` (RG40XX-H, H700) | ✅ primeiro boot e reset de fábrica completos | ✅ DHCP, gateway e DNS (download ⏳) | ✅ SDL KMSDRM + GLES 3.2 (virgl) | ✅ SDL recebe botões, direcional, gatilhos e analógicos |
 | `darkos` (RG351MP/R36, RK3326) | ✅ systemd; 1º boot (exFAT) feito no provision | ✅ NetworkManager, SSH na 2223 | ✅ SDL do próprio dArkOS + GL 4.3 (virgl); som pela placa direta | ✅ `GO-Super Gamepad` reconhecido pelo PortMaster |
 | `rocknix` (R36S, RK3326) | ✅ initramfs do próprio ROCKNIX; STORAGE expandida no provision | ✅ SSH na 2224 | ✅ Sway + EmulationStation com o Mesa virgl do portbench | ⏳ `r36s_Gamepad` criado; ports não testados |
+| `amberelec` (RG351MP, RK3326) | ⏳ imagem inspecionada; boot ainda não testado | ⏳ | ⏳ Mesa virgl do Debian 12 (glibc 2.36) | ⏳ `GO-Super Gamepad` |
 
 Leia [docs/fidelidade.md](docs/fidelidade.md) antes de confiar num resultado: o userland é o original,
 mas kernel, GPU e desempenho **não** são os do aparelho.
@@ -147,6 +148,16 @@ Detalhes e limitações: [docs/darkos.md](docs/darkos.md).
 O PortMaster é instalado pelo próprio menu ("Start PortMaster") na primeira vez, em `/storage/roms/ports/PortMaster`.
 O sistema (squashfs) nunca é alterado: o portbench mora na STORAGE. Detalhes: [docs/rocknix.md](docs/rocknix.md).
 
+### AmberELEC (RG351MP)
+
+```bash
+./portbench overlay amberelec               # uma vez: Mesa virgl compilado no Debian 12 (a glibc do AmberELEC é 2.36)
+./portbench create amberelec amberelec AmberELEC-RG351MP.aarch64-20230203.img.gz
+./portbench run amberelec                   # EmulationStation do próprio AmberELEC
+```
+
+Sem `/opt` no AmberELEC: o portbench mora em `/storage/.portbench`. Detalhes: [docs/amberelec.md](docs/amberelec.md).
+
 ### Desempenho (paridade parcial)
 
 A CPU ARM é emulada no PC e a GPU é a do PC: a VM **não** tem o desempenho do aparelho. Dá para aproximar a CPU:
@@ -212,7 +223,7 @@ docs/                   achados por CFW e limites de fidelidade
 ## Novo perfil
 
 1. Monte a imagem (`losetup -fP`) e inspecione: partição raiz, init, glibc, backends do SDL, onde fica
-   o PortMaster, como a configuração é lida. Veja [docs/muos.md](docs/muos.md), [docs/darkos.md](docs/darkos.md) e [docs/rocknix.md](docs/rocknix.md) como exemplos.
+   o PortMaster, como a configuração é lida. Veja [docs/muos.md](docs/muos.md), [docs/darkos.md](docs/darkos.md), [docs/rocknix.md](docs/rocknix.md) e [docs/amberelec.md](docs/amberelec.md) como exemplos.
 2. Copie `profiles/muos/` e ajuste `profile.conf`.
 3. Reescreva `profile_provision` em `provision.sh`: fazer o CFW montar os discos `vdaN`, achar o ponto
    onde ele abre a interface e colocar `/opt/studio/launch.sh` ali, e garantir um shell no serial.

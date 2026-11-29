@@ -18,22 +18,9 @@ profile_provision() {
   local MNT=$1 NEW=$2 T
 
   # 1. initramfs do próprio ROCKNIX: embutido (LZO) no KERNEL da partição de boot. O QEMU o recebe com
-  #    -initrd e o nosso kernel roda o init dele.
+  #    -initrd e o nosso kernel roda o init dele (lib/initramfs.py: LZO, gzip ou xz).
   T=$(mktemp -d); mount -o ro "${NBD}p1" "$T"
-  python3 -I - "$T/KERNEL" "$VDIR/rocknix-initramfs.cpio" <<'EOF'
-import subprocess, sys
-d = open(sys.argv[1], "rb").read()
-mag = b"\x89LZO\x00\r\n\x1a\n"
-i = d.find(mag)
-while i >= 0:
-    p = subprocess.run(["lzop", "-dc"], input=d[i:], capture_output=True)
-    if p.stdout[:6] == b"070701":
-        open(sys.argv[2], "wb").write(p.stdout)
-        print("   initramfs:", len(p.stdout), "bytes")
-        sys.exit(0)
-    i = d.find(mag, i + 1)
-sys.exit("ERRO: initramfs LZO não encontrado no KERNEL")
-EOF
+  python3 -I "$ROOT/lib/initramfs.py" "$T/KERNEL" "$VDIR/rocknix-initramfs.cpio"
   umount "$T"; rmdir "$T"
   [ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER:" "$VDIR/rocknix-initramfs.cpio"
 

@@ -71,7 +71,8 @@ for t in testgles2 testgamecontroller; do
   patchelf --set-rpath "$L" "$B/$t"
 done
 cp "/tmp/SDL2-$SDL_VERSION"/test/*.bmp "$B/" 2>/dev/null || true   # imagens do testgamecontroller
-gcc -O2 -Wall -o "$B/studio-pad" /work/studio-pad.c
+# estático: só usa a libc, e assim roda em qualquer CFW, com glibc mais velha que a do Debian (AmberELEC: 2.36)
+gcc -O2 -Wall -static -o "$B/studio-pad" /work/studio-pad.c
 
 # ---------- dependências (fecho do ldd) ----------
 # Fica de fora o que o CFW já tem e precisa ser o dele: glibc, udev, áudio, dbus.
