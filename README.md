@@ -24,7 +24,7 @@ tentar emular o hardware de cada aparelho.
 | `muos` (RG40XX-H, H700) | ✅ primeiro boot e reset de fábrica completos | ✅ DHCP, gateway e DNS (download ⏳) | ✅ SDL KMSDRM + GLES 3.2 (virgl) | ✅ SDL recebe botões, direcional, gatilhos e analógicos |
 | `darkos` (RG351MP/R36, RK3326) | ✅ systemd; 1º boot (exFAT) feito no provision | ✅ NetworkManager, SSH na 2223 | ✅ SDL do próprio dArkOS + GL 4.3 (virgl); som pela placa direta | ✅ `GO-Super Gamepad` reconhecido pelo PortMaster |
 | `rocknix` (R36S, RK3326) | ✅ initramfs do próprio ROCKNIX; STORAGE expandida no provision | ✅ SSH na 2224 | ✅ Sway + EmulationStation com o Mesa virgl do portbench | ⏳ `r36s_Gamepad` criado; ports não testados |
-| `amberelec` (RG351MP, RK3326) | ⏳ imagem inspecionada; boot ainda não testado | ⏳ | ⏳ Mesa virgl do Debian 12 (glibc 2.36) | ⏳ `GO-Super Gamepad` |
+| `amberelec` (RG351MP, RK3326) | ✅ initramfs do próprio AmberELEC; SYSTEM squashfs LZO | ✅ DHCP, SSH, download pelo PortMaster | ✅ EmulationStation e ports, GLES 3.2 com o Mesa virgl do Debian 12 (glibc 2.36) | ✅ `GO-Super Gamepad` no EmulationStation e nos ports |
 
 Leia [docs/fidelidade.md](docs/fidelidade.md) antes de confiar num resultado: o userland é o original,
 mas kernel, GPU e desempenho **não** são os do aparelho.

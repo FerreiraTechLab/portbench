@@ -21,6 +21,9 @@ A imagem foi inspecionada sem montar nada: `sfdisk` (partições), `mtools` (FAT
 
 ## Boot
 
+* **O `SYSTEM` é squashfs com compressão LZO.** O kernel da VM precisa de `SQUASHFS_LZO` (`kernel/virt.config`); sem
+  ele, o init para em `Could not mount /flash/SYSTEM` e abre um shell de emergência (sem SSH: desligue com
+  `portbench stop amberelec --forcar`, ou o segundo clique no ■ da interface).
 * O initramfs vem **embutido no `KERNEL` em gzip** (no ROCKNIX é LZO). `lib/initramfs.py` procura LZO, gzip e xz,
   descompacta e guarda o cpio em `<vm>/amberelec-initramfs.cpio`; o QEMU o passa com `-initrd` (`INITRD`).
   O kernel também embute um cpio vazio de 40 bytes, que o script descarta.
@@ -61,6 +64,17 @@ A raiz do AmberELEC (squashfs) não tem `/opt`, e não dá para criá-la. Os arq
   precisa fornecer o `libEGL` direto), num container **Debian 12**, que tem a mesma glibc e o mesmo libstdc++
   (`OVERLAY_EXTRA="amber-mesa:23.3.6:/usr::bookworm:nao"`, `portbench overlay amberelec`). Ele fica em
   `/storage/.portbench/usr/lib` e cobre o `/usr/lib` com um overlayfs no boot, como no ROCKNIX.
+* **O `libmali` é EGL + GLES + GBM numa biblioteca só**, e há programas que contam com isso:
+  * o SDL do AmberELEC carrega o EGL pelo nome **`libmali.so.1`** (e o GLES 1 por `libGLES_CM.so.1`). Com esses
+    nomes ainda no Mali, o SDL usava o EGL do Mali e o EmulationStation o do Mesa: `EGL_BAD_DISPLAY` e SIGSEGV
+    em "Creating window";
+  * o EmulationStation é ligado só ao `libEGL.so` e usa as funções do GLES 2 direto: com o Mesa, morria com
+    `undefined symbol: glGetString`.
+
+  Por isso o Mesa sem glvnd traz uma **`libmali-compat.so`** sem código, que só depende de `libEGL.so.1`,
+  `libGLESv2.so.2`, `libGLESv1_CM.so.1` e `libgbm.so.1` do Mesa. `libEGL.so`, `libmali.so` e `libmali.so.1` apontam
+  para ela; `libGLES_CM.so*` para o `libGLESv1_CM` e `libGLESv3.so*` para o `libGLESv2` (`overlay/inner-mesa.sh`).
+  Resultado: o EmulationStation desenha com **OpenGL ES 3.2, Mesa 23.3.6 (virgl)**.
 * `SELFTEST=0`: o `kmscube` e o `testgles2` do overlay comum são do Debian 13.
 
 ## Controle
@@ -69,6 +83,18 @@ A raiz do AmberELEC (squashfs) não tem `/opt`, e não dá para criá-la. Os arq
   EmulationStation e do `/usr/config/SDL-GameControllerDB/gamecontrollerdb.txt`. O `studio-pad` cria o dispositivo
   com essa identidade, e o `launch.sh` cria o `/dev/input/by-path/platform-odroidgo3-joypad-event-joystick`
   (`PAD_BYPATH`), como no dArkOS do mesmo aparelho.
+
+## Áudio: sem dmix
+
+* O AmberELEC manda a saída padrão do ALSA para um **dmix** (`/storage/.config/asound.conf`). O dmix escreve no
+  buffer da placa por mmap sem avançar o `appl_ptr`, e o `virtio-snd` do kernel 6.x só envia ao QEMU o que o
+  `appl_ptr` já cobriu: na VM, a placa fica `RUNNING` com `hw_ptr` e `appl_ptr` parados em 0 e nada toca.
+* **E trava o lançamento de jogos:** ao abrir um port, o EmulationStation fecha o áudio e espera a thread do SDL
+  (`SDLAudioP2`), presa num `poll` na placa que nunca volta. Todas as threads do ES ficam em `futex_wait_queue`,
+  a tela fica preta e o port nem é lançado.
+* Como no perfil dArkOS, o `provision` troca o `asound.conf` por uma saída direta na placa (`plug` -> `hw:0,0`), e
+  guarda o original em `/storage/.portbench/orig/asound.conf`. Com isso a placa avança (`RW_INTERLEAVED`) e os jogos
+  abrem. Perde-se a mistura de dois programas tocando ao mesmo tempo (ver docs/fidelidade.md).
 
 ## SSH, bateria, desligar
 
@@ -81,13 +107,35 @@ A raiz do AmberELEC (squashfs) não tem `/opt`, e não dá para criá-la. Os arq
 
 ## PortMaster
 
-* Vem dentro do sistema, em `/portmaster`, que aparece como `/storage/roms/ports/PortMaster` (link do squashfs).
-  O `portbench bench` usa o 7-Zip de lá (`BENCH_7Z`).
+* **Não vem instalado.** `/portmaster` é um link para `/roms/ports/PortMaster` (= `/storage/roms/ports/PortMaster`),
+  que não existe num disco novo: nesta versão, o usuário instala o PortMaster à mão. Na VM, com a rede funcionando:
+
+  ```bash
+  cd /storage/roms/ports
+  curl -fsSL -o /storage/PortMaster.zip https://github.com/PortsMaster/PortMaster-GUI/releases/latest/download/PortMaster.zip
+  unzip -q -o /storage/PortMaster.zip -d /storage/roms/ports/ && rm /storage/PortMaster.zip
+  ```
+
+* **Permissões:** o `unzip` do BusyBox não preserva o bit de execução, e o próprio zip não o marca nos binários
+  (`love.aarch64`, `gptokeyb`, `7zzs`...). Sem isso, o PortMaster sai na hora (`love.aarch64: Permission denied`).
+  Todo arquivo ELF ou com `#!` da pasta precisa de `chmod +x` (o instalador oficial faz isso).
+* **Tela preta (SDL `offscreen`):** o `pugwash` (a interface) inicia o vídeo do SDL enquanto a abertura do PortMaster
+  (Love) ainda é dona do DRM, e só depois a manda sair. O SDL 2.26 descarta a tela de que não consegue virar o dono
+  (`SDL_KMSDRM_REQUIRE_DRM_MASTER`, padrão 1) e cai no `offscreen`: no log, `Display size: 1024x768`. Na VM, mais
+  lenta, isso acontece sempre. O `start.sh` do portbench põe `SDL_KMSDRM_REQUIRE_DRM_MASTER=0` no
+  `/storage/.config/emulationstation/scripts/es_env.sh` (ambiente do EmulationStation e dos ports que ele abre);
+  com isso, `Display size: 640x480` e a interface aparece.
+* O `portbench bench` usa o 7-Zip do PortMaster (`BENCH_7Z`): só depois de instalado.
 
 ## Estado
 
 | | |
 |---|---|
-| Inspeção da imagem | ✅ partições, initramfs, gancho de boot, GL, controle, SSH, bateria |
-| Mesa do Debian 12 | ⏳ compilado pelo `portbench overlay amberelec` |
-| Boot na VM | ⏳ ainda não testado |
+| Boot | ✅ initramfs do próprio AmberELEC; SYSTEM (LZO) e STORAGE montados como no aparelho |
+| Interface | ✅ EmulationStation com OpenGL ES 3.2, Mesa 23.3.6 (virgl), via `libmali-compat` |
+| Rede / SSH | ✅ DHCP e DNS; SSH (porta própria de cada VM) |
+| Controle | ✅ `GO-Super Gamepad` reconhecido pelo EmulationStation; `by-path` do `odroidgo3-joypad` |
+| Bateria | ✅ carga vista pelo AmberELEC |
+| PortMaster | ✅ instalado pelo zip oficial; interface na tela (640x480) com o `SDL_KMSDRM_REQUIRE_DRM_MASTER=0` |
+| Ports | ✅ Angry Drunken Dwarves (runtime Python 3.11, baixado pelo PortMaster) aberto pelo menu do EmulationStation |
+| Som | ✅ saída direta na placa (sem dmix) |

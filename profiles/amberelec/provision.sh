@@ -33,6 +33,13 @@ profile_provision() {
 # Chamado pelo /storage/.config/custom_start.sh before (antes do EmulationStation).
 P=/storage/.portbench
 grep -q ' /usr/lib overlay ' /proc/mounts || mount -t overlay portbench-lib -o "lowerdir=$P/usr/lib:/usr/lib" /usr/lib
+# Ambiente do EmulationStation (e dos ports que ele abre): o SDL 2.26 descarta a tela se não conseguir virar o dono
+# do DRM. O PortMaster inicia o vídeo enquanto a abertura dele (Love) ainda segura a tela e, na VM (CPU emulada,
+# mais lenta), sempre caía no "offscreen" (tela preta). Com 0, o SDL aceita a tela e a usa quando ela fica livre.
+E=/storage/.config/emulationstation/scripts/es_env.sh
+if [ -f "$E" ] && ! grep -q '^SDL_KMSDRM_REQUIRE_DRM_MASTER=' "$E"; then
+  echo 'SDL_KMSDRM_REQUIRE_DRM_MASTER=0' >> "$E"
+fi
 "$P/studio/launch.sh" >/dev/null 2>&1 &
 EOF
   chmod 0755 "$MNT/.portbench/start.sh"
@@ -61,6 +68,32 @@ EOF
     grep -q '/storage/.portbench/start.sh' "$CS" || { echo "ERRO: não consegui pôr o portbench no custom_start.sh"; exit 1; }
   fi
   chmod 0755 "$CS"
+
+  # 3. áudio: o AmberELEC manda tudo para um dmix (/storage/.config/asound.conf). O dmix escreve no buffer da placa
+  #    por mmap sem avançar o appl_ptr, e o virtio-snd do kernel 6.x só envia ao QEMU o que o appl_ptr já cobriu:
+  #    nada toca (hw_ptr fica em 0). Pior: ao abrir um jogo, o EmulationStation fecha o áudio e espera a thread do
+  #    SDL, presa num poll que nunca volta: tela preta, ES travado. Na VM, a saída padrão vai direto para a placa
+  #    (como no perfil dArkOS). Num disco novo, este arquivo vem antes do 1º boot e o userconfig-setup não o
+  #    sobrescreve (rsync --ignore-existing). Original guardado em /storage/.portbench/orig.
+  local A="$MNT/.config/asound.conf"
+  if [ -f "$A" ] && ! grep -q portbench "$A"; then
+    mkdir -p "$MNT/.portbench/orig"; cp "$A" "$MNT/.portbench/orig/asound.conf"
+  fi
+  cat > "$A" <<'EOF'
+# portbench: saída direta na placa virtual (o dmix não toca no virtio-snd). Original em /storage/.portbench/orig.
+pcm.!default {
+	type plug
+	slave.pcm "hw:0,0"
+}
+pcm.dmixer {
+	type plug
+	slave.pcm "hw:0,0"
+}
+ctl.!default {
+	type hw
+	card 0
+}
+EOF
 }
 
 # GPU: o AmberELEC só traz o blob Mali. O Mesa do portbench (23.3.6, virgl + GLES 1/2, sem glvnd, compilado no

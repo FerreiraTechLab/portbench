@@ -57,6 +57,20 @@ DESTDIR=/tmp/inst ninja -C build install >/dev/null
 if [ "$P" != /usr ]; then
   find "/tmp/inst$P" -name '*.so*' -type f -exec patchelf --set-rpath "$P/lib" {} \;
 fi
+# CFW com o blob Mali (sem glvnd): o libmali é EGL + GLES + GBM numa biblioteca só, e há programas ligados só ao
+# libEGL.so ou ao libmali.so.1 que esperam achar as funções GL junto (o EmulationStation do AmberELEC morre com
+# "undefined symbol: glGetString"). libmali-compat.so não tem código: só depende das bibliotecas do Mesa, e os nomes
+# do Mali (e os antigos libGLES_CM/libGLESv3) passam a apontar para ela ou para o Mesa.
+if [ "$GLVND" != sim ]; then
+  L="/tmp/inst$P/lib"
+  printf '/* libmali-compat (portbench): sem codigo; depende das bibliotecas do Mesa */\n' > /tmp/mali-compat.c
+  gcc -shared -nostdlib -fPIC -o "$L/libmali-compat.so" /tmp/mali-compat.c -Wl,-soname,libmali-compat.so \
+    -Wl,--no-as-needed -L"$L" -l:libEGL.so.1 -l:libGLESv2.so.2 -l:libGLESv1_CM.so.1 -l:libgbm.so.1
+  for n in libEGL.so libmali.so libmali.so.1; do ln -sfn libmali-compat.so "$L/$n"; done
+  for n in libGLES_CM.so libGLES_CM.so.1; do ln -sfn libGLESv1_CM.so.1 "$L/$n"; done
+  for n in libGLESv3.so libGLESv3.so.3; do ln -sfn libGLESv2.so.2 "$L/$n"; done
+fi
+
 mkdir -p "/work/out/$DEST"
 cp -a "/tmp/inst$P/." "/work/out/$DEST/"
 ls -R "/work/out/$DEST/lib" | head -40
