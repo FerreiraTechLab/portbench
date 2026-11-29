@@ -4,11 +4,12 @@
 Entrada (stdin), uma linha por item, separada por TAB:
   WARN  <aviso sobre pastas inacessíveis>
   L     <pasta das VMs>  <cartucho|pc|adicionada|variavel>  <1 se padrão>  <1 se tem kernel>  <1 se tem overlay>
-        <1 se tem build/ antigo>
+        <1 se tem build/ antigo>  <1 se o kernel é o que o repositório pede (kernel/id.sh)>
   P     <perfil>  <NAME>  <SSH_HOST_PORT>  <FRONTEND_START>  <BATTERY_DRAIN>  <parte extra do overlay (OVERLAY_EXTRA)>
         <PORTMASTER_DIR: onde portbench portmaster instala, nos CFWs que não trazem o PortMaster>
   V     <vm>  <perfil>  <imagem de origem>  <pasta das VMs>  <porta SSH no PC>
 Argumento: <pasta dos sockets QMP> (<vm>.qmp)
+Também lista os pendrives/HDs montados ("drives") e, para cada pasta das VMs, o formato do disco em que ela está.
 """
 import json
 import os
@@ -48,6 +49,50 @@ def disk_info(disk):
     return {"used": info.get("actual-size"), "snapshots": snaps}
 
 
+def mounts():
+    """(ponto de montagem, tipo, dispositivo) de /proc/mounts, do mais longo para o mais curto."""
+    out = []
+    with open("/proc/mounts") as f:
+        for line in f:
+            dev, mnt, fstype = line.split()[:3]
+            out.append((mnt.replace("\\040", " "), fstype, dev))
+    return sorted(out, key=lambda m: len(m[0]), reverse=True)
+
+
+def mount_of(path, table):
+    path = os.path.realpath(path)
+    for mnt, fstype, dev in table:
+        if path == mnt or path.startswith(mnt.rstrip("/") + "/"):
+            return mnt, fstype, dev
+    return "/", "", ""
+
+
+NOT_POSIX = {"msdos", "vfat", "exfat", "fuseblk", "ntfs", "ntfs3"}
+
+
+def drives():
+    """Pendrives/HDs montados pelo usuário (/run/media, /media): lugares possíveis para guardar VMs."""
+    try:
+        out = subprocess.run(["lsblk", "-J", "-b", "-o", "PATH,MOUNTPOINT,LABEL,FSTYPE,FSAVAIL,SIZE,TRAN,HOTPLUG"],
+                             capture_output=True, text=True, timeout=10, check=True).stdout
+        tree = json.loads(out)["blockdevices"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return []
+    found = []
+
+    def walk(nodes):
+        for n in nodes:
+            m = n.get("mountpoint") or ""
+            if m.startswith(("/run/media/", "/media/")) and n.get("fstype"):
+                found.append({"mount": m, "device": n.get("path"), "label": n.get("label") or os.path.basename(m),
+                              "fstype": n["fstype"], "free": int(n.get("fsavail") or 0),
+                              "size": int(n.get("size") or 0), "usable": n["fstype"] not in {"vfat", "msdos"}})
+            walk(n.get("children") or [])
+
+    walk(tree)
+    return found
+
+
 def overlay_ok(lib, extra):
     base = os.path.join(lib, "comum", "overlay")
     return os.path.isdir(base) and (not extra or os.path.isdir(os.path.join(base, extra)))
@@ -56,7 +101,8 @@ def overlay_ok(lib, extra):
 def main():
     rundir = sys.argv[1]
     running = running_qmp_sockets()
-    out = {"warning": "", "libs": [], "profiles": [], "vms": []}
+    out = {"warning": "", "libs": [], "profiles": [], "vms": [], "drives": drives()}
+    table = mounts()
     extras = {}
     for line in sys.stdin.read().splitlines():
         f = line.split("\t")
@@ -64,19 +110,26 @@ def main():
             out["warning"] = f[1] if len(f) > 1 else ""
         elif f[0] == "L":
             du = shutil.disk_usage(f[1])
+            mnt, fstype, dev = mount_of(f[1], table)
             out["libs"].append({"path": f[1], "source": f[2], "default": f[3] == "1",
+                                "mount": mnt, "fstype": fstype, "posix": fstype not in NOT_POSIX,
                                 "kernel": f[4] == "1", "overlay": f[5] == "1", "legacy": f[6] == "1",
+                                "kernel_current": len(f) > 7 and f[7] == "1",
                                 "free": du.free, "total": du.total})
         elif f[0] == "P":
             extras[f[1]] = f[6] if len(f) > 6 else ""
             out["profiles"].append({"id": f[1], "name": f[2], "ssh": bool(f[3]), "native": bool(f[4]),
                                     "battery": bool(f[5]), "overlay_extra": extras[f[1]],
-                                    "portmaster": bool(f[7]) if len(f) > 7 else False})
+                                    "portmaster": bool(f[7]) if len(f) > 7 else False,
+                                    "sd2_fs": f[8] if len(f) > 8 else "",
+                                    "ram": int(f[9]) if len(f) > 9 and f[9].isdigit() else 1024})
         elif f[0] == "V":
             name, profile, image, lib = f[1], f[2], f[3], f[4]
             disk = os.path.join(lib, name, "disco.qcow2")
             vm = {"name": name, "profile": profile, "image": image, "lib": lib,
                   "ssh_port": f[5] if len(f) > 5 else "",
+                  "ram": int(f[6]) if len(f) > 6 and f[6].isdigit() else None,
+                  "sd2": len(f) > 7 and f[7] == "1",
                   "image_ok": bool(image) and os.path.exists(image),
                   "disk": os.path.exists(disk),
                   "running": os.path.join(rundir, f"{name}.qmp") in running,
@@ -89,6 +142,8 @@ def main():
     for p in out["profiles"]:
         p["overlay_anywhere"] = any(overlay_ok(lib["path"], p["overlay_extra"]) for lib in out["libs"])
     out["kernel_anywhere"] = any(lib["kernel"] for lib in out["libs"])
+    # o kernel que o repositório pede existe em alguma pasta? (senão: recompilar; o run copia de lá)
+    out["kernel_current_anywhere"] = any(lib["kernel_current"] for lib in out["libs"])
     out["legacy"] = any(lib["legacy"] for lib in out["libs"])
     json.dump(out, sys.stdout, ensure_ascii=False)
     print()

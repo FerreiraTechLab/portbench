@@ -19,6 +19,9 @@ WORK="$BUILD/overlay-work"     # só esta pasta é montada no container (o :Z re
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cp "$HERE/src/studio-pad.c" "$HERE/inner.sh" "$WORK/"
+# shellcheck source=../lib/progress.sh
+. "$HERE/../lib/progress.sh"
+pb_stage "Compilando o overlay comum no container (SDL, Mesa do Debian, studio-pad; emulado, ~20–40 min)"
 
 podman run --rm --platform linux/arm64 -v "$WORK":/work:Z \
   docker.io/library/debian:trixie bash /work/inner.sh

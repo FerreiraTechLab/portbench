@@ -13,7 +13,7 @@
 #                                             com perfil: só a parte extra dele (OVERLAY_EXTRA), ex.: rocknix
 #   portbench profiles                        lista os perfis (CFW + aparelho)
 #   portbench vms                             lista as VMs da pasta
-#   portbench create <vm> <perfil> <imagem> [--pasta P] [--copiar|--no-lugar] [--tamanho 32G]
+#   portbench create <vm> <perfil> <imagem> [--pasta P] [--copiar|--no-lugar] [--tamanho 32G] [--ram MB] [--sd2 8G]
 #                                             cria a VM <P>/<vm>/ (padrão: a pasta padrão) a partir da imagem oficial
 #                                             (.img, .img.gz ou .img.xz; compactada é descompactada na pasta da VM;
 #                                             .img de fora: --copiar para a pasta da VM ou --no-lugar)
@@ -30,6 +30,10 @@
 #   portbench power <vm>                      aperta o botão de energia virtual
 #   portbench stop <vm> [--forcar]            desliga pelo próprio CFW (ou força, se não responder);
 #                                             --forcar: encerra o QEMU na hora (VM travada)
+#   portbench mover <vm> <pasta> [--levar-imagem]
+#                                             muda a VM (desligada) de pasta das VMs; --levar-imagem copia a imagem de
+#                                             origem para dentro dela (quando ela está fora da pasta da VM)
+#   portbench sd2 <vm> <tamanho>              acrescenta um 2º SD (ex.: 8G) a uma VM desligada (perfis com SD2_FS)
 #   portbench portmaster <vm>                 instala/atualiza o PortMaster oficial na VM ligada (CFWs que não o trazem)
 #   portbench fsck <vm>                       checa e conserta os sistemas de arquivos do disco (VM desligada)
 #   portbench snapshot <vm> <nome>            guarda o estado atual do disco
@@ -38,6 +42,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# shellcheck source=lib/progress.sh
+. "$ROOT/lib/progress.sh"     # pb_stage/pb_pct: etapas para a janela de progresso da interface
 die() { echo "portbench: $*" >&2; exit 1; }
 
 # ---------- pastas das VMs ----------
@@ -82,10 +88,37 @@ lib_source() {
   elif [ "$1" = "$(realpath -m "$PCLIB")" ]; then echo pc
   else echo adicionada; fi
 }
-COMUM="$LIB/comum"
-mkdir -p "$COMUM" 2>/dev/null || die "não consegui usar a pasta das VMs: $LIB"
 # rascunho grande e descartável (fonte do kernel), no disco do PC e não no cartucho
 CACHE=${PORTBENCH_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/portbench}
+
+# Pastas em exFAT/NTFS (pendrive "de fábrica", que o Windows lê) não guardam links simbólicos nem permissões: o
+# overlay tem os dois, e o ssh recusa uma chave privada aberta a todos. Nelas, o comum/ fica num cache no PC
+# (comum_of) e a pasta leva um comum.tar (que guarda links e permissões), desempacotado em outro PC quando faltar
+# algo. FAT32 nem isso: arquivos de mais de 4 GB não cabem (o create recusa).
+fs_type() { stat -f -c %T "$1" 2>/dev/null; }
+lib_posix() { case "$(fs_type "$1")" in msdos|vfat|fat|exfat|fuseblk|ntfs|ntfs3) return 1 ;; esac; return 0; }
+comum_of() {
+  if lib_posix "$1"; then echo "$1/comum"; return; fi
+  echo "$CACHE/comum-$( { findmnt -no UUID -T "$1" 2>/dev/null; realpath "$1"; } | md5sum | cut -c1-12)"
+}
+# pasta não-POSIX: desempacota o comum.tar dela no cache, se faltar algo (kernel, overlay, chave)
+comum_load() {
+  lib_posix "$LIBDIR" && return 0
+  [ -f "$LIBDIR/comum.tar" ] || return 0
+  if [ ! -f "$COMUM/Image-virt" ] || [ ! -d "$COMUM/overlay" ] || [ ! -f "$COMUM/ssh/id_portbench" ]; then
+    echo "portbench: desempacotando $LIBDIR/comum.tar no PC ($COMUM)"
+    tar -xf "$LIBDIR/comum.tar" -C "$COMUM" --skip-old-files 2>/dev/null || echo "portbench: aviso: comum.tar incompleto" >&2
+  fi
+}
+# pasta não-POSIX: o comum.tar dela passa a refletir o cache (para ir junto com o pendrive)
+comum_save() {
+  lib_posix "$LIBDIR" && return 0
+  echo "portbench: atualizando $LIBDIR/comum.tar (kernel, overlay e chave para outros PCs)"
+  tar -C "$COMUM" -cf "$LIBDIR/comum.tar.part" . && mv "$LIBDIR/comum.tar.part" "$LIBDIR/comum.tar"
+}
+LIBDIR=$LIB
+COMUM=$(comum_of "$LIB")
+mkdir -p "$COMUM" 2>/dev/null || die "não consegui usar a pasta das VMs: $LIB"
 # sockets ficam fora da pasta das VMs: caminho curto (limite de 108 bytes) e nada de socket no pendrive
 RUNDIR="${XDG_RUNTIME_DIR:-/tmp}/portbench"
 
@@ -114,7 +147,7 @@ find_vm() {
 }
 
 # usa a pasta <lib>: comum/ e chave SSH dela
-use_lib() { LIBDIR=$1; COMUM="$LIBDIR/comum"; SSH_KEY="$COMUM/ssh/id_portbench"; mkdir -p "$COMUM"; }
+use_lib() { LIBDIR=$1; COMUM=$(comum_of "$1"); SSH_KEY="$COMUM/ssh/id_portbench"; mkdir -p "$COMUM"; comum_load; }
 
 load_vm() {
   [ -n "${1:-}" ] || die "informe a VM (veja: portbench vms)"
@@ -168,19 +201,45 @@ alloc_port() {
 # Cada pasta tem o seu comum/: uma VM no PC não depende do pendrive. O que faltar (kernel, overlay, parte do
 # overlay do perfil) é copiado de outra pasta conhecida que tenha. Uso: sync_comum Image-virt overlay ...
 sync_comum() {
-  local item l
+  local item l c copied=0
   for item in "$@"; do
+    if [ "$item" = Image-virt ]; then sync_kernel; continue; fi
     [ -e "$COMUM/$item" ] && continue
     for l in "${LIBS[@]}"; do
-      [ "$l/comum" = "$COMUM" ] && continue
-      if [ -e "$l/comum/$item" ]; then
+      c=$(comum_of "$l")
+      [ "$c" = "$COMUM" ] && continue
+      if [ -e "$c/$item" ]; then
         echo "portbench: copiando comum/$item de $l para $LIBDIR (uma vez)"
         mkdir -p "$(dirname "$COMUM/$item")"
-        cp -a "$l/comum/$item" "$COMUM/$item.part" && mv "$COMUM/$item.part" "$COMUM/$item"
+        cp -a "$c/$item" "$COMUM/$item.part" && mv "$COMUM/$item.part" "$COMUM/$item"
+        copied=1
         break
       fi
     done
   done
+  if [ "$copied" = 1 ]; then comum_save; fi
+}
+
+# Kernel que o repositório pede (kernel/id.sh: versão, opções do virt.config e patches). O kernel/build.sh grava a
+# do que compilou em Image-virt.id; um Image-virt sem ela, ou com outra, é de antes de alguma mudança (ex.: uma
+# opção que um perfil novo precisa) e está desatualizado.
+KID=$("$ROOT/kernel/id.sh" 2>/dev/null || echo "?")
+kernel_current() { [ -f "$1/Image-virt" ] && [ "$(cat "$1/Image-virt.id" 2>/dev/null)" = "$KID" ]; }
+# parte do sync_comum: traz o kernel atual de outra pasta, se esta não tem kernel ou tem um desatualizado
+# (sem nenhum atual, um desatualizado ainda serve para quem não tem nenhum)
+sync_kernel() {
+  local l c from=""
+  kernel_current "$COMUM" && return 0
+  for l in "${LIBS[@]}"; do
+    c=$(comum_of "$l"); [ "$c" = "$COMUM" ] && continue
+    if kernel_current "$c"; then from=$c; break; fi
+    if [ -z "$from" ] && [ ! -f "$COMUM/Image-virt" ] && [ -f "$c/Image-virt" ]; then from=$c; fi
+  done
+  [ -n "$from" ] || return 0
+  echo "portbench: copiando o kernel de $from para $LIBDIR$(kernel_current "$from" || echo " (desatualizado)")"
+  cp "$from/Image-virt" "$COMUM/Image-virt.part" && mv "$COMUM/Image-virt.part" "$COMUM/Image-virt"
+  if [ -f "$from/Image-virt.id" ]; then cp "$from/Image-virt.id" "$COMUM/Image-virt.id"; else rm -f "$COMUM/Image-virt.id"; fi
+  copied=1   # variável do sync_comum que chamou
 }
 
 # o que falta do overlay para o perfil carregado ("" = nada): o comum e a parte só dele (OVERLAY_EXTRA)
@@ -196,11 +255,11 @@ vm_image() { case "${IMAGE:-}" in "") echo "" ;; /*) echo "$IMAGE" ;; *) echo "$
 
 # Chave SSH só da bancada (uma por pasta das VMs, em comum/ssh): nunca as do usuário em ~/.ssh.
 SSH_KEY="$COMUM/ssh/id_portbench"
-LIBDIR=$LIB
 ensure_ssh_key() {
   [ -f "$SSH_KEY" ] && return 0
   mkdir -p "$COMUM/ssh" && chmod 700 "$COMUM/ssh"
   ssh-keygen -q -t ed25519 -N '' -C portbench -f "$SSH_KEY" || die "não consegui gerar $SSH_KEY"
+  comum_save
 }
 
 QMP() { echo "$QMP_SOCK"; }
@@ -254,10 +313,19 @@ provision_vm() {
   sync_comum overlay ${OVERLAY_EXTRA:+"overlay/${OVERLAY_EXTRA%%:*}"}
   [ -n "$img" ] && [ -f "$img" ] || die "a imagem da VM $VM não existe: ${img:-(IMAGE vazio em $VDIR/vm.conf)}"
   ensure_ssh_key
-  exec sudo ROOT="$ROOT" COMUM="$COMUM" VDIR="$VDIR" "$ROOT/lib/provision.sh" "$PROFILE" "$img" "$size"
+  pb_stage "Pedindo permissão de administrador (sudo) para mexer no disco da VM"
+  pb_sudo
+  exec sudo ROOT="$ROOT" COMUM="$COMUM" VDIR="$VDIR" PORTBENCH_PROGRESS="${PORTBENCH_PROGRESS:-}" \
+    "$ROOT/lib/provision.sh" "$PROFILE" "$img" "$size"
 }
 
 cmd=${1:-help}; shift || true
+# janela de progresso: marca o início de cada comando de uma sequência (ex.: overlay && create), só no nível de
+# cima (o ssh que o portmaster chama não conta)
+if [ -n "${PORTBENCH_PROGRESS:-}" ] && [ -z "${PORTBENCH_NESTED:-}" ]; then
+  printf 'cmd\t%s\n' "$cmd" >> "$PORTBENCH_PROGRESS" 2>/dev/null || true
+fi
+export PORTBENCH_NESTED=1
 case "$cmd" in
   setup)
     # Para cada PC novo. O kernel e o overlay compilados (comum/) servem em qualquer PC: só quem compila
@@ -284,31 +352,42 @@ case "$cmd" in
     ;;
 
   kernel)
+    use_lib "$LIB"
     echo "portbench: fonte em $CACHE; o kernel pronto vai para $COMUM"
     mkdir -p "$CACHE"
     KERNEL_WORK="$CACHE" "$ROOT/kernel/build.sh" "$COMUM"
+    comum_save
     # as outras pastas das VMs que já têm um kernel recebem o novo (a cópia automática só cobre o que falta)
+    NEWK="$COMUM/Image-virt"
     for l in "${LIBS[@]}"; do
-      [ "$l/comum" = "$COMUM" ] && continue
-      if [ -f "$l/comum/Image-virt" ]; then
-        cp "$COMUM/Image-virt" "$l/comum/Image-virt.part" && mv "$l/comum/Image-virt.part" "$l/comum/Image-virt"
-        echo "portbench: kernel novo também em $l/comum"
+      c=$(comum_of "$l")
+      [ "$c" = "$COMUM" ] && continue
+      if [ -f "$c/Image-virt" ]; then
+        cp "$NEWK" "$c/Image-virt.part" && mv "$c/Image-virt.part" "$c/Image-virt"
+        cp "$NEWK.id" "$c/Image-virt.id"
+        pb_stage "Kernel novo também em $l"
+        ( LIBDIR=$l; COMUM=$c; comum_save )
       fi
     done
     ;;
 
   overlay)
+    use_lib "$LIB"
     if [ -n "${1:-}" ]; then
       # parte do overlay só de um perfil (OVERLAY_EXTRA no profile.conf), ex.: o Mesa do ROCKNIX
       load_profile "$1"
       [ -n "${OVERLAY_EXTRA:-}" ] || { echo "o perfil $PROFILE não precisa de nada além do overlay comum"; exit 0; }
-      # destino:versão:prefixo:plataformas[:base do container[:glvnd]]
-      IFS=: read -r x_dest x_ver x_prefix x_plat x_base x_glvnd <<<"$OVERLAY_EXTRA"
-      echo "portbench: overlay do perfil $PROFILE ($x_dest, Mesa $x_ver, Debian ${x_base:-trixie}) vai para $COMUM/overlay/$x_dest"
-      exec "$ROOT/overlay/mesa.sh" "$COMUM" "$x_ver" "$x_prefix" "$x_plat" "$x_dest" "${x_base:-trixie}" "${x_glvnd:-sim}"
+      # destino:versão:prefixo:plataformas[:base do container[:glvnd[:SDL[:commit do KNULLI]]]]
+      IFS=: read -r x_dest x_ver x_prefix x_plat x_base x_glvnd x_sdl x_knulli <<<"$OVERLAY_EXTRA"
+      echo "portbench: overlay do perfil $PROFILE ($x_dest, Mesa $x_ver${x_sdl:+, SDL $x_sdl}, Debian ${x_base:-trixie}) vai para $COMUM/overlay/$x_dest"
+      "$ROOT/overlay/mesa.sh" "$COMUM" "$x_ver" "$x_prefix" "$x_plat" "$x_dest" "${x_base:-trixie}" "${x_glvnd:-sim}" \
+        "${x_sdl:-}" "${x_knulli:-}"
+      comum_save
+      exit 0
     fi
     echo "portbench: overlay vai para $COMUM"
-    exec "$ROOT/overlay/build.sh" "$COMUM"
+    "$ROOT/overlay/build.sh" "$COMUM"
+    comum_save
     ;;
 
   gui)
@@ -329,9 +408,11 @@ case "$cmd" in
       adicionar|padrao|padrão)
         [ -n "${2:-}" ] || die "uso: portbench biblioteca $sub <pasta>"
         d=$(realpath -m "$2")
-        mkdir -p "$d/comum" 2>/dev/null && [ -w "$d" ] || die "não consigo gravar em $d"
-        fs=$(stat -f -c %T "$d")
-        case "$fs" in msdos|vfat|exfat|fuseblk) echo "portbench: aviso: $d é $fs; prefira ext4 (FAT/exFAT não guardam links nem permissões)" >&2 ;; esac
+        mkdir -p "$d" 2>/dev/null && [ -w "$d" ] || die "não consigo gravar em $d"
+        case "$(fs_type "$d")" in
+          msdos|vfat|fat) echo "portbench: aviso: $d é FAT32: VMs não cabem (arquivos de mais de 4 GB); use exFAT, NTFS ou ext4" >&2 ;;
+          exfat|fuseblk|ntfs|ntfs3) echo "portbench: $d não guarda links nem permissões: o kernel/overlay ficam no PC e a pasta leva um comum.tar para outros PCs" ;;
+        esac
         mkdir -p "$CONFIG_DIR"; touch "$CONFIG"
         # o pendrive PORTBENCH e a pasta do PC já são conhecidas; as outras ficam no config deste PC
         if [ "$(lib_source "$d")" = adicionada ] && ! grep -qxF "BIBLIOTECA=$d" "$CONFIG"; then
@@ -357,17 +438,17 @@ case "$cmd" in
     {
       printf 'WARN\t%s\n' "$LIB_WARN"
       for l in "${LIBS[@]}"; do
-        printf 'L\t%s\t%s\t%s\t%s\t%s\t%s\n' "$l" "$(lib_source "$l")" "$([ "$l" = "$LIB" ] && echo 1)" \
-          "$([ -f "$l/comum/Image-virt" ] && echo 1)" "$([ -d "$l/comum/overlay" ] && echo 1)" \
-          "$([ -d "$l/build" ] && echo 1)"
+        printf 'L\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$l" "$(lib_source "$l")" "$([ "$l" = "$LIB" ] && echo 1)" \
+          "$([ -f "$(comum_of "$l")/Image-virt" ] && echo 1)" "$([ -d "$(comum_of "$l")/overlay" ] && echo 1)" \
+          "$([ -d "$l/build" ] && echo 1)" "$(kernel_current "$(comum_of "$l")" && echo 1)"
       done
       for c in "$ROOT"/profiles/*/profile.conf; do
         [ -f "$c" ] || continue
         p=$(basename "$(dirname "$c")")
         # shellcheck source=/dev/null
         ( . "$c"; [ -f "$(dirname "$c")/local.conf" ] && . "$(dirname "$c")/local.conf"
-          printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$NAME" "${SSH_HOST_PORT:-}" "${FRONTEND_START:-}" \
-            "${BATTERY_DRAIN:-}" "$(x=${OVERLAY_EXTRA:-}; echo "${x%%:*}")" "${PORTMASTER_DIR:-}" )
+          printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$NAME" "${SSH_HOST_PORT:-}" "${FRONTEND_START:-}" \
+            "${BATTERY_DRAIN:-}" "$(x=${OVERLAY_EXTRA:-}; echo "${x%%:*}")" "${PORTMASTER_DIR:-}" "${SD2_FS:-}" "$RAM" )
       done
       for l in "${LIBS[@]}"; do
         for v in "$l"/*/vm.conf; do
@@ -378,7 +459,8 @@ case "$cmd" in
             [ -f "$ROOT/profiles/$p/profile.conf" ] && . "$ROOT/profiles/$p/profile.conf"
             # shellcheck source=/dev/null
             . "$v"
-            printf 'V\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" "$l" "${SSH_HOST_PORT:-}" )
+            printf 'V\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" "$l" "${SSH_HOST_PORT:-}" \
+              "${RAM:-}" "$([ -f "$VDIR/sd2.qcow2" ] && echo 1)" )
         done
       done
     } | python3 -I "$ROOT/lib/status.py" "$RUNDIR"
@@ -390,7 +472,8 @@ case "$cmd" in
       mark=""; [ "$l" = "$LIB" ] && mark=" [padrão]"
       echo "$l ($(lib_source "$l"))$mark"
       df -h "$l" | tail -n 1 | awk '{print "  livre: " $4 " de " $2}'
-      echo "  comum: kernel $([ -f "$l/comum/Image-virt" ] && echo ok || echo -) | overlay $([ -d "$l/comum/overlay" ] && echo ok || echo -)"
+      c=$(comum_of "$l")
+      echo "  $(fs_type "$l"); comum: kernel $(if kernel_current "$c"; then echo ok; elif [ -f "$c/Image-virt" ]; then echo desatualizado; else echo -; fi) | overlay $([ -d "$c/overlay" ] && echo ok || echo -)$(lib_posix "$l" || echo " (no PC: $c; a pasta leva o comum.tar)")"
       for v in "$l"/*/vm.conf; do
         [ -f "$v" ] || continue
         d=$(dirname "$v")
@@ -434,21 +517,33 @@ case "$cmd" in
     valid_vm_name "$VM"
     load_profile "$2"
     shift 3
-    HOW=""; SIZE=$DEFAULT_SIZE; TARGET=$LIB
+    HOW=""; SIZE=$DEFAULT_SIZE; TARGET=$LIB; VRAM=""; SD2=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --copiar) HOW=copiar ;;
         --no-lugar) HOW=lugar ;;
         --tamanho) SIZE=${2:?--tamanho 32G}; shift ;;
         --pasta) TARGET=${2:?--pasta <pasta das VMs>}; shift ;;
+        --ram) VRAM=${2:?--ram MB}; shift ;;
+        --sd2) SD2=${2:?--sd2 8G}; shift ;;
         *) die "opção desconhecida: $1" ;;
       esac
       shift
     done
+    if [ -n "$VRAM" ]; then
+      [[ "$VRAM" =~ ^[0-9]+$ ]] && [ "$VRAM" -ge 256 ] || die "--ram em MB, no mínimo 256"
+    fi
+    if [ -n "$SD2" ]; then
+      [ -n "${SD2_FS:-}" ] || die "o perfil $PROFILE não monta um 2º SD na VM (sem SD2_FS)"
+      [[ "$SD2" =~ ^[0-9]+[MG]$ ]] || die "--sd2 com unidade, ex.: 8G"
+    fi
     other=$(find_vm "$VM" || true)
     [ -z "$other" ] || die "já existe uma VM $VM ($other)"
     TARGET=$(realpath -m "$TARGET")
-    mkdir -p "$TARGET/comum" 2>/dev/null && [ -w "$TARGET" ] || die "não consigo gravar em $TARGET"
+    mkdir -p "$TARGET" 2>/dev/null && [ -w "$TARGET" ] || die "não consigo gravar em $TARGET"
+    case "$(fs_type "$TARGET")" in
+      msdos|vfat|fat) die "$TARGET é FAT32: o disco e a imagem da VM passam de 4 GB, e o FAT32 não guarda arquivos assim. Use exFAT, NTFS ou ext4" ;;
+    esac
     if [ "$(lib_source "$TARGET")" = adicionada ] && ! grep -qxF "BIBLIOTECA=$TARGET" "$CONFIG" 2>/dev/null; then
       mkdir -p "$CONFIG_DIR"; echo "BIBLIOTECA=$TARGET" >> "$CONFIG"   # passa a aparecer na lista
       add_lib "$TARGET"
@@ -456,25 +551,25 @@ case "$cmd" in
     use_lib "$TARGET"
     VDIR="$TARGET/$VM"
     # antes de descompactar gigabytes: o kernel e o overlay desta pasta (copiados de outra, se for preciso)
+    pb_stage "Conferindo o kernel e o overlay da pasta das VMs"
     sync_comum Image-virt overlay ${OVERLAY_EXTRA:+"overlay/${OVERLAY_EXTRA%%:*}"}
     miss=$(overlay_missing)
     [ -z "$miss" ] || die "falta compilar $miss (nenhuma pasta das VMs tem); compile e rode o create de novo"
     [ -f "$SRC" ] || die "imagem não encontrada: $SRC"
     SRC=$(realpath "$SRC")
     mkdir -p "$VDIR"
-    unpack() {   # <comando que escreve a imagem em stdout> ...
+    unpack() {   # descompacta ou copia para <vm>/imagem.img (esparso), com progresso
       local part="$VDIR/imagem.img.part"
-      echo "portbench: descompactando $(basename "$SRC") em $VDIR/imagem.img (arquivo esparso)..."
       trap 'rm -f "$part"' EXIT
-      "$@" "$SRC" | dd of="$part" bs=4M conv=sparse iflag=fullblock status=progress \
-        || die "a descompactação falhou (espaço? arquivo corrompido?)"
+      python3 -I "$ROOT/lib/copia.py" "$SRC" "$part" || die "$1 falhou (espaço? arquivo corrompido?)"
       mv "$part" "$VDIR/imagem.img"
       trap - EXIT
       IMAGE=imagem.img
     }
     case "$SRC" in
-      *.gz) unpack gzip -dc ;;
-      *.xz) unpack xz -dc ;;
+      *.gz|*.xz)
+        pb_stage "Descompactando $(basename "$SRC") na pasta da VM"
+        unpack "a descompactação" ;;
       *.img|*.IMG|*.raw)
         case "$SRC" in
           "$VDIR"/*) IMAGE=${SRC#"$VDIR"/} ;;
@@ -485,11 +580,8 @@ case "$cmd" in
               case "$a" in c|C) HOW=copiar ;; u|U) HOW=lugar ;; *) die "responda c ou u" ;; esac
             fi
             if [ "$HOW" = copiar ]; then
-              echo "portbench: copiando $(basename "$SRC") para $VDIR/imagem.img..."
-              dd if="$SRC" of="$VDIR/imagem.img.part" bs=4M conv=sparse status=progress \
-                || { rm -f "$VDIR/imagem.img.part"; die "a cópia falhou (espaço?)"; }
-              mv "$VDIR/imagem.img.part" "$VDIR/imagem.img"
-              IMAGE=imagem.img
+              pb_stage "Copiando $(basename "$SRC") para a pasta da VM"
+              unpack "a cópia"
             else
               IMAGE=$SRC
               echo "portbench: usando a imagem onde está ($SRC); a VM depende dela continuar lá"
@@ -498,6 +590,14 @@ case "$cmd" in
       *) die "formato não suportado: $SRC (use .img, .img.gz ou .img.xz)" ;;
     esac
     printf '# VM do portbench, criada em %s\nPROFILE=%s\nIMAGE="%s"\n' "$(date +%F)" "$PROFILE" "$IMAGE" > "$VDIR/vm.conf"
+    if [ -n "$VRAM" ]; then
+      printf 'RAM=%s     # MB (o perfil usa %s, a do aparelho)\n' "$VRAM" "$RAM" >> "$VDIR/vm.conf"
+    fi
+    if [ -n "$SD2" ]; then
+      # 2º SD: disco à parte (vdb na VM); o provision cria a partição e formata (SD2_FS do perfil)
+      qemu-img create -q -f qcow2 "$VDIR/sd2.qcow2" "$SD2"
+      echo "portbench: 2º SD de $SD2 em $VDIR/sd2.qcow2 ($SD2_FS)"
+    fi
     if [ -n "${SSH_HOST_PORT:-}" ]; then
       port=$(alloc_port "$SSH_HOST_PORT")
       printf 'SSH_HOST_PORT=%s     # porta no PC (127.0.0.1) que chega no SSH desta VM\n' "$port" >> "$VDIR/vm.conf"
@@ -556,6 +656,8 @@ case "$cmd" in
     sync_comum Image-virt
     KERNEL="$COMUM/Image-virt"
     [ -f "$KERNEL" ] || die "kernel não encontrado em $COMUM nem em outra pasta das VMs; rode: portbench kernel"
+    kernel_current "$COMUM" || echo "portbench: AVISO: o kernel é de antes de mudanças no kernel/ do repositório" \
+      "(opções ou patches); algum perfil pode não subir. Recompile com: portbench kernel" >&2
     MODE=gl; AUDIO=pipewire; NET="user,id=n0"
     [ -n "${SSH_HOST_PORT:-}" ] && NET="$NET,hostfwd=tcp:127.0.0.1:$SSH_HOST_PORT-:22"
     while [ $# -gt 0 ]; do
@@ -649,6 +751,12 @@ case "$cmd" in
     TP=""
     [ -n "${BATTERY_NAME:-}" ] && TP="$TP test_power.battery_name=$BATTERY_NAME"
     [ -n "${CHARGER_NAME:-}" ] && TP="$TP test_power.usb_name=$CHARGER_NAME"
+    # 2º SD (sd2.qcow2): segundo disco virtio, /dev/vdb na VM
+    SD2_ARGS=()
+    if [ -f "$VDIR/sd2.qcow2" ]; then
+      SD2_ARGS=(-drive "file=$VDIR/sd2.qcow2,if=virtio,format=qcow2")
+      echo "portbench: 2º SD: $VDIR/sd2.qcow2 (/dev/vdb)"
+    fi
     mkdir -p "$RUNDIR"
     echo "portbench: $VM — $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
     echo "portbench: $CPUS vCPU ($CPU), ${RAM} MB, limite de CPU: ${CPU_LIMIT:-0}% (0 = sem limite)"
@@ -658,7 +766,7 @@ case "$cmd" in
       -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
       -kernel "$KERNEL" \
       -append "$ROOT_ARGS console=ttyAMA0 $VIDEO_ARG$KERNEL_ARGS$TP" "${EXTRA[@]}" \
-      -drive "file=$DISK,if=virtio,format=qcow2" \
+      -drive "file=$DISK,if=virtio,format=qcow2" "${SD2_ARGS[@]}" \
       -netdev "$NET" -device virtio-net-pci,netdev=n0 \
       "${VIDEO[@]}" \
       -device virtio-keyboard-pci \
@@ -780,6 +888,89 @@ case "$cmd" in
     qmp quit || true
     ;;
 
+  mover)
+    # muda a VM de pasta das VMs (ex.: do pendrive para o PC). Desligada; a original só sai depois da cópia conferida.
+    load_vm "${1:-}"
+    [ -n "${2:-}" ] || die "uso: portbench mover $VM <pasta das VMs de destino> [--levar-imagem]"
+    TAKE=0; [ "${3:-}" = --levar-imagem ] && TAKE=1
+    vm_off || die "desligue a VM $VM antes"
+    DEST=$(realpath -m "$2")
+    [ "$DEST" != "$LIBDIR" ] || die "a VM $VM já está em $DEST"
+    mkdir -p "$DEST" 2>/dev/null && [ -w "$DEST" ] || die "não consigo gravar em $DEST"
+    case "$(fs_type "$DEST")" in
+      msdos|vfat|fat) die "$DEST é FAT32: não guarda os arquivos de mais de 4 GB da VM. Use exFAT, NTFS ou ext4" ;;
+    esac
+    NEW="$DEST/$VM"
+    [ ! -e "$NEW" ] || die "já existe $NEW"
+    SRC_IMG=$(vm_image); [ -n "$SRC_IMG" ] && SRC_IMG=$(realpath -m "$SRC_IMG")   # sem "..": dentro ou fora da VM
+    COPY_IMG=0
+    if [ -z "$SRC_IMG" ]; then NEW_IMAGE=""
+    else
+      case "$SRC_IMG" in
+        "$(realpath "$VDIR")"/*) NEW_IMAGE=${SRC_IMG#"$(realpath "$VDIR")"/} ;;   # dentro da VM: vai junto
+        *) if [ "$TAKE" = 1 ]; then
+             [ -f "$SRC_IMG" ] || die "a imagem de origem não existe: $SRC_IMG"
+             NEW_IMAGE=imagem.img; COPY_IMG=1                                   # fora: copiada para dentro
+           else
+             NEW_IMAGE=$SRC_IMG                                                 # fora: fica onde está
+             echo "portbench: aviso: a imagem fica onde está ($NEW_IMAGE); a VM passa a depender dela (--levar-imagem copia)"
+           fi ;;
+      esac
+    fi
+    need=$(du -sk "$VDIR" | cut -f1); [ "$COPY_IMG" = 1 ] && need=$(( need + $(du -sk "$SRC_IMG" | cut -f1) ))
+    free=$(df -Pk "$DEST" | awk 'NR==2{print $4}')
+    [ "$free" -gt "$need" ] || die "espaço insuficiente em $DEST: precisa de ~$(( need / 1024 )) MB, há $(( free / 1024 )) MB"
+    echo "portbench: copiando $VDIR -> $NEW (~$(( need / 1024 )) MB)"
+    trap 'rm -rf "$NEW.part"' EXIT
+    mkdir -p "$NEW.part"
+    # os arquivos grandes (disco, imagem, 2º SD) um a um, com progresso; o resto de uma vez
+    pb_stage "Copiando os arquivos pequenos da VM"
+    for f in "$VDIR"/* "$VDIR"/.[!.]*; do
+      [ -e "$f" ] || continue
+      if [ -f "$f" ] && [ "$(stat -c %s "$f")" -gt 104857600 ]; then
+        pb_stage "Copiando $(basename "$f") ($(du -h --apparent-size "$f" | cut -f1))"
+        python3 -I "$ROOT/lib/copia.py" "$f" "$NEW.part/${f##*/}" || die "a cópia de ${f##*/} falhou"
+        touch -r "$f" "$NEW.part/${f##*/}"
+      else
+        cp -r --sparse=always --preserve=timestamps "$f" "$NEW.part/" || die "a cópia falhou"
+      fi
+    done
+    if [ "$COPY_IMG" = 1 ]; then
+      pb_stage "Levando a imagem ($(basename "$SRC_IMG"))"
+      python3 -I "$ROOT/lib/copia.py" "$SRC_IMG" "$NEW.part/imagem.img" || die "a cópia da imagem falhou"
+    fi
+    sed -i "s|^IMAGE=.*|IMAGE=\"$NEW_IMAGE\"|" "$NEW.part/vm.conf"
+    # o disco aponta para a imagem: relativo se ela estiver na pasta das VMs de destino, senão absoluto
+    if [ -n "$NEW_IMAGE" ]; then
+      case "$NEW_IMAGE" in /*) img_abs=$NEW_IMAGE ;; *) img_abs="$NEW/$NEW_IMAGE" ;; esac
+      case "$img_abs" in "$DEST"/*) back=$(realpath -m --relative-to="$NEW" "$img_abs") ;; *) back=$img_abs ;; esac
+      qemu-img rebase -u -F raw -b "$back" "$NEW.part/disco.qcow2"
+    fi
+    pb_stage "Conferindo o disco copiado"
+    qemu-img check -q "$NEW.part/disco.qcow2" || die "o disco copiado não passou no qemu-img check; a original continua em $VDIR"
+    mv "$NEW.part" "$NEW"
+    trap - EXIT
+    pb_stage "Apagando a cópia antiga"
+    rm -rf "$VDIR"
+    if [ "$(lib_source "$DEST")" = adicionada ] && ! grep -qxF "BIBLIOTECA=$DEST" "$CONFIG" 2>/dev/null; then
+      mkdir -p "$CONFIG_DIR"; echo "BIBLIOTECA=$DEST" >> "$CONFIG"
+    fi
+    echo "portbench: $VM agora está em $NEW (o kernel/overlay daquela pasta vêm de outra, se faltarem, no próximo uso)"
+    ;;
+
+  sd2)
+    # acrescenta um 2º SD a uma VM que já existe (o provision cria a partição e formata; pede o sudo)
+    load_vm "${1:-}"
+    [ -n "${SD2_FS:-}" ] || die "o perfil $PROFILE não monta um 2º SD na VM (sem SD2_FS)"
+    [ -n "${2:-}" ] && [[ "$2" =~ ^[0-9]+[MG]$ ]] || die "uso: portbench sd2 $VM <tamanho, ex.: 8G>"
+    [ ! -f "$VDIR/sd2.qcow2" ] || die "a VM $VM já tem um 2º SD ($VDIR/sd2.qcow2)"
+    vm_off || die "desligue a VM $VM antes"
+    pb_stage "Criando o 2º cartão SD ($2)"
+    qemu-img create -q -f qcow2 "$VDIR/sd2.qcow2" "$2"
+    echo "portbench: 2º SD de $2 em $VDIR/sd2.qcow2 ($SD2_FS); formatando pelo provision"
+    provision_vm
+    ;;
+
   portmaster)
     # Instala (ou atualiza) o PortMaster oficial numa VM ligada, nos CFWs que não o trazem (PORTMASTER_DIR no
     # perfil, ex.: AmberELEC). O PC baixa e prepara (lib/portmaster.py: permissões e o PortMaster.sh da raiz);
@@ -791,15 +982,17 @@ case "$cmd" in
     W="$CACHE/portmaster-$VM"
     rm -rf "$W"; mkdir -p "$W"
     trap 'rm -rf "$W"' EXIT
-    echo "portbench: baixando o PortMaster mais recente ($URL)"
+    pb_stage "Baixando o PortMaster mais recente"
+    echo "portbench: $URL"
     curl -fL --progress-bar -o "$W/PortMaster.zip" "$URL" || die "não consegui baixar o PortMaster"
+    pb_stage "Preparando o PortMaster (permissões)"
     python3 -I "$ROOT/lib/portmaster.py" "$W/PortMaster.zip" "$W/x" || die "o zip do PortMaster não é o esperado"
-    echo "portbench: copiando para $VM:$PORTMASTER_DIR"
+    pb_stage "Copiando para a VM ($PORTMASTER_DIR)"
     tar -C "$W/x" --owner=0 --group=0 -cf - . | "$0" ssh "$VM" "mkdir -p '$PORTMASTER_DIR' && tar -xf - -C '$PORTMASTER_DIR' && sync" \
       || die "não consegui copiar para a VM (SSH no ar?)"
     echo "portbench: PortMaster instalado em $PORTMASTER_DIR/PortMaster (e $PORTMASTER_DIR/PortMaster.sh)"
     if [ -n "${PORTMASTER_AFTER:-}" ]; then
-      echo "portbench: atualizando o menu do CFW ($PORTMASTER_AFTER)"
+      pb_stage "Reiniciando o menu do CFW para o PortMaster aparecer"
       "$0" ssh "$VM" "$PORTMASTER_AFTER" || echo "portbench: aviso: o menu não reiniciou; reinicie a VM para o PortMaster aparecer"
     fi
     ;;

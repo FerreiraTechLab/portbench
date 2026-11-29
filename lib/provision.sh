@@ -6,6 +6,8 @@
 # * Já existe: só atualiza os arquivos do portbench dentro dele.
 # A imagem original nunca é alterada.
 set -euo pipefail
+# shellcheck source=lib/progress.sh
+. "${ROOT:?}/lib/progress.sh"   # etapas para a janela de progresso da interface (PORTBENCH_PROGRESS)
 
 PROFILE=$1; IMG=$2; SIZE=$3
 : "${ROOT:?}" "${COMUM:?}" "${VDIR:?}"
@@ -28,15 +30,16 @@ case "$(realpath "$IMG")" in
   *) BACKING=$(realpath "$IMG") ;;
 esac
 if [ -e "$DISK" ]; then
-  NEW=0; echo "== $DISK já existe: atualizando os arquivos do portbench"
+  NEW=0; pb_stage "Atualizando os arquivos do portbench no disco da VM"
   # grava o caminho atual da imagem; -u só reescreve o cabeçalho (rápido, sem copiar dados)
   qemu-img rebase -u -F raw -b "$BACKING" "$DISK"
 else
-  NEW=1; echo "== criando $DISK ($SIZE) sobre $(basename "$IMG")"
+  NEW=1; pb_stage "Criando o disco virtual ($SIZE, copy-on-write sobre $(basename "$IMG"))"
   qemu-img create -q -f qcow2 -b "$BACKING" -F raw "$DISK"
   qemu-img resize -q "$DISK" "$SIZE"
 fi
 
+pb_stage "Conectando o disco da VM"
 modprobe nbd max_part=8
 qemu-nbd -c "$NBD" "$DISK"
 trap 'umount "$MNT" 2>/dev/null || true; qemu-nbd -d "$NBD" >/dev/null' EXIT
@@ -48,6 +51,7 @@ if [ "$NEW" -eq 1 ]; then
   fi
   # partições que o CFW ajustaria no 1º boot do aparelho (opcional, por perfil)
   if declare -F profile_new_disk >/dev/null; then
+    pb_stage "Ajustando as partições como o CFW faria no 1º boot"
     profile_new_disk "$NBD"
   fi
 fi
@@ -61,6 +65,7 @@ S="$MNT${STUDIO_HOST:-/opt/studio}"
 mkdir -p "$S/bin"
 
 # ---------- arquivos comuns da VM ----------
+pb_stage "Instalando os arquivos do portbench (rede, gamepad, bateria, SSH)"
 install -m 0755 "$ROOT/guest/launch.sh" "$ROOT/guest/udhcpc.script" "$ROOT/guest/battery.sh" "$S/"
 # bateria virtual: só cria a configuração se não existir (mantém o que você mudou com portbench battery)
 if [ ! -e "$S/battery.conf" ]; then
@@ -101,16 +106,17 @@ if [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$COMUM/ssh/id_portbench.pub" ]; then
 fi
 
 # ---------- parte específica do CFW ----------
+pb_stage "Preparando o $NAME"
 profile_provision "$MNT" "$NEW"
 
 # ---------- overlay gráfico (SDL KMSDRM + Mesa virgl) ----------
 # O perfil pode instalar só parte dele (profile_overlay), quando o CFW já traz o resto.
 GL=/usr/lib/aarch64-linux-gnu
 if [ -d "$OVL" ] && declare -F profile_overlay >/dev/null; then
-  echo "== instalando overlay (parte que o perfil pede)"
+  pb_stage "Instalando o gráfico (SDL e Mesa) no disco da VM"
   profile_overlay "$MNT" "$OVL"
 elif [ -d "$OVL" ]; then
-  echo "== instalando overlay"
+  pb_stage "Instalando o gráfico (SDL e Mesa) no disco da VM"
   cp -a --no-preserve=ownership "$OVL/." "$MNT/"
   # Os nomes que o CFW usa para GL/SDL passam a apontar para o overlay.
   # Os originais ficam em /usr/lib/portbench-orig (e intactos na imagem original).
@@ -155,6 +161,36 @@ else
   echo "== AVISO: sem overlay em $OVL; gráfico e gamepad não instalados (rode: portbench overlay)"
 fi
 
+# ---------- 2º SD (sd2.qcow2, /dev/vdb na VM) ----------
+# Só um disco em branco ganha partição e formato (SD2_FS do perfil): um 2º SD com jogos nunca é apagado.
+SD2="$VDIR/sd2.qcow2"
+if [ -f "$SD2" ] && [ -n "${SD2_FS:-}" ]; then
+  N2=""
+  for n in /sys/block/nbd*; do
+    [ "/dev/${n##*/}" != "$NBD" ] && [ "$(cat "$n/size")" = 0 ] && { N2=/dev/${n##*/}; break; }
+  done
+  [ -n "$N2" ] || { echo "ERRO: nenhum /dev/nbd livre para o 2º SD"; exit 1; }
+  qemu-nbd -c "$N2" "$SD2"; sleep 1
+  if [ -z "$(blkid -p -o value -s PTTYPE "$N2" 2>/dev/null)" ]; then
+    pb_stage "Formatando o 2º cartão SD ($SD2_FS)"
+    case "$SD2_FS" in
+      exfat) T2=7; MK=(mkfs.exfat -L SD2) ;;
+      vfat)  T2=c; MK=(mkfs.vfat -n SD2) ;;
+      ext4)  T2=83; MK=(mkfs.ext4 -q -L SD2) ;;
+      *) qemu-nbd -d "$N2" >/dev/null; echo "ERRO: SD2_FS desconhecido: $SD2_FS"; exit 1 ;;
+    esac
+    echo ",,$T2" | sfdisk -q "$N2"
+    partprobe "$N2"; sleep 1
+    "${MK[@]}" "${N2}p1" >/dev/null
+  else
+    echo "== 2º SD: já formatado, nada a fazer"
+  fi
+  sync; qemu-nbd -d "$N2" >/dev/null
+  [ -n "${SUDO_USER:-}" ] && { chown "$SUDO_USER:" "$SD2" 2>/dev/null || true; }
+fi
+
+pb_stage "Gravando tudo no disco"
 sync
-[ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER:" "$DISK" "$VDIR"
+# exFAT/NTFS não têm dono por arquivo: lá o chown falha, e tudo bem
+[ -n "${SUDO_USER:-}" ] && { chown "$SUDO_USER:" "$DISK" "$VDIR" 2>/dev/null || true; }
 echo "OK: $DISK pronto. Ligue com: portbench run $VM"

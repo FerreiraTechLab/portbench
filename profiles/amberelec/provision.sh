@@ -22,7 +22,7 @@ profile_provision() {
   T=$(mktemp -d); mount -o ro "${NBD}p1" "$T"
   python3 -I "$ROOT/lib/initramfs.py" "$T/KERNEL" "$VDIR/amberelec-initramfs.cpio"
   umount "$T"; rmdir "$T"
-  [ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER:" "$VDIR/amberelec-initramfs.cpio"
+  [ -n "${SUDO_USER:-}" ] && { chown "$SUDO_USER:" "$VDIR/amberelec-initramfs.cpio" 2>/dev/null || true; }   # exFAT/NTFS: chown falha
 
   # 2. gancho no boot: o autostart.sh do AmberELEC roda "/storage/.config/custom_start.sh before" antes de abrir
   #    o EmulationStation. Ali entra o start.sh do portbench: Mesa por cima do /usr/lib e o launch.sh.

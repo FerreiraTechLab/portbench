@@ -8,6 +8,8 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=../lib/progress.sh
+. "$HERE/../lib/progress.sh"
 BUILD=${1:?informe a pasta build}
 # 6.12 LTS com as correções: o 6.12.0 original não compila com GCC 15+ (Fedora atual)
 VER=${KERNEL_VERSION:-6.12.119}
@@ -17,7 +19,9 @@ SRC="$WORK/linux-$VER"
 command -v aarch64-linux-gnu-gcc >/dev/null || { echo "falta o aarch64-linux-gnu-gcc (veja o cabeçalho deste script)"; exit 1; }
 
 if [ ! -d "$SRC" ]; then
+  pb_stage "Baixando o Linux $VER (~140 MB)"
   curl -fL -o "$WORK/linux-$VER.tar.xz" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$VER.tar.xz"
+  pb_stage "Descompactando a fonte do Linux $VER"
   tar -C "$WORK" -xf "$WORK/linux-$VER.tar.xz"
   rm -f "$WORK/linux-$VER.tar.xz"
 fi
@@ -34,6 +38,7 @@ for p in "$HERE"/patches/*.patch; do
 done
 
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+pb_stage "Configurando o kernel (defconfig + kernel/virt.config)"
 make defconfig
 
 mapfile -t OPTS < <(grep -vE '^[[:space:]]*(#|$)' "$HERE/virt.config")
@@ -47,6 +52,9 @@ for o in "${OPTS[@]}"; do
 done
 [ "$FALTANDO" -eq 0 ] || { echo "Ajuste as dependências acima antes de compilar."; exit 1; }
 
-make -j"$(nproc)" Image
-cp arch/arm64/boot/Image "$BUILD/Image-virt"
-echo "OK: $BUILD/Image-virt"
+pb_stage "Compilando o kernel $VER ($(nproc) núcleos)"
+# progresso pelo número de linhas do build anterior (o make não diz o total; um build do zero dá ~5500)
+make -j"$(nproc)" Image 2>&1 | pb_lines "$WORK/.portbench-linhas-kernel" 5500
+cp arch/arm64/boot/Image "$BUILD/Image-virt.part" && mv "$BUILD/Image-virt.part" "$BUILD/Image-virt"
+"$HERE/id.sh" "$VER" > "$BUILD/Image-virt.id"   # o portbench compara com o repositório (kernel desatualizado?)
+echo "OK: $BUILD/Image-virt ($(cat "$BUILD/Image-virt.id"))"

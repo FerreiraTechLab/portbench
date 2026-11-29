@@ -1,6 +1,6 @@
 #!/bin/bash
 # overlay/inner-mesa.sh — roda DENTRO do container Debian arm64 (chamado por overlay/mesa.sh)
-# uso: inner-mesa.sh <versão> <prefixo> <plataformas> <destino> [glvnd: sim|nao]
+# uso: inner-mesa.sh <versão> <prefixo> <plataformas> <destino> [glvnd: sim|nao] [versão do SDL] [commit do KNULLI]
 # Mesa com virgl, softpipe e GLES 1, nas versões e caminhos que cada perfil pede:
 #   * dArkOS: 25.0.7 em /opt/portbench-mesa, sem plataforma de janela. O Mesa do Debian vem sem GLES 1
 #     (-Dgles1=disabled), e o EmulationStation do dArkOS só desenha em GLES 1.
@@ -8,21 +8,32 @@
 #     cima do /usr/lib do squashfs no boot.
 #   * AmberELEC: 23.3.6 em /usr, sem glvnd, no Debian 12 (glibc 2.36 e libstdc++ GLIBCXX_3.4.30, as do
 #     AmberELEC). O sistema só tem o blob Mali; este Mesa cobre o /usr/lib no boot, como no ROCKNIX.
+#   * KNULLI: o mesmo do AmberELEC e mais o SDL do próprio KNULLI (versão + patches do Batocera, que o
+#     EmulationStation exige: SDL_JoystickDevicePathById etc.) com KMSDRM no lugar do driver Mali, e o libdrm,
+#     que o KNULLI não traz (o blob Mali desenha no fbdev).
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+# shellcheck source=../lib/progress.sh
+. /work/progress.sh            # pb_stage/pb_ninja (o progresso vai para /work/progresso, se a interface pediu)
 V=${1:?versão do Mesa}; P=${2:?prefixo}; PLAT=${3-}; DEST=${4:?destino}; GLVND=${5:-sim}
+SDLV=${6-}; KNULLI=${7-}
 
 PKGS="build-essential meson ninja-build pkg-config curl ca-certificates xz-utils patchelf binutils
   python3-mako python3-yaml python3-packaging bison flex
   libdrm-dev libexpat1-dev zlib1g-dev libzstd-dev"
 if [ "$GLVND" = sim ]; then PKGS="$PKGS libglvnd-dev"; fi
+if [ -n "$SDLV" ]; then PKGS="$PKGS patch libgbm-dev libegl-dev libgles-dev libasound2-dev libpulse-dev
+  libpipewire-0.3-dev libudev-dev libdbus-1-dev"; fi
 case ",$PLAT," in *,wayland,*) PKGS="$PKGS libwayland-dev libwayland-bin libwayland-egl-backend-dev wayland-protocols" ;; esac
 case ",$PLAT," in *,x11,*) PKGS="$PKGS libx11-dev libx11-xcb-dev libxext-dev libxfixes-dev libxcb1-dev
   libxcb-dri3-dev libxcb-present-dev libxcb-randr0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev
   libxshmfence-dev libxrandr-dev libxxf86vm-dev libxcb-glx0-dev libxcb-dri2-0-dev" ;; esac
+# no container emulado (arm64 no PC x86) o apt leva minutos sem imprimir nada: avisa as etapas
+pb_stage "Instalando as ferramentas de compilação no container (emulado: minutos sem saída)"
 apt-get update -qq
 # shellcheck disable=SC2086
 apt-get install -y -qq --no-install-recommends $PKGS >/dev/null
+pb_stage "Baixando o Mesa $V"
 
 cd /tmp
 curl -fsSL -o mesa.tar.xz "https://archive.mesa3d.org/mesa-$V.tar.xz"
@@ -47,10 +58,12 @@ for name, on in want.items():
         print(f"-D{name}={'true' if on else 'false'}")
 PY
 )
+pb_stage "Configurando o Mesa $V"
 meson setup "mesa-$V" build --prefix="$P" --libdir=lib --buildtype=release \
   -Dplatforms="$PLAT" -Dvulkan-drivers= \
   -Dglx=disabled -Dvideo-codecs= "${OPTS[@]}"
-ninja -C build
+pb_stage "Compilando o Mesa $V (a parte mais demorada)"
+ninja -C build | pb_ninja
 DESTDIR=/tmp/inst ninja -C build install >/dev/null
 
 # prefixo próprio (/opt/...): as bibliotecas se acham por ele. Em /usr, o sistema já as acha.
@@ -66,12 +79,56 @@ if [ "$GLVND" != sim ]; then
   printf '/* libmali-compat (portbench): sem codigo; depende das bibliotecas do Mesa */\n' > /tmp/mali-compat.c
   gcc -shared -nostdlib -fPIC -o "$L/libmali-compat.so" /tmp/mali-compat.c -Wl,-soname,libmali-compat.so \
     -Wl,--no-as-needed -L"$L" -l:libEGL.so.1 -l:libGLESv2.so.2 -l:libGLESv1_CM.so.1 -l:libgbm.so.1
-  for n in libEGL.so libmali.so libmali.so.1; do ln -sfn libmali-compat.so "$L/$n"; done
+  for n in libEGL.so libmali.so libmali.so.0 libmali.so.1; do ln -sfn libmali-compat.so "$L/$n"; done
   for n in libGLES_CM.so libGLES_CM.so.1; do ln -sfn libGLESv1_CM.so.1 "$L/$n"; done
   for n in libGLESv3.so libGLESv3.so.3; do ln -sfn libGLESv2.so.2 "$L/$n"; done
+fi
+
+# SDL do CFW, com os patches dele e KMSDRM (KNULLI: o dele só tem o driver Mali, que não acha tela na VM).
+# Mesmo nome de arquivo do original (ex.: libSDL2-2.0.so.0.3200.8): cobre o dele, e o ldconfig não volta atrás.
+if [ -n "$SDLV" ]; then
+  pb_stage "Baixando o SDL $SDLV${KNULLI:+ e os patches do KNULLI}"
+  cd /tmp
+  curl -fsSL -o sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDLV/SDL2-$SDLV.tar.gz"
+  tar xf sdl.tar.gz
+  if [ -n "$KNULLI" ]; then
+    # os patches na ordem do buildroot (nome, em C); o do Raspberry Pi só mexe no configure do vídeo rpi
+    mkdir -p sdl-patches
+    D=board/batocera/patches/sdl2
+    curl -fsSL "https://api.github.com/repos/knulli-cfw/distribution/contents/$D?ref=$KNULLI" \
+      | python3 -c 'import json,sys; print("\n".join(f["name"] for f in json.load(sys.stdin) if f["name"].endswith(".patch")))' \
+      > sdl-patches.txt
+    [ -s sdl-patches.txt ] || { echo "ERRO: não consegui listar os patches do SDL do KNULLI"; exit 1; }
+    while read -r f; do
+      curl -fsSL -o "sdl-patches/$f" "https://raw.githubusercontent.com/knulli-cfw/distribution/$KNULLI/$D/$f"
+    done < sdl-patches.txt
+    rm -f sdl-patches/sdl2-0001-pi-specific-libraries.patch
+    for f in $(cd sdl-patches && LC_ALL=C ls *.patch); do
+      patch -d "SDL2-$SDLV" -p1 -s --forward < "sdl-patches/$f" || { echo "ERRO: patch do SDL não aplicou: $f"; exit 1; }
+    done
+    echo "== SDL $SDLV: $(ls sdl-patches | wc -l) patches do KNULLI ($KNULLI)"
+  fi
+  pb_stage "Compilando o SDL $SDLV"
+  ( cd "SDL2-$SDLV" && ./configure -q --prefix="$P" --libdir="$P/lib" --disable-static --disable-rpath \
+      --enable-video-kmsdrm --disable-video-mali --disable-video-x11 --disable-video-wayland --disable-video-rpi \
+      --disable-video-vulkan --disable-video-opengl --enable-video-opengles \
+      --enable-alsa --enable-pulseaudio --enable-pipewire --enable-libudev --enable-dbus >/dev/null
+    make -s -j"$(nproc)" >/dev/null && make -s install DESTDIR=/tmp/sdl-inst >/dev/null )
+  SO=$(cd "/tmp/sdl-inst$P/lib" && ls libSDL2-2.0.so.0.* | head -n 1)
+  # sem grep -q: ele sai no primeiro achado, o strings/nm morre com SIGPIPE e o pipefail diria que falhou
+  strings "/tmp/sdl-inst$P/lib/$SO" | grep -x KMSDRM >/dev/null || { echo "ERRO: SDL compilado sem KMSDRM"; exit 1; }
+  if [ -n "$KNULLI" ] && ! nm -D "/tmp/sdl-inst$P/lib/$SO" | grep ' SDL_JoystickDevicePathById$' >/dev/null; then
+    echo "ERRO: SDL sem as funções do Batocera"; exit 1
+  fi
+  L="/tmp/inst$P/lib"
+  cp "/tmp/sdl-inst$P/lib/$SO" "$L/"
+  ln -sfn "$SO" "$L/libSDL2-2.0.so.0"; ln -sfn "$SO" "$L/libSDL2.so"
+  # libdrm do Debian (o KMSDRM do SDL e o EGL do Mesa precisam; quem já tem um, fica com este por cima)
+  cp -L /usr/lib/aarch64-linux-gnu/libdrm.so.2 "$L/"
+  echo "== SDL: $SO (KMSDRM) + libdrm.so.2"
 fi
 
 mkdir -p "/work/out/$DEST"
 cp -a "/tmp/inst$P/." "/work/out/$DEST/"
 ls -R "/work/out/$DEST/lib" | head -40
-echo "== Mesa $V ($PLAT) com GLES 1, glvnd: $GLVND, prefixo $P -> $DEST"
+echo "== Mesa $V ($PLAT) com GLES 1, glvnd: $GLVND${SDLV:+, SDL $SDLV}, prefixo $P -> $DEST"

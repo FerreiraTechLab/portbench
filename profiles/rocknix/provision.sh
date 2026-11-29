@@ -22,7 +22,7 @@ profile_provision() {
   T=$(mktemp -d); mount -o ro "${NBD}p1" "$T"
   python3 -I "$ROOT/lib/initramfs.py" "$T/KERNEL" "$VDIR/rocknix-initramfs.cpio"
   umount "$T"; rmdir "$T"
-  [ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER:" "$VDIR/rocknix-initramfs.cpio"
+  [ -n "${SUDO_USER:-}" ] && { chown "$SUDO_USER:" "$VDIR/rocknix-initramfs.cpio" 2>/dev/null || true; }   # exFAT/NTFS: chown falha
 
   # 2. gancho no boot: o autostart do ROCKNIX roda /storage/.config/autostart/* antes de abrir a interface.
   #    Monta o Mesa por cima do squashfs e inicia o launch.sh (/opt é /storage/.opt, já gravável).

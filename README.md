@@ -25,6 +25,7 @@ tentar emular o hardware de cada aparelho.
 | `darkos` (RG351MP/R36, RK3326) | ✅ systemd; 1º boot (exFAT) feito no provision | ✅ NetworkManager, SSH na 2223 | ✅ SDL do próprio dArkOS + GL 4.3 (virgl); som pela placa direta | ✅ `GO-Super Gamepad` reconhecido pelo PortMaster |
 | `rocknix` (R36S, RK3326) | ✅ initramfs do próprio ROCKNIX; STORAGE expandida no provision | ✅ SSH na 2224 | ✅ Sway + EmulationStation com o Mesa virgl do portbench | ⏳ `r36s_Gamepad` criado; ports não testados |
 | `amberelec` (RG351MP, RK3326) | ✅ initramfs do próprio AmberELEC; SYSTEM squashfs LZO | ✅ DHCP, SSH, download pelo PortMaster | ✅ EmulationStation e ports, GLES 3.2 com o Mesa virgl do Debian 12 (glibc 2.36) | ✅ `GO-Super Gamepad` no EmulationStation e nos ports |
+| `knulli` (RG28XX, H700) | ⏳ initramfs com o busybox do próprio KNULLI e um init do portbench; ainda não ligado | ⏳ Dropbear na 2226 | ⏳ Mesa virgl (Debian 12) + o SDL 2.32.8 do KNULLI com KMSDRM | ⏳ `Deeplay-keys` |
 
 Leia [docs/fidelidade.md](docs/fidelidade.md) antes de confiar num resultado: o userland é o original,
 mas kernel, GPU e desempenho **não** são os do aparelho.
@@ -77,6 +78,12 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 * A imagem dentro da pasta das VMs é referenciada por caminho **relativo**: funciona com o pendrive montado em
   qualquer lugar. Uma imagem "usada onde está" fora dela só funciona naquele PC.
   A imagem de origem não pode ser apagada nem compactada enquanto o disco existir.
+* **Qualquer pendrive ou HD serve**, sem rótulo nem formatação especial: na interface, os discos plugados aparecem em
+  "Onde salvar" (cria `<disco>/portbench`). Em **exFAT ou NTFS** (o pendrive como vem de fábrica, que o Windows lê),
+  o kernel e o overlay ficam num cache no PC e a pasta leva um `comum.tar` (~300 MB) para outros PCs. **FAT32 não
+  serve:** o disco e a imagem da VM passam de 4 GB.
+* Mudar uma VM de lugar: `./portbench mover <vm> <pasta> [--levar-imagem]` (ou menu ⋮ → Mover para…). Copia, confere
+  o disco e só então apaga a original; `--levar-imagem` copia a imagem de origem para dentro da VM, se ela estiver fora.
 * Do formato antigo (`<dados>/build`): `./portbench migrar`.
 * Espaço: o dArkOS sozinho passa de 16 GB (imagem de 7,8 GB, rootfs até ~11 GB). Com 16 GB, um CFW por vez.
 
@@ -97,12 +104,14 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 
 * `create <vm> <perfil> <imagem>` aceita `.img`, `.img.gz` e `.img.xz`. Uma `.img` fora da pasta das VMs
   pede `--copiar` (VM autocontida) ou `--no-lugar` (sem cópia); num terminal, ele pergunta.
+* `create` também aceita `--ram <MB>` (padrão: a do aparelho, 1 GB) e `--sd2 <tamanho>` (2º cartão SD, nos CFWs que o
+  montam na VM: hoje o muOS, em exFAT). Para uma VM que já existe: `./portbench sd2 <vm> 8G`.
 * `run` aceita `--serial` (sem janela), `--display dbus` (tela para a interface), `--no-audio` e `--no-ssh`.
 * SSH com a VM ligada: `./portbench ssh muos` (shell) ou `./portbench ssh muos 'comando'`. Para copiar
   arquivos: `scp -i <pasta das VMs>/comum/ssh/id_portbench -P <porta> arquivo root@127.0.0.1:/mnt/mmc/`.
   A chave é da bancada (`comum/ssh/`); as suas de `~/.ssh` não são usadas.
 * **Cada VM tem a sua porta SSH** no PC (`SSH_HOST_PORT` no `vm.conf`; `./portbench vms` mostra), só em
-  `127.0.0.1`: a padrão do perfil (muOS 2222, dArkOS 2223, ROCKNIX 2224) se estiver livre, senão uma de 2230
+  `127.0.0.1`: a padrão do perfil (muOS 2222, dArkOS 2223, ROCKNIX 2224, AmberELEC 2225, KNULLI 2226) se estiver livre, senão uma de 2230
   a 2299. VMs criadas antes disso ganham a delas na próxima vez que forem usadas desligadas.
 * Desligar: `./portbench stop muos` desliga pelo próprio muOS (como no menu); só força se ele não responder.
 * Botão de energia: `./portbench power muos` dá um toque no botão, e o muOS reage como no aparelho
@@ -160,6 +169,19 @@ O sistema (squashfs) nunca é alterado: o portbench mora na STORAGE. Detalhes: [
 Na interface: menu ⋮ da VM → **Instalar/atualizar o PortMaster**.
 
 Sem `/opt` no AmberELEC: o portbench mora em `/storage/.portbench`. Detalhes: [docs/amberelec.md](docs/amberelec.md).
+
+### KNULLI (H700: RG28XX, RG35XX Plus/H/SP, RG40XX...)
+
+```bash
+./portbench kernel                          # o kernel precisa do SQUASHFS_ZLIB (o sistema do KNULLI é squashfs gzip)
+./portbench overlay knulli                  # uma vez: Mesa virgl (Debian 12) + o SDL do KNULLI com KMSDRM
+./portbench create knulli knulli knulli-h700-rg28xx-scarab-20260511.img
+./portbench run knulli                      # EmulationStation do próprio KNULLI
+./portbench portmaster knulli               # com a VM ligada
+```
+
+Raiz do KNULLI em RAM (como no Batocera): o portbench mora em `/userdata/.portbench` e entra como uma camada do
+overlay da raiz, posta pelo init da VM. Detalhes: [docs/knulli.md](docs/knulli.md).
 
 ### Desempenho (paridade parcial)
 
@@ -226,7 +248,7 @@ docs/                   achados por CFW e limites de fidelidade
 ## Novo perfil
 
 1. Monte a imagem (`losetup -fP`) e inspecione: partição raiz, init, glibc, backends do SDL, onde fica
-   o PortMaster, como a configuração é lida. Veja [docs/muos.md](docs/muos.md), [docs/darkos.md](docs/darkos.md), [docs/rocknix.md](docs/rocknix.md) e [docs/amberelec.md](docs/amberelec.md) como exemplos.
+   o PortMaster, como a configuração é lida. Veja [docs/muos.md](docs/muos.md), [docs/darkos.md](docs/darkos.md), [docs/rocknix.md](docs/rocknix.md), [docs/amberelec.md](docs/amberelec.md) e [docs/knulli.md](docs/knulli.md) como exemplos.
 2. Copie `profiles/muos/` e ajuste `profile.conf`.
 3. Reescreva `profile_provision` em `provision.sh`: fazer o CFW montar os discos `vdaN`, achar o ponto
    onde ele abre a interface e colocar `/opt/studio/launch.sh` ali, e garantir um shell no serial.
