@@ -108,17 +108,16 @@ A raiz do AmberELEC (squashfs) não tem `/opt`, e não dá para criá-la. Os arq
 ## PortMaster
 
 * **Não vem instalado.** `/portmaster` é um link para `/roms/ports/PortMaster` (= `/storage/roms/ports/PortMaster`),
-  que não existe num disco novo: nesta versão, o usuário instala o PortMaster à mão. Na VM, com a rede funcionando:
-
-  ```bash
-  cd /storage/roms/ports
-  curl -fsSL -o /storage/PortMaster.zip https://github.com/PortsMaster/PortMaster-GUI/releases/latest/download/PortMaster.zip
-  unzip -q -o /storage/PortMaster.zip -d /storage/roms/ports/ && rm /storage/PortMaster.zip
-  ```
-
-* **Permissões:** o `unzip` do BusyBox não preserva o bit de execução, e o próprio zip não o marca nos binários
-  (`love.aarch64`, `gptokeyb`, `7zzs`...). Sem isso, o PortMaster sai na hora (`love.aarch64: Permission denied`).
-  Todo arquivo ELF ou com `#!` da pasta precisa de `chmod +x` (o instalador oficial faz isso).
+  que não existe num disco novo: nesta versão, o usuário instala o PortMaster à mão.
+* **`portbench portmaster <vm>`** (ou, na interface, menu ⋮ da VM → Instalar/atualizar o PortMaster), com a VM
+  ligada: o PC baixa o zip oficial mais recente, prepara (`lib/portmaster.py`) e manda para a VM num tar pelo SSH
+  (`PORTMASTER_DIR=/storage/roms/ports`); depois reinicia o EmulationStation (`PORTMASTER_AFTER`). A preparação:
+  * **permissões:** o zip não marca os binários como executáveis (`love.aarch64`, `gptokeyb`, `7zzs`...), e o
+    `unzip` do BusyBox nem preserva as que ele marca; sem isso, o PortMaster sai na hora
+    (`love.aarch64: Permission denied`). Todo arquivo ELF ou com `#!` vira executável, como no instalador oficial;
+  * **`PortMaster.sh` na raiz de `ports`:** é o que o `gamelist.xml` do PortMaster aponta (`./PortMaster.sh`), e o
+    que o menu mostra em Ports. Sem ele, o EmulationStation avisa `File "/storage/roms/ports/PortMaster.sh" does not
+    exist`. O script acha a pasta do PortMaster sozinho.
 * **Tela preta (SDL `offscreen`):** o `pugwash` (a interface) inicia o vídeo do SDL enquanto a abertura do PortMaster
   (Love) ainda é dona do DRM, e só depois a manda sair. O SDL 2.26 descarta a tela de que não consegue virar o dono
   (`SDL_KMSDRM_REQUIRE_DRM_MASTER`, padrão 1) e cai no `offscreen`: no log, `Display size: 1024x768`. Na VM, mais
@@ -136,6 +135,6 @@ A raiz do AmberELEC (squashfs) não tem `/opt`, e não dá para criá-la. Os arq
 | Rede / SSH | ✅ DHCP e DNS; SSH (porta própria de cada VM) |
 | Controle | ✅ `GO-Super Gamepad` reconhecido pelo EmulationStation; `by-path` do `odroidgo3-joypad` |
 | Bateria | ✅ carga vista pelo AmberELEC |
-| PortMaster | ✅ instalado pelo zip oficial; interface na tela (640x480) com o `SDL_KMSDRM_REQUIRE_DRM_MASTER=0` |
+| PortMaster | ✅ `portbench portmaster` (zip oficial); interface na tela (640x480) com o `SDL_KMSDRM_REQUIRE_DRM_MASTER=0` |
 | Ports | ✅ Angry Drunken Dwarves (runtime Python 3.11, baixado pelo PortMaster) aberto pelo menu do EmulationStation |
 | Som | ✅ saída direta na placa (sem dmix) |

@@ -154,7 +154,10 @@ O sistema (squashfs) nunca é alterado: o portbench mora na STORAGE. Detalhes: [
 ./portbench overlay amberelec               # uma vez: Mesa virgl compilado no Debian 12 (a glibc do AmberELEC é 2.36)
 ./portbench create amberelec amberelec AmberELEC-RG351MP.aarch64-20230203.img.gz
 ./portbench run amberelec                   # EmulationStation do próprio AmberELEC
+./portbench portmaster amberelec            # com a VM ligada: o AmberELEC não traz o PortMaster
 ```
+
+Na interface: menu ⋮ da VM → **Instalar/atualizar o PortMaster**.
 
 Sem `/opt` no AmberELEC: o portbench mora em `/storage/.portbench`. Detalhes: [docs/amberelec.md](docs/amberelec.md).
 

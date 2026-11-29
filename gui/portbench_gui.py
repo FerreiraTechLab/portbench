@@ -355,6 +355,14 @@ class Window(Adw.ApplicationWindow):
         self.btn_stop.connect("clicked", lambda _b: self.stop())
         for b in (self.btn_start, self.btn_power, self.btn_stop):
             header.pack_start(b)
+        vm_menu = Gio.Menu()
+        vm_menu.append("Instalar/atualizar o PortMaster", "win.portmaster")
+        self.btn_vm_menu = Gtk.MenuButton(icon_name="view-more-symbolic", menu_model=vm_menu,
+                                          tooltip_text="Mais ações da VM")
+        header.pack_end(self.btn_vm_menu)
+        self.act_portmaster = Gio.SimpleAction.new("portmaster", None)
+        self.act_portmaster.connect("activate", lambda *_a: self.portmaster())
+        self.add_action(self.act_portmaster)
         self.banner = Adw.Banner()
         self.banner.connect("button-clicked", lambda _b: self.banner_action())
         content = Adw.ToolbarView()
@@ -610,6 +618,7 @@ class Window(Adw.ApplicationWindow):
         self.update_shell(v)
         if v is None:
             self.content_page.set_title("portbench")
+            self.act_portmaster.set_enabled(False)
             for b in (self.btn_start, self.btn_stop, self.btn_power):
                 b.set_sensitive(False)
             self.show_display(None)
@@ -631,6 +640,8 @@ class Window(Adw.ApplicationWindow):
         self.btn_stop.set_tooltip_text("Forçar o desligamento" if v["name"] in self.stopping
                                        else "Desligar pelo próprio CFW")
         self.btn_power.set_sensitive(v["running"])
+        self.act_portmaster.set_enabled(v["running"] and p.get("portmaster", False) and
+                                        f"{v['name']}/portmaster" not in self.jobs)
         self.btn_new.set_visible(False)
 
         scr = self.screens.get(v["name"])
@@ -795,7 +806,12 @@ class Window(Adw.ApplicationWindow):
         return t
 
     def console_key(self, v):
-        """O terminal do Console a mostrar: o da VM selecionada; senão, o dos comandos gerais."""
+        """O terminal do Console a mostrar: um comando auxiliar da VM rodando (ex.: <vm>/portmaster), o da VM
+        selecionada (serial) ou, sem nenhum, o dos comandos gerais."""
+        if v is not None:
+            aux = next((k for k in self.jobs if k.startswith(v["name"] + "/")), None)
+            if aux:
+                return aux
         if v is not None and v["name"] in self.terms:
             return v["name"]
         return GERAL if GERAL in self.terms else None
@@ -816,10 +832,11 @@ class Window(Adw.ApplicationWindow):
         self.jobs[key] = kind
         t.spawn_async(Vte.PtyFlags.DEFAULT, ROOT, argv, None, GLib.SpawnFlags.DEFAULT,
                       None, None, -1, None, lambda term, pid, err, *_a, k=key: self.on_spawned(k, pid, err))
+        vm_name = key.split("/")[0]
         if key != GERAL:
-            self.select_after = key
-            if self.sel != key and key in self.rows:
-                self.list.select_row(self.rows[key])
+            self.select_after = vm_name
+            if self.sel != vm_name and vm_name in self.rows:
+                self.list.select_row(self.rows[vm_name])
         if kind == "vm":
             self.stack.set_visible_child_name("tela")
             self.shell_end.pop(key, None)   # nova sessão da VM: a aba Shell volta a abrir sozinha
@@ -844,13 +861,14 @@ class Window(Adw.ApplicationWindow):
             code = status
         kind = self.jobs.pop(key, None)
         ok = code == 0
-        who = "" if key == GERAL else f"{key}: "
+        who = "" if key == GERAL else f"{key.split('/')[0]}: "
         msgs = {
             "vm": ("desligada", "saiu com erro; veja a aba Console"),
             "create": ("VM criada", "a criação falhou; veja a aba Console"),
             "provision": ("VM atualizada", "a atualização do disco falhou; veja a aba Console"),
             "migrar": ("migração concluída", "a migração falhou; veja a aba Console"),
             "build": ("compilação concluída", "a compilação falhou; veja a aba Console"),
+            "portmaster": ("PortMaster instalado; aparece em Ports", "a instalação do PortMaster falhou; veja a aba Console"),
         }
         good, bad = msgs.get(kind, ("pronto", "falhou"))
         self.terms[key].feed(f"\r\n[portbench: {'pronto' if ok else f'terminou com código {code}'}]\r\n".encode())
@@ -958,6 +976,24 @@ class Window(Adw.ApplicationWindow):
             args += ["--frontend", "native"]
         if self.run_job("vm", v["name"], args):
             self.btn_start.set_sensitive(False)
+
+    def portmaster(self):
+        v = self.vm()
+        if v is None:
+            return
+        dlg = Adw.AlertDialog(heading="Instalar o PortMaster?",
+                              body=f"Baixa o PortMaster oficial mais recente e instala em {v['name']} (atualiza, se já "
+                                   "houver). No fim, o menu do CFW reinicia para ele aparecer em Ports: feche o jogo "
+                                   "que estiver aberto.")
+        dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("install", "Instalar")
+        dlg.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
+
+        def chosen(d, res):
+            if d.choose_finish(res) == "install":
+                self.run_job("portmaster", f"{v['name']}/portmaster", ["portmaster", v["name"]])
+
+        dlg.choose(self, None, chosen)
 
     def retry(self):
         v = self.vm()

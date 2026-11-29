@@ -30,6 +30,7 @@
 #   portbench power <vm>                      aperta o botão de energia virtual
 #   portbench stop <vm> [--forcar]            desliga pelo próprio CFW (ou força, se não responder);
 #                                             --forcar: encerra o QEMU na hora (VM travada)
+#   portbench portmaster <vm>                 instala/atualiza o PortMaster oficial na VM ligada (CFWs que não o trazem)
 #   portbench fsck <vm>                       checa e conserta os sistemas de arquivos do disco (VM desligada)
 #   portbench snapshot <vm> <nome>            guarda o estado atual do disco
 #   portbench restore <vm> <nome>             volta para um estado guardado
@@ -365,8 +366,8 @@ case "$cmd" in
         p=$(basename "$(dirname "$c")")
         # shellcheck source=/dev/null
         ( . "$c"; [ -f "$(dirname "$c")/local.conf" ] && . "$(dirname "$c")/local.conf"
-          printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$NAME" "${SSH_HOST_PORT:-}" "${FRONTEND_START:-}" \
-            "${BATTERY_DRAIN:-}" "$(x=${OVERLAY_EXTRA:-}; echo "${x%%:*}")" )
+          printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$NAME" "${SSH_HOST_PORT:-}" "${FRONTEND_START:-}" \
+            "${BATTERY_DRAIN:-}" "$(x=${OVERLAY_EXTRA:-}; echo "${x%%:*}")" "${PORTMASTER_DIR:-}" )
       done
       for l in "${LIBS[@]}"; do
         for v in "$l"/*/vm.conf; do
@@ -777,6 +778,30 @@ case "$cmd" in
     vm_off && { echo "desligada"; exit 0; }
     echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: portbench fsck $VM"
     qmp quit || true
+    ;;
+
+  portmaster)
+    # Instala (ou atualiza) o PortMaster oficial numa VM ligada, nos CFWs que não o trazem (PORTMASTER_DIR no
+    # perfil, ex.: AmberELEC). O PC baixa e prepara (lib/portmaster.py: permissões e o PortMaster.sh da raiz);
+    # vai para a VM num tar pelo SSH, que preserva as permissões e não depende de curl/unzip no CFW.
+    load_vm "${1:-}"
+    [ -n "${PORTMASTER_DIR:-}" ] || die "o perfil $PROFILE já traz o PortMaster (não define PORTMASTER_DIR)"
+    ! vm_off || die "ligue a VM $VM antes (o PortMaster vai por SSH)"
+    URL=${PORTMASTER_URL:-https://github.com/PortsMaster/PortMaster-GUI/releases/latest/download/PortMaster.zip}
+    W="$CACHE/portmaster-$VM"
+    rm -rf "$W"; mkdir -p "$W"
+    trap 'rm -rf "$W"' EXIT
+    echo "portbench: baixando o PortMaster mais recente ($URL)"
+    curl -fL --progress-bar -o "$W/PortMaster.zip" "$URL" || die "não consegui baixar o PortMaster"
+    python3 -I "$ROOT/lib/portmaster.py" "$W/PortMaster.zip" "$W/x" || die "o zip do PortMaster não é o esperado"
+    echo "portbench: copiando para $VM:$PORTMASTER_DIR"
+    tar -C "$W/x" --owner=0 --group=0 -cf - . | "$0" ssh "$VM" "mkdir -p '$PORTMASTER_DIR' && tar -xf - -C '$PORTMASTER_DIR' && sync" \
+      || die "não consegui copiar para a VM (SSH no ar?)"
+    echo "portbench: PortMaster instalado em $PORTMASTER_DIR/PortMaster (e $PORTMASTER_DIR/PortMaster.sh)"
+    if [ -n "${PORTMASTER_AFTER:-}" ]; then
+      echo "portbench: atualizando o menu do CFW ($PORTMASTER_AFTER)"
+      "$0" ssh "$VM" "$PORTMASTER_AFTER" || echo "portbench: aviso: o menu não reiniciou; reinicie a VM para o PortMaster aparecer"
+    fi
     ;;
 
   fsck)

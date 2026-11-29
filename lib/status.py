@@ -6,6 +6,7 @@ Entrada (stdin), uma linha por item, separada por TAB:
   L     <pasta das VMs>  <cartucho|pc|adicionada|variavel>  <1 se padrão>  <1 se tem kernel>  <1 se tem overlay>
         <1 se tem build/ antigo>
   P     <perfil>  <NAME>  <SSH_HOST_PORT>  <FRONTEND_START>  <BATTERY_DRAIN>  <parte extra do overlay (OVERLAY_EXTRA)>
+        <PORTMASTER_DIR: onde portbench portmaster instala, nos CFWs que não trazem o PortMaster>
   V     <vm>  <perfil>  <imagem de origem>  <pasta das VMs>  <porta SSH no PC>
 Argumento: <pasta dos sockets QMP> (<vm>.qmp)
 """
@@ -69,7 +70,8 @@ def main():
         elif f[0] == "P":
             extras[f[1]] = f[6] if len(f) > 6 else ""
             out["profiles"].append({"id": f[1], "name": f[2], "ssh": bool(f[3]), "native": bool(f[4]),
-                                    "battery": bool(f[5]), "overlay_extra": extras[f[1]]})
+                                    "battery": bool(f[5]), "overlay_extra": extras[f[1]],
+                                    "portmaster": bool(f[7]) if len(f) > 7 else False})
         elif f[0] == "V":
             name, profile, image, lib = f[1], f[2], f[3], f[4]
             disk = os.path.join(lib, name, "disco.qcow2")
