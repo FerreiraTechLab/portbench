@@ -25,10 +25,14 @@ os.environ.setdefault("GSK_RENDERER", "gl")
 
 import gi  # noqa: E402
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-gi.require_version("Mks", "1")
-gi.require_version("Vte", "3.91")
+# sem uma das bibliotecas, uma mensagem com o pacote do Fedora em vez de um traceback
+_PACOTES = {"Gtk": "gtk4", "Adw": "libadwaita", "Mks": "libmks", "Vte": "vte291-gtk4"}
+for _ns, _ver in (("Gtk", "4.0"), ("Adw", "1"), ("Mks", "1"), ("Vte", "3.91")):
+    try:
+        gi.require_version(_ns, _ver)
+    except ValueError:
+        sys.exit(f"portbench gui: falta a biblioteca {_ns} {_ver} (pacote {_PACOTES[_ns]}).\n"
+                 "Instale as dependências com: ./portbench setup")
 from gi.repository import Adw, Gio, GLib, Gtk, Mks, Vte  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

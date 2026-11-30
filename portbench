@@ -251,7 +251,8 @@ sync_kernel() {
 
 # o que falta do overlay para o perfil carregado ("" = nada): o comum e a parte só dele (OVERLAY_EXTRA)
 overlay_missing() {
-  [ -d "$COMUM/overlay" ] || { echo "o overlay comum (portbench overlay)"; return; }
+  # opt/studio só vem do overlay comum: comum/overlay pode existir só com a parte de um perfil (ex.: archr-mesa)
+  [ -d "$COMUM/overlay/opt/studio" ] || { echo "o overlay comum (portbench overlay)"; return; }
   if [ -n "${OVERLAY_EXTRA:-}" ] && [ ! -d "$COMUM/overlay/${OVERLAY_EXTRA%%:*}" ]; then
     echo "o overlay do perfil $PROFILE (portbench overlay $PROFILE)"
   fi
@@ -337,7 +338,7 @@ case "$cmd" in
   setup)
     # Para cada PC novo. O kernel e o overlay compilados (comum/) servem em qualquer PC: só quem compila
     # precisa do --build.
-    PKGS=(qemu-img gdisk lzop e2fsprogs dosfstools exfatprogs util-linux python3 openssh-clients xz gzip  # provision/create/fsck
+    PKGS=(qemu-img gdisk lzop e2fsprogs dosfstools exfatprogs util-linux python3 openssh-clients xz gzip zstd  # provision/create/fsck
           qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer            # run
           qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
           python3-gobject gtk4 libadwaita vte291-gtk4 libmks qemu-ui-dbus)           # gui
@@ -616,6 +617,9 @@ case "$cmd" in
 
   provision)
     load_vm "${1:-}"
+    # antes do sudo: sem o overlay comum, o provision quebraria no meio e deixaria o disco com dono root
+    miss=$(overlay_missing)
+    [ -z "$miss" ] || die "falta compilar $miss; compile e rode o provision de novo"
     provision_vm "${2:-}"
     ;;
 
@@ -758,11 +762,24 @@ case "$cmd" in
     TP=""
     [ -n "${BATTERY_NAME:-}" ] && TP="$TP test_power.battery_name=$BATTERY_NAME"
     [ -n "${CHARGER_NAME:-}" ] && TP="$TP test_power.usb_name=$CHARGER_NAME"
-    # 2º SD (sd2.qcow2): segundo disco virtio, /dev/vdb na VM
+    # disco: virtio (/dev/vda) por padrão. DISK_BUS=ahci: SATA (/dev/sda), para CFWs que só reconhecem o cartão
+    # por nomes como mmcblk*/sd* (ex.: o initramfs do Arch R só monta a partição de ROMs em sd[a-z]3)
+    case "${DISK_BUS:-virtio}" in
+      virtio) DISK_ARGS=(-drive "file=$DISK,if=virtio,format=qcow2") ;;
+      ahci)   DISK_ARGS=(-device ahci,id=ahci -drive "file=$DISK,if=none,id=d0,format=qcow2"
+                         -device ide-hd,drive=d0,bus=ahci.0) ;;
+      *) die "DISK_BUS deve ser virtio ou ahci" ;;
+    esac
+    # 2º SD (sd2.qcow2): segundo disco, /dev/vdb na VM (ou /dev/sdb com DISK_BUS=ahci)
     SD2_ARGS=()
     if [ -f "$VDIR/sd2.qcow2" ]; then
-      SD2_ARGS=(-drive "file=$VDIR/sd2.qcow2,if=virtio,format=qcow2")
-      echo "portbench: 2º SD: $VDIR/sd2.qcow2 (/dev/vdb)"
+      if [ "${DISK_BUS:-virtio}" = ahci ]; then
+        SD2_ARGS=(-drive "file=$VDIR/sd2.qcow2,if=none,id=d1,format=qcow2" -device ide-hd,drive=d1,bus=ahci.1)
+        echo "portbench: 2º SD: $VDIR/sd2.qcow2 (/dev/sdb)"
+      else
+        SD2_ARGS=(-drive "file=$VDIR/sd2.qcow2,if=virtio,format=qcow2")
+        echo "portbench: 2º SD: $VDIR/sd2.qcow2 (/dev/vdb)"
+      fi
     fi
     mkdir -p "$RUNDIR"
     echo "portbench: $VM — $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
@@ -773,7 +790,7 @@ case "$cmd" in
       -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
       -kernel "$KERNEL" \
       -append "$ROOT_ARGS console=ttyAMA0 $VIDEO_ARG$KERNEL_ARGS$TP" "${EXTRA[@]}" \
-      -drive "file=$DISK,if=virtio,format=qcow2" "${SD2_ARGS[@]}" \
+      "${DISK_ARGS[@]}" "${SD2_ARGS[@]}" \
       -netdev "$NET" -device virtio-net-pci,netdev=n0 \
       "${VIDEO[@]}" \
       -device virtio-keyboard-pci \

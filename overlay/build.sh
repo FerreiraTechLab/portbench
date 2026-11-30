@@ -26,6 +26,14 @@ pb_stage "Compilando o overlay comum no container (SDL, Mesa do Debian, studio-p
 podman run --rm --platform linux/arm64 -v "$WORK":/work:Z \
   docker.io/library/debian:trixie bash /work/inner.sh
 
+# a parte de cada perfil (OVERLAY_EXTRA: rocknix-mesa, archr-mesa...) fica: leva quase uma hora para compilar
+if [ -d "$BUILD/overlay" ]; then
+  for d in "$BUILD/overlay"/*; do
+    [ -e "$d" ] || continue
+    n=$(basename "$d")
+    [ -e "$WORK/overlay/$n" ] || mv "$d" "$WORK/overlay/$n"
+  done
+fi
 rm -rf "$BUILD/overlay"
 mv "$WORK/overlay" "$BUILD/overlay"
 rm -rf "$WORK"

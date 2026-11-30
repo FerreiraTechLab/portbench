@@ -24,6 +24,7 @@ tentar emular o hardware de cada aparelho.
 | `muos` (RG40XX-H, H700) | ✅ primeiro boot e reset de fábrica completos | ✅ DHCP, gateway e DNS (download ⏳) | ✅ SDL KMSDRM + GLES 3.2 (virgl) | ✅ SDL recebe botões, direcional, gatilhos e analógicos |
 | `darkos` (RG351MP/R36, RK3326) | ✅ systemd; 1º boot (exFAT) feito no provision | ✅ NetworkManager, SSH na 2223 | ✅ SDL do próprio dArkOS + GL 4.3 (virgl); som pela placa direta | ✅ `GO-Super Gamepad` reconhecido pelo PortMaster |
 | `rocknix` (R36S, RK3326) | ✅ initramfs do próprio ROCKNIX; STORAGE expandida no provision | ✅ SSH na 2224 | ✅ Sway + EmulationStation com o Mesa virgl do portbench | ⏳ `r36s_Gamepad` criado; ports não testados |
+| `archr` (R36S, RK3326) | ✅ initramfs do próprio Arch R; STORAGE de 8 GiB e ARCHR_ROMS exFAT (disco SATA) | ✅ SSH na 2227 | ✅ Sway + archr-launcher com o Mesa virgl do portbench | ✅ `r36s_Gamepad`; PortMaster da imagem e love-teste abertos pelo launcher |
 | `amberelec` (RG351MP, RK3326) | ✅ initramfs do próprio AmberELEC; SYSTEM squashfs LZO | ✅ DHCP, SSH, download pelo PortMaster | ✅ EmulationStation e ports, GLES 3.2 com o Mesa virgl do Debian 12 (glibc 2.36) | ✅ `GO-Super Gamepad` no EmulationStation e nos ports |
 | `knulli` (RG28XX, H700) | ✅ initramfs com o busybox do próprio KNULLI e um init do portbench; camada do portbench na raiz | ✅ Dropbear na 2226, PortMaster (`portbench portmaster`) | ✅ EmulationStation, RetroArch e ports (Love), GLES 3.2 com o Mesa virgl do Debian 12 + o SDL do KNULLI com KMSDRM; som pelo PipeWire | ✅ `Deeplay-keys` no ES, no RetroArch e nos ports |
 
@@ -37,8 +38,8 @@ mas kernel, GPU e desempenho **não** são os do aparelho.
 sudo dnf install gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex perl openssl-devel elfutils-libelf-devel
 # overlay (compila em container arm64)
 sudo dnf install podman qemu-user-static
-# provisionamento (lzop: o ROCKNIX guarda o initramfs compactado com LZO dentro do KERNEL)
-sudo dnf install qemu-img gdisk lzop
+# provisionamento (lzop/zstd: o ROCKNIX e o Arch R guardam o initramfs compactado dentro do KERNEL)
+sudo dnf install qemu-img gdisk lzop zstd exfatprogs
 # rodar a VM com GPU virgl
 sudo dnf install qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer \
   qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
@@ -111,7 +112,7 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
   arquivos: `scp -i <pasta das VMs>/comum/ssh/id_portbench -P <porta> arquivo root@127.0.0.1:/mnt/mmc/`.
   A chave é da bancada (`comum/ssh/`); as suas de `~/.ssh` não são usadas.
 * **Cada VM tem a sua porta SSH** no PC (`SSH_HOST_PORT` no `vm.conf`; `./portbench vms` mostra), só em
-  `127.0.0.1`: a padrão do perfil (muOS 2222, dArkOS 2223, ROCKNIX 2224, AmberELEC 2225, KNULLI 2226) se estiver livre, senão uma de 2230
+  `127.0.0.1`: a padrão do perfil (muOS 2222, dArkOS 2223, ROCKNIX 2224, AmberELEC 2225, KNULLI 2226, Arch R 2227) se estiver livre, senão uma de 2230
   a 2299. VMs criadas antes disso ganham a delas na próxima vez que forem usadas desligadas.
 * Desligar: `./portbench stop muos` desliga pelo próprio muOS (como no menu); só força se ele não responder.
 * **Agentes de código** (Claude Code, Codex, Copilot...): leiam o [AGENTS.md](AGENTS.md). `./portbench agente ...` faz
@@ -182,6 +183,17 @@ Detalhes e limitações: [docs/darkos.md](docs/darkos.md).
 
 O PortMaster é instalado pelo próprio menu ("Start PortMaster") na primeira vez, em `/storage/roms/ports/PortMaster`.
 O sistema (squashfs) nunca é alterado: o portbench mora na STORAGE. Detalhes: [docs/rocknix.md](docs/rocknix.md).
+
+### Arch R (R36S)
+
+```bash
+./portbench overlay archr                   # uma vez: o Mesa virgl da mesma versão do Arch R (26.2.7)
+./portbench create archr archr ArchR-R36S.aarch64-20261127-original.img.gz
+./portbench run archr                       # Sway + archr-launcher do próprio Arch R
+```
+
+O disco entra por SATA (`/dev/sda`), para o Arch R montar a partição de ROMs exFAT como no aparelho. A raiz do
+Arch R não é alterada: o portbench mora na STORAGE. Detalhes: [docs/archr.md](docs/archr.md).
 
 ### AmberELEC (RG351MP)
 

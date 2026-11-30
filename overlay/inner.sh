@@ -96,8 +96,10 @@ gcc -shared -fPIC -nostdlib -Wl,-soname,libz3.so.4 -o "$L/libz3.so.4" /tmp/z3stu
 
 # RUNPATH absoluto: com $ORIGIN, uma biblioteca aberta pelo link /usr/lib/libEGL.so.1 procuraria as irmãs em /usr/lib
 find "$L" -type f -name '*.so*' -exec patchelf --set-rpath /usr/lib/aarch64-linux-gnu {} \;
+# só os ELF dinâmicos: o studio-pad é estático (roda até em CFW de glibc antiga) e não tem RUNPATH a trocar;
+# o patchelf falha nele e, com set -e, derrubava o build inteiro
 for f in "$B"/*; do
-  if file "$f" | grep -q ELF; then patchelf --set-rpath /usr/lib/aarch64-linux-gnu "$f"; fi
+  if file "$f" | grep 'ELF.*dynamically linked' >/dev/null; then patchelf --set-rpath /usr/lib/aarch64-linux-gnu "$f"; fi
 done
 
 echo "== overlay: $(du -sh "$O" | cut -f1), $(ls "$L" | wc -l) bibliotecas"

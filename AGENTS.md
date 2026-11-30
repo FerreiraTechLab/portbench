@@ -5,7 +5,7 @@ use a bancada para testar ports. O projeto é escrito e documentado em portuguê
 
 ## O que é
 
-O portbench roda CFWs de consoles portáteis (muOS, dArkOS, ROCKNIX, AmberELEC, KNULLI) numa VM QEMU ARM64 no Fedora,
+O portbench roda CFWs de consoles portáteis (muOS, dArkOS, ROCKNIX, Arch R, AmberELEC, KNULLI) numa VM QEMU ARM64 no Fedora,
 com o userland original do CFW, um kernel genérico e GPU virgl. Serve para testar ports do PortMaster sem o aparelho.
 Leia [docs/fidelidade.md](docs/fidelidade.md): kernel, GPU e desempenho **não** são os do aparelho.
 
@@ -81,6 +81,7 @@ O padrão é 150 ms por botão e 300 ms entre passos. Para ver um botão "aceso"
 | muOS | `/mnt/mmc/ROMS/Ports` (dados em `/mnt/mmc/ports`) | `/mnt/mmc/MUOS/PortMaster` | `/mnt/mmc/portbench-autorun.sh` |
 | dArkOS | `/roms/ports` | `/opt/system/Tools/PortMaster` | `/roms/portbench-autorun.sh` |
 | ROCKNIX | `/storage/roms/ports` | `/storage/roms/ports/PortMaster` | `/storage/portbench-autorun.sh` |
+| Arch R | `/storage/roms/ports` (exFAT) | `/storage/roms/ports/PortMaster` | `/storage/portbench-autorun.sh` |
 | AmberELEC | `/storage/roms/ports` | `/storage/roms/ports/PortMaster` | `/storage/portbench-autorun.sh` |
 | KNULLI | `/userdata/roms/ports` | `/userdata/system/.local/share/PortMaster` | `/userdata/portbench-autorun.sh` |
 

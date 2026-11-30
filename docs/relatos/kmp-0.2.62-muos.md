@@ -154,3 +154,24 @@ se ela deve seguir o mesmo limite.
 * Itens 6 a 8: a bateria é simulada (carga e carregador mudados à mão); o consumo real não foi avaliado. Durante o
   teste, a interface do KMP foi encerrada com `Killed`, sem causa atribuível ao KMP: outro programa Love disputava o
   vídeo e sobrecarregava a VM. O `kmp-torrentd` e o `battery_seed.py` seguiram rodando.
+
+## Repetição no Arch R 3.1.2 (R36S), 30/11/2026
+
+Mesmo pacote (`KMP-v0.2.62.zip`), extraído em `/storage/roms/ports` como o PortMaster faria e aberto pelo launcher
+do Arch R (aba Ports). A VM roda o userland original do Arch R 3.1.2 (imagem `ArchR-R36S.aarch64-20261127`); as ROMs
+ficam numa partição exFAT (`ARCHR_ROMS`) montada em `/storage/roms`, como num cartão novo do aparelho.
+
+| Item | No Arch R | Observação |
+|---|---|---|
+| 1. Destino da instalação | não se repete | o Celeste 64 foi para `/storage/roms/ports`, o lugar certo. A causa continua no código (`/roms/ports` fixo); aqui acerta porque o Arch R tem o link `/roms -> /storage/roms`. Não é garantia em outros CFWs. |
+| 3. Sem IPv6 | não se aplica | o kernel da VM tem IPv6; o `kmp-torrentd` subiu e o catálogo sincronizou (9 ports). |
+| 4. "Só P2P" | não testado | rede diferente da do teste no muOS; fica para outra rodada. |
+| 5. Permissões no exFAT | **se repete** | `conf/daemon/rpc.secret` fica `755` (`fmask=0022`), como no muOS. |
+| 6. Carregador ignorado | **se repete** | com 20% e o carregador ligado (`status=Charging`), os dois torrents ficaram `paused`. |
+| 7. Um limite só | não testado | segue como leitura do código. |
+| 8. Catálogo também pausa | **se repete** | o torrent do catálogo (`catalog-00000027.json`) pausou junto com o do Celeste 64. |
+
+Diferença em relação ao teste do muOS: aqui o nó comunitário ficou como veio (não foi desligado antes de abrir).
+
+Para o item 1, o Arch R mostra que acertar por acaso depende de cada CFW: o destino deveria vir do firmware
+(`KMP_FIRMWARE`), como sugerido na seção 1.
