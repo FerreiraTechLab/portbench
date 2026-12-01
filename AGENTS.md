@@ -40,9 +40,10 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 **Prefira o estado à tela.** Cada captura é uma imagem que o modelo precisa ler (lento e caro); `ports`, `rodando`,
 `abrir`, `fechar` e `log` respondem em JSON pelo SSH. Capture a tela só para ver o jogo ou para navegar por um menu que
 o estado não descreve. `abrir`/`fechar` dependem do perfil (`PORTS_DIR`, `PORT_OPEN`, `PORT_RUNNING`, `PORT_STOP`);
-Arch R e muOS (testados), dArkOS, ROCKNIX e KNULLI (escritos, ainda não testados) têm os quatro; o AmberELEC ainda
-não. Onde faltar, `abrir` responde com erro e o caminho é `tecla` + `tela`. No ROCKNIX (e no KNULLI) o próprio EmulationStation tem uma API em
-`127.0.0.1:1234` (`/launch`, `/runningGame`, `/emukill`, `/reloadgames`, `/systems/ports/games`).
+os seis perfis têm os quatro, todos testados. Onde faltar, `abrir` responde com erro e o caminho é `tecla` + `tela`.
+No ROCKNIX, no KNULLI e no AmberELEC o próprio EmulationStation tem uma API em `127.0.0.1:1234` (`/launch`,
+`/runningGame`, `/emukill`, `/reloadgames`, `/systems/ports/games`), mas só no KNULLI ela está inteira: no ROCKNIX o
+`/emukill` não fecha nada e o AmberELEC não tem `/runningGame`; ali o perfil completa com um `port.sh`.
 
 O ciclo para navegar e jogar é **apertar, esperar, olhar**:
 
@@ -68,6 +69,10 @@ O padrão é 150 ms por botão e 300 ms entre passos. Para ver um botão "aceso"
 `./portbench tecla <vm> a@3000 & sleep 1; ./portbench agente tela <vm> x.png`.
 
 ### Coisas que enganam
+
+- **Duas VMs com o mesmo nome** (ex.: `knulli` no pendrive PORTBENCH e no PC): o agente e a CLI pegam a da primeira
+  pasta da lista (`./portbench bibliotecas`; o pendrive vem antes). Para usar a outra, fixe a pasta:
+  `PORTBENCH_DATA=~/.local/share/portbench ./portbench agente ligar knulli` (vale para todos os comandos seguintes).
 
 - **Nomes dos botões = etiquetas do aparelho** (o `a` é o botão com a etiqueta A). Nos ports, o CFW pode entregar **por
   posição**: no KNULLI, o A chega ao jogo como SDL `b`, igual ao aparelho de verdade. Não é defeito. O `love-teste`

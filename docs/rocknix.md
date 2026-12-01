@@ -90,8 +90,15 @@ não é travamento.
 | Controle | ⏳ `r36s_Gamepad` criado pelo `studio-pad`; falta testar ports |
 | PortMaster | ⏳ instalado pelo menu na primeira vez; ports ainda não testados |
 
-## Abrir e fechar ports sem o menu (portbench agente) — ainda não testado
+## Abrir e fechar ports sem o menu (portbench agente)
 
 O EmulationStation do ROCKNIX tem a API HTTP do Batocera em `127.0.0.1:1234` (a mesma do KNULLI). O perfil usa:
-`/reloadgames` e depois `/launch` (o próprio ES abre o port, pelo `runemu.sh`, como no menu), `/runningGame` para
-saber o que roda e `/emukill` para fechar. Também há `/systems/ports/games`, a lista de ports que o ES conhece.
+
+* `/launch` para abrir (o próprio ES abre o port, pelo `runemu.sh`, como no menu); se o port é novo, antes vem
+  `/reloadgames` e a espera até ele aparecer em `/systems/ports/games`;
+* `/runningGame` para saber o que roda.
+
+**O `/emukill` não fecha nada no ROCKNIX:** ele chama o `batocera-es-swissknife`, que o ROCKNIX não tem, e responde
+mesmo assim. O `profiles/rocknix/port.sh fechar` (instalado em `/opt/studio`) faz como o atalho de sair: encerra o port
+e os filhos dele (TERM, depois KILL), que rodam sob o `runemu.sh`. O `runemu.sh` fica, desfaz o que preparou
+(governor, mapper do PortMaster) e devolve a tela ao ES. Testado com um port mínimo (esta VM não tinha o PortMaster).

@@ -17,6 +17,9 @@ profile_new_disk() {
 profile_provision() {
   local MNT=$1 NEW=$2 T
 
+  # portbench agente fechar (o /emukill da API do ES não fecha nada no ROCKNIX; ver o próprio script)
+  install -m 0755 "$PDIR/port.sh" "$S/"
+
   # 1. initramfs do próprio ROCKNIX: embutido (LZO) no KERNEL da partição de boot. O QEMU o recebe com
   #    -initrd e o nosso kernel roda o init dele (lib/initramfs.py: LZO, gzip ou xz).
   T=$(mktemp -d); mount -o ro "${NBD}p1" "$T"

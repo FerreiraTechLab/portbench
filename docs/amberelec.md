@@ -138,3 +138,17 @@ A raiz do AmberELEC (squashfs) não tem `/opt`, e não dá para criá-la. Os arq
 | PortMaster | ✅ `portbench portmaster` (zip oficial); interface na tela (640x480) com o `SDL_KMSDRM_REQUIRE_DRM_MASTER=0` |
 | Ports | ✅ Angry Drunken Dwarves (runtime Python 3.11, baixado pelo PortMaster) aberto pelo menu do EmulationStation |
 | Som | ✅ saída direta na placa (sem dmix) |
+
+## Abrir e fechar ports sem o menu (portbench agente)
+
+O EmulationStation do AmberELEC (um fork antigo do do Batocera) tem a API HTTP em `127.0.0.1:1234`, mas incompleta:
+
+* `/launch`, `/reloadgames` e `/systems/ports/games` funcionam: o perfil abre pelo próprio ES, como o ROCKNIX e o
+  KNULLI (com `/reloadgames` e espera quando o port é novo);
+* `/runningGame` não existe (404);
+* `/emukill` responde 200, mas não fecha ports.
+
+O `profiles/amberelec/port.sh` (instalado em `/storage/.portbench/studio`) cuida do resto. O ES roda o port como
+`/usr/bin/bash <.sh> -Pports ...` (o comando do `es_systems.cfg`), e o `-P` marca o fim do nome, que pode ter espaços.
+`rodando` lê esse processo; `fechar` encerra a árvore dele (TERM, depois KILL), como o atalho de sair, e o ES volta
+sozinho. Testado com o love-teste (virgl, `GO-Super Gamepad` com `gamepad=true`).

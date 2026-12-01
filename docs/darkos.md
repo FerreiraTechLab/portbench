@@ -109,13 +109,18 @@ autoteste e do autorun, roda `systemctl start emulationstation` (`FRONTEND_START
 * Calibrar `BENCH_REF_1T`/`BENCH_REF_MT` e a curva da bateria no R36H.
 * Patch do virtio-snd para o `dmix` funcionar sem trocar o `asound.conf`.
 
-## Abrir e fechar ports sem o menu (portbench agente) — ainda não testado
+## Abrir e fechar ports sem o menu (portbench agente)
 
 * O ES-fcamod não tem API. Ele abre um port com o comando do `es_systems.cfg`,
-  `sudo perfmax %GOVERNOR% %ROM%; nice -n -19 %ROM%; sudo perfnorm`, como `ark`, e larga a tela (KMSDRM) até o
-  port sair. Com o ES ligado, outro programa não pega a tela.
-* `profiles/darkos/port.sh` (instalado em `/opt/studio`): `abrir` roda esse mesmo comando como `ark` (com o governor
-  `performance`) e, se o ES estiver ligado, para o ES antes e o liga de novo no fim; `rodando` acha o `bash` de um
-  `.sh` em `/roms/ports` (aberto pelo ES ou pelo agente); `fechar` encerra o port e os filhos (TERM, depois KILL).
+  `sudo perfmax %GOVERNOR% %ROM%; nice -n -19 %ROM%; sudo perfnorm`, como `ark` (o processo aparece como
+  `sh -c -- sudo perfmax ...`), e larga a tela (KMSDRM) até o port sair. Com o ES ligado, outro programa não pega a tela.
+* `profiles/darkos/port.sh` (instalado em `/opt/studio`):
+  * `abrir` roda esse mesmo comando como `ark` (com o governor `performance`) e, se o ES estiver ligado, para o ES
+    antes e o liga de novo no fim. O código de saída fica em `/run/portbench/port-exit`;
+  * `rodando` acha o lançador (o `sh -c` do ES ou o `bash -c` do `abrir`, os dois começam com `sudo perfmax`) e lê o
+    `.sh` da linha de comando dele. O lançador fica vivo até o port sair, mesmo que o `.sh` dê `exec` no jogo, o que o
+    `bash <.sh>` não garante;
+  * `fechar` encerra os filhos do lançador (TERM, depois KILL) e deixa o lançador, que roda o `perfnorm` e religa o ES.
+* Testado com um port mínimo aberto pelo agente e pelo menu do ES; nos dois casos o menu volta.
 * O `perfmax`/`perfnorm` apagam e restauram o `/home/ark/.asoundrc` a cada jogo no RK3326. Na VM isso não roda: o
   device tree da máquina virt não diz `rk3326`, e a saída de áudio direta do portbench fica.

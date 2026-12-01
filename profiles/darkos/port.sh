@@ -13,9 +13,24 @@ set -uo pipefail
 R=/run/portbench
 PORTS=/roms/ports
 
-# o port rodando: o bash do .sh em /roms/ports (o shebang dos ports), seja aberto pelo ES ou por aqui
+# Quem abriu o port fica vivo até ele sair, mesmo que o .sh dê exec no jogo: é o "sh -c" do ES
+# ("sudo perfmax ...; nice -n -19 <ROM>; sudo perfnorm") ou o "bash -c" do abrir abaixo (mesmo comando, com o
+# .sh no último argumento). Os dois começam com "sudo perfmax" (o do ES vem como "sh -c -- sudo perfmax ...").
+lancador() {
+  ps -eo pid=,args= | awk '$2 ~ /(^|\/)(ba)?sh$/ && $3 == "-c" { i = ($4 == "--") ? 5 : 4
+    if ($i == "sudo" && $(i + 1) == "perfmax") { print $1; exit } }'
+}
+
+# o .sh que o lançador abriu (lido do /proc: o nome pode ter espaços)
 rodando() {
-  ps -eo args= | sed -n "s#^\(/usr\)\{0,1\}/bin/bash \($PORTS/[^ ]*\.sh\).*#\2#p" | head -n 1
+  local L; L=$(lancador); [ -n "$L" ] || return 0
+  local -a A; mapfile -d '' -t A < "/proc/$L/cmdline" 2>/dev/null || return 0
+  if [ "${#A[@]}" -ge 5 ] && [ "${A[3]}" = port ]; then
+    echo "${A[4]}"                                     # aberto pelo agente
+  else                                                 # aberto pelo ES: o caminho vem escapado (\ ou aspas)
+    local C=${A[2]:-}; [ "$C" = -- ] && C=${A[3]:-}
+    sed -n 's/.*nice -n -19 \(.*\); *sudo perfnorm.*/\1/p' <<<"$C" | sed 's/\\\(.\)/\1/g; s/^"\(.*\)"$/\1/'
+  fi
 }
 
 case "${1:-}" in
@@ -43,13 +58,17 @@ case "${1:-}" in
     ;;
 
   fechar)
-    # como o atalho de sair: encerra o port e o que ele abriu (filhos primeiro), TERM e depois KILL
-    P=$(ps -eo pid=,args= | awk -v d="$PORTS/" '$2 ~ /\/bash$/ && index($3, d) == 1 && $3 ~ /\.sh$/ {print $1; exit}')
-    [ -n "$P" ] || exit 0
+    # como o atalho de sair: encerra o port e o que ele abriu (filhos primeiro), TERM e depois KILL. O lançador
+    # fica: ele roda o perfnorm e, se o agente parou o ES, liga o ES de novo.
+    L=$(lancador); [ -n "$L" ] || exit 0
+    # aberto pelo ES: o código em port-exit é de um abrir antigo do agente e não vale para este
+    tr '\0' '\n' < "/proc/$L/cmdline" | sed -n 4p | grep -x port >/dev/null || rm -f "$R/port-exit"
     tree() { local c; for c in $(pgrep -P "$1"); do tree "$c"; done; echo "$1"; }
-    PIDS=$(tree "$P")
+    PIDS=; for c in $(pgrep -P "$L"); do PIDS="$PIDS $(tree "$c")"; done
+    [ -n "$PIDS" ] || exit 0
+    vivo() { local p; for p in $PIDS; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
     kill -TERM $PIDS 2>/dev/null
-    for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$P" 2>/dev/null || exit 0; sleep 0.5; done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do vivo || exit 0; sleep 0.5; done
     kill -KILL $PIDS 2>/dev/null
     ;;
 

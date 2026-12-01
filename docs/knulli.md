@@ -146,8 +146,16 @@ controle (o ES passa `Deeplay-keys` com 16 botões, 1 direcional e 4 eixos aos e
 RetroArch (`vice_x64`) com imagem, controle e som (PipeWire no virtio-snd, tocando), e a instalação do PortMaster.
 Ainda não testado: um port pelo PortMaster.
 
-## Abrir e fechar ports sem o menu (portbench agente) — ainda não testado
+## Abrir e fechar ports sem o menu (portbench agente)
 
 O EmulationStation do KNULLI tem a API HTTP do Batocera em `127.0.0.1:1234` (o `install.sh` do love-teste já usa
-`/reloadgames`). O perfil usa `/reloadgames` e depois `/launch` (o próprio ES abre o port), `/runningGame` para saber
-o que roda e `/emukill` para fechar, a mesma configuração do ROCKNIX com os caminhos de `/userdata`.
+`/reloadgames`), e é o único dos três CFWs com essa API em que ela está inteira. O perfil usa:
+
+* `/launch` para abrir (o próprio ES abre o port, pelo `emulatorlauncher`, como no menu). Se o ES ainda não lista o
+  port (recém-instalado), antes vem `/reloadgames` e a espera até ele aparecer em `/systems/ports/games`: o
+  recarregar é assíncrono, e um `/launch` antes disso não abre nada;
+* `/runningGame` para saber o que roda;
+* `/emukill` para fechar (chama o `knulli-es-swissknife --emukill`).
+
+Testado com um port mínimo, inclusive com espaço no nome. O love-teste abre, mas sai logo nesta VM porque o PortMaster
+não estava instalado (falta o `control.txt`).
