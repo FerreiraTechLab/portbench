@@ -12,6 +12,10 @@
 #   CUTOFF=1       1 = desliga a VM na hora ao chegar a 0% (bateria morta)
 #   CURVE="..."    tensões em mV de 100% a 0%, em passos iguais
 # Pedido pontual: /run/portbench/battery.set com a nova carga em % (é consumido)
+#
+# battery.sh --once: uma volta só, sem gastar carga: põe no test_power a carga e a tensão do estado salvo e sai.
+# Para o init da VM rodar antes dos serviços do CFW: quem lê a bateria cedo (o batteryplus do KNULLI) não vê os
+# valores padrão do test_power (3300 = "4%").
 
 P=/sys/module/test_power/parameters
 S=$(cd "$(dirname "$0")" && pwd)
@@ -19,6 +23,7 @@ STATE=$S/battery.state
 CONF=$S/battery.conf
 SET=/run/portbench/battery.set
 TICK=5
+ONCE=0; [ "${1:-}" = --once ] && ONCE=1
 
 [ -d "$P" ] || { echo "[studio] bateria: kernel sem test_power" >/dev/ttyAMA0; exit 0; }
 mkdir -p /run/portbench
@@ -55,10 +60,10 @@ while :; do
 	fi
 
 	if [ "$CHARGER" = 1 ]; then
-		cap=$(( cap + $(per_tick "$CHARGE") )); [ "$cap" -gt 100000 ] && cap=100000
+		[ "$ONCE" = 1 ] || cap=$(( cap + $(per_tick "$CHARGE") )); [ "$cap" -gt 100000 ] && cap=100000
 		status=charging; [ "$cap" -ge 100000 ] && status=full
 	else
-		cap=$(( cap - $(per_tick "$DRAIN") )); [ "$cap" -lt 0 ] && cap=0
+		[ "$ONCE" = 1 ] || cap=$(( cap - $(per_tick "$DRAIN") )); [ "$cap" -lt 0 ] && cap=0
 		status=discharging
 	fi
 
@@ -69,6 +74,7 @@ while :; do
 	echo $(( (cap + 500) / 1000 )) >"$P/battery_capacity"
 	echo $(( $(voltage_mv "$cap") * 1000 )) >"$P/battery_voltage"   # voltage_now em µV, como no aparelho
 	echo "$cap" >"$STATE"
+	[ "$ONCE" = 1 ] && exit 0
 
 	if [ "$status" != "$last_status" ]; then
 		echo "[studio] bateria: $(( cap / 1000 ))% $status" >/dev/ttyAMA0

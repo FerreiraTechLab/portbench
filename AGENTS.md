@@ -70,10 +70,9 @@ O padrão é 150 ms por botão e 300 ms entre passos. Para ver um botão "aceso"
 
 ### Coisas que enganam
 
-- **Duas VMs com o mesmo nome** (ex.: `knulli` no pendrive PORTBENCH e no PC): o agente e a CLI pegam a da primeira
-  pasta da lista (`./portbench bibliotecas`; o pendrive vem antes). Para usar a outra, fixe a pasta:
-  `PORTBENCH_DATA=~/.local/share/portbench ./portbench agente ligar knulli` (vale para todos os comandos seguintes).
-
+- **Duas VMs com o mesmo nome** (ex.: `knulli` no pendrive PORTBENCH e no PC): chame-as por `knulli@cartucho` e
+  `knulli@pc` (ou `knulli@<pasta das VMs>`), como o `estado` as mostra. Só `knulli` responde com erro e as opções.
+  Elas não ligam ao mesmo tempo (dividem o socket e a porta SSH).
 - **Nomes dos botões = etiquetas do aparelho** (o `a` é o botão com a etiqueta A). Nos ports, o CFW pode entregar **por
   posição**: no KNULLI, o A chega ao jogo como SDL `b`, igual ao aparelho de verdade. Não é defeito. O `love-teste`
   mostra os dois nomes. Veja `docs/knulli.md`.
@@ -85,8 +84,8 @@ O padrão é 150 ms por botão e 300 ms entre passos. Para ver um botão "aceso"
   atual solta a tela que não está à vista (pode levar ~3 s depois de minimizar); uma interface antiga aberta ainda causa
   isso.
 - **Bateria virtual**: a 0% a VM desliga na hora (`desliga em 0%: sim`). `./portbench battery <vm>` mostra e muda
-  (`charger on`, `100`). No KNULLI, o número no canto da tela vem de um cálculo próprio do CFW e pode não bater com o da
-  bateria virtual.
+  (`charger on`, `100`). No KNULLI, o número da tela vem do `batteryplus` do CFW (pela tensão,
+  suavizado); a curva do perfil foi medida nele, então acompanha a bateria virtual com 1–3 pontos de diferença.
 - **O QEMU às vezes aborta com a tela por D-Bus** (`dbus_scanout_texture: Assertion 'tex_id' failed`, código 134):
   é do QEMU, intermitente. Ligue de novo.
 

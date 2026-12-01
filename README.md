@@ -67,6 +67,10 @@ pendrive/HD com o rótulo `PORTBENCH` (quando plugado) e as adicionadas neste PC
 onde criar; sem ela, vai para a padrão (`./portbench bibliotecas` mostra qual). Cada pasta tem o próprio
 `comum/`: o que faltar é copiado de outra pasta (~260 MB, uma vez), e uma VM no PC não depende do pendrive.
 
+Se duas pastas têm uma VM com o mesmo nome (ex.: a mesma VM copiada para o pendrive), chame cada uma por
+`<vm>@pc`, `<vm>@cartucho` ou `<vm>@<pasta>` em qualquer comando (`./portbench run muos@cartucho`); `./portbench vms`
+mostra assim. Só o nome, nesse caso, dá erro com as opções. As duas não ficam ligadas ao mesmo tempo.
+
 ```bash
 sudo mkfs.ext4 -L PORTBENCH /dev/sdX   # ext4 (FAT/exFAT não guardam links nem permissões); o rótulo é o que conta
 sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reserva para o root
@@ -108,6 +112,15 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 * `create` também aceita `--ram <MB>` (padrão: a do aparelho, 1 GB) e `--sd2 <tamanho>` (2º cartão SD, nos CFWs que o
   montam na VM: hoje o muOS, em exFAT). Para uma VM que já existe: `./portbench sd2 <vm> 8G`.
 * `run` aceita `--serial` (sem janela), `--display dbus` (tela para a interface), `--no-audio` e `--no-ssh`.
+* **Atualizar uma VM** depois de mudanças no repositório: `./portbench provision <vm>` (pede o sudo, com a VM
+  desligada) refaz os arquivos do portbench no disco dela, sem mexer nos jogos nem no CFW. Ele grava a versão em
+  `<pasta da VM>/provision.id` (`lib/provision-id.sh`), e a interface avisa no topo quando o repositório mudou depois
+  ("Atualizar a VM"); a mesma ação fica no menu ⋮ da VM.
+* **Tamanho da tela**: a VM sobe com a resolução do aparelho (`RES` do perfil, 640x480 nos perfis de hoje).
+  `./portbench resolucao <vm> 1280x720` muda a dela a partir do próximo boot (grava no `vm.conf`; `perfil` volta à do
+  aparelho), e `run --res 1280x720` muda só aquela vez. Na interface: "Tamanho da tela", com a VM desligada. Serve para
+  ver um port em outro aparelho da mesma família; o CFW continua achando que é o aparelho do perfil, e nem todo CFW
+  se adapta (o KNULLI se redesenha em 1280x720).
 * SSH com a VM ligada: `./portbench ssh muos` (shell) ou `./portbench ssh muos 'comando'`. Para copiar
   arquivos: `scp -i <pasta das VMs>/comum/ssh/id_portbench -P <porta> arquivo root@127.0.0.1:/mnt/mmc/`.
   A chave é da bancada (`comum/ssh/`); as suas de `~/.ssh` não são usadas.

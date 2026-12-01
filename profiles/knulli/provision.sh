@@ -48,6 +48,15 @@ exit 0
 EOF
   chmod 0755 "$MNT/.portbench/root/etc/init.d/S30portbench"
 
+  # 2b. bateria: o batteryplus do KNULLI (S21, modo voltage) calcula a carga pela tensão, guarda o número visível e
+  #     a média da tensão ao desligar (batteryplus-restore.state), os restaura no boot seguinte e, descarregando,
+  #     nunca deixa o número subir. O rcS roda os serviços em paralelo: o battery.sh do launch.sh (S30) chegava
+  #     depois, o batteryplus lia o padrão do test_power (3300), mostrava ~4% e ficava preso nisso. O init da VM
+  #     (lib/knulli-init.sh) agora roda "battery.sh --once" antes do rcS.
+  rm -f "$MNT/.portbench/root/etc/init.d/S20portbench-battery"
+  # o número que um boot antigo (com a bateria virtual atrasada) deixou salvo; o próximo boot calcula de novo
+  rm -f "$MNT/system/configs/batteryplus/batteryplus-restore.state"
+
   # 3. o controle do H700 (Deeplay-keys), com os índices do es_input.cfg do KNULLI, para o studio-pad
   mkdir -p "$MNT${STUDIO_HOST}"
   printf '%s\n' "$PAD_MAPPING" > "$MNT${STUDIO_HOST}/gamecontrollerdb.txt"

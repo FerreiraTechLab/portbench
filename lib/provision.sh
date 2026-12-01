@@ -77,6 +77,9 @@ CUTOFF=${BATTERY_CUTOFF:-1}
 CURVE="${BATTERY_CURVE:-4200 3300}"
 EOF
 fi
+# a curva é do perfil, não uma escolha sua: segue o perfil mesmo numa configuração antiga
+sed -i '/^CURVE=/d' "$S/battery.conf"
+echo "CURVE=\"${BATTERY_CURVE:-4200 3300}\"" >> "$S/battery.conf"
 [ -e "$S/keymap.conf" ] || install -m 0644 "$ROOT/guest/keymap.conf" "$S/"   # mantém suas edições
 rm -rf "$S/examples"; cp -r --no-preserve=ownership "$ROOT/examples" "$S/"   # ports de exemplo
 cat > "$S/profile.env" <<EOF
@@ -191,6 +194,8 @@ fi
 
 pb_stage "Gravando tudo no disco"
 sync
+# versão do que foi instalado (lib/provision-id.sh): a interface avisa quando o repositório mudou depois
+"$ROOT/lib/provision-id.sh" "$PROFILE" > "$VDIR/provision.id" || rm -f "$VDIR/provision.id"
 # exFAT/NTFS não têm dono por arquivo: lá o chown falha, e tudo bem
-[ -n "${SUDO_USER:-}" ] && { chown "$SUDO_USER:" "$DISK" "$VDIR" 2>/dev/null || true; }
+[ -n "${SUDO_USER:-}" ] && { chown "$SUDO_USER:" "$DISK" "$VDIR" "$VDIR/provision.id" 2>/dev/null || true; }
 echo "OK: $DISK pronto. Ligue com: portbench run $VM"

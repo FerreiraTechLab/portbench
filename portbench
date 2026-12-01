@@ -13,13 +13,15 @@
 #                                             com perfil: só a parte extra dele (OVERLAY_EXTRA), ex.: rocknix
 #   portbench profiles                        lista os perfis (CFW + aparelho)
 #   portbench vms                             lista as VMs da pasta
+#   <vm> é o nome da VM; se outra pasta das VMs tem uma VM com o mesmo nome: <vm>@pc, <vm>@cartucho ou <vm>@<pasta>
 #   portbench create <vm> <perfil> <imagem> [--pasta P] [--copiar|--no-lugar] [--tamanho 32G] [--ram MB] [--sd2 8G]
 #                                             cria a VM <P>/<vm>/ (padrão: a pasta padrão) a partir da imagem oficial
 #                                             (.img, .img.gz ou .img.xz; compactada é descompactada na pasta da VM;
 #                                             .img de fora: --copiar para a pasta da VM ou --no-lugar)
 #   portbench provision <vm> [tamanho]        refaz/atualiza os arquivos do portbench no disco da VM
 #   portbench migrar                          converte o formato antigo (<dados>/build) em pastas de VM
-#   portbench run <vm> [--serial|--display gtk|dbus] [--no-audio|--audio B] [--no-ssh] [--cpus N] [--ram MB] [--cpu-limit P]
+#   portbench resolucao <vm> [LxA|perfil]     tamanho da tela da VM (no próximo boot); perfil = o do aparelho
+#   portbench run <vm> [--serial|--display gtk|dbus] [--no-audio|--audio B] [--no-ssh] [--cpus N] [--ram MB] [--res LxA] [--cpu-limit P]
 #                                             [--frontend native]: abre a interface do próprio CFW
 #                                             [--debug-shell]: shell de root em <vm>/vm.dbg, sem rede
 #                                             --cpu-limit: % de um núcleo do PC para a VM inteira (0 = sem limite)
@@ -142,15 +144,58 @@ load_profile() {
   return 0
 }
 
+# resolução LxA: de 160x120 a 3840x2160
+valid_res() {
+  [[ "$1" =~ ^([0-9]{3,4})x([0-9]{3,4})$ ]] || return 1
+  local w=${BASH_REMATCH[1]} h=${BASH_REMATCH[2]}
+  [ "$w" -ge 160 ] && [ "$w" -le 3840 ] && [ "$h" -ge 120 ] && [ "$h" -le 2160 ]
+}
+
 valid_vm_name() {
   [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || die "nome de VM inválido: '$1' (minúsculas, números e -, até 32)"
   case "$1" in comum|build|imagens) die "'$1' é reservado; escolha outro nome" ;; esac
 }
 
-# pasta da VM <nome>, procurando em todas as pastas conhecidas
+# Duas pastas podem ter uma VM com o mesmo nome (ex.: knulli no pendrive e no PC). Então uma VM é chamada por
+#   <nome>               se só uma pasta tem uma VM com esse nome;
+#   <nome>@pc            a da pasta do PC (~/.local/share/portbench);
+#   <nome>@cartucho      a do pendrive/HD com rótulo PORTBENCH;
+#   <nome>@<pasta>       a de uma pasta das VMs qualquer.
+# lib_of <qualificador>: a pasta das VMs que ele indica
+lib_of() {
+  case "$1" in
+    pc) realpath -m "$PCLIB" ;;
+    cartucho) [ -n "$CART" ] && realpath -m "$CART" ;;
+    *) realpath -m "$1" ;;
+  esac
+}
+# pastas de todas as VMs com esse nome
+vm_dirs() { for l in "${LIBS[@]}"; do [ -f "$l/$1/vm.conf" ] && echo "$l/$1"; done; return 0; }
+# vm_ref <pasta da VM>: como chamá-la sem ambiguidade (o "id" do portbench json)
+vm_ref() {
+  local n l
+  n=$(basename "$1"); l=$(dirname "$1")
+  [ "$(vm_dirs "$n" | wc -l)" -gt 1 ] || { echo "$n"; return 0; }
+  case "$(lib_source "$l")" in
+    pc) echo "$n@pc" ;; cartucho) echo "$n@cartucho" ;; *) echo "$n@$l" ;;
+  esac
+}
+# find_vm <ref>: pasta da VM. Saída 1: não existe; 2: o nome está em mais de uma pasta (as opções vão para a
+# saída de erro).
 find_vm() {
-  for l in "${LIBS[@]}"; do [ -f "$l/$1/vm.conf" ] && { echo "$l/$1"; return 0; }; done
-  return 1
+  local n=${1%%@*} l d
+  if [ "$n" != "$1" ]; then
+    l=$(lib_of "${1#*@}") || return 1
+    [ -n "$l" ] && [ -f "$l/$n/vm.conf" ] && { echo "$l/$n"; return 0; }
+    return 1
+  fi
+  d=$(vm_dirs "$n")
+  [ -n "$d" ] || return 1
+  if [ "$(wc -l <<<"$d")" -gt 1 ]; then
+    while IFS= read -r x; do echo "  $(vm_ref "$x")  ($x)"; done <<<"$d" >&2
+    return 2
+  fi
+  echo "$d"
 }
 
 # usa a pasta <lib>: comum/ e chave SSH dela
@@ -159,12 +204,17 @@ use_lib() { LIBDIR=$1; COMUM=$(comum_of "$1"); SSH_KEY="$COMUM/ssh/id_portbench"
 load_vm() {
   [ -n "${1:-}" ] || die "informe a VM (veja: portbench vms)"
   VM=$1
-  if ! VDIR=$(find_vm "$VM"); then
+  local rc=0
+  VDIR=$(find_vm "$VM") || rc=$?
+  [ "$rc" != 2 ] || die "há mais de uma VM '${VMREF:-$VM}' (acima); escolha uma, ex.: portbench <comando> ${VMREF:-$VM}@pc"
+  if [ "$rc" != 0 ]; then
     for l in "${LIBS[@]}"; do
-      [ -f "$l/build/$VM.qcow2" ] && die "a VM '$VM' está no formato antigo ($l/build); rode: portbench migrar"
+      [ -f "$l/build/${VM%%@*}.qcow2" ] && die "a VM '${VM%%@*}' está no formato antigo ($l/build); rode: portbench migrar"
     done
-    die "VM '$VM' não existe (veja: portbench vms; crie com: portbench create)"
+    die "VM '${VMREF:-$VM}' não existe (veja: portbench vms; crie com: portbench create)"
   fi
+  VM=$(basename "$VDIR")           # daqui em diante, o nome (pastas, sockets); VMREF para mostrar e para outros comandos
+  VMREF=$(vm_ref "$VDIR")
   use_lib "$(dirname "$VDIR")"
   local p
   p=$(sed -n 's/^PROFILE=//p' "$VDIR/vm.conf" | tr -d '"' | tail -n 1)
@@ -273,7 +323,7 @@ ensure_ssh_key() {
 QMP() { echo "$QMP_SOCK"; }
 # comando QMP no QEMU ligado (botão de energia, encerrar)
 qmp() {
-  [ -S "$(QMP)" ] || die "VM $VM não está ligada (sem $(QMP))"
+  [ -S "$(QMP)" ] || die "VM ${VMREF:-$VM} não está ligada (sem $(QMP))"
   python3 -I - "$(QMP)" "$1" <<'PY'
 import json, socket, sys
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw")
@@ -291,8 +341,18 @@ except (ConnectionResetError, BrokenPipeError, json.JSONDecodeError):
 PY
 }
 
-# true quando o QEMU desta VM já saiu
-vm_off() { ! pgrep -f -- "-qmp unix:$(QMP)" >/dev/null; }
+# O socket QMP leva só o nome ($RUNDIR/<nome>.qmp): duas VMs com o mesmo nome (em pastas diferentes) não ligam ao
+# mesmo tempo. Qual das duas está ligada sai do disco na linha de comando do QEMU.
+qemu_pids() { pgrep -f -- "-qmp unix:$(QMP)" || true; }
+qemu_disk_is() { tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null | grep -F -- "file=$2," >/dev/null; }
+# true quando o QEMU desta VM já saiu (ou nunca ligou)
+vm_off() {
+  local p
+  for p in $(qemu_pids); do qemu_disk_is "$p" "$VDIR/disco.qcow2" && return 1; done
+  return 0
+}
+# a outra VM com o mesmo nome está ligada (ocupa o socket)
+twin_on() { [ -n "$(qemu_pids)" ] && vm_off; }
 
 # Manda o HALT_CMD do perfil pela rede, sem checar a chave da VM: só aqui, porque mandar um poweroff não
 # expõe segredo nenhum (na autenticação por chave, a privada não sai do PC) e a chave da VM pode ter sido
@@ -304,14 +364,14 @@ halt_ssh() {
 }
 
 need_disk() {
-  [ -f "$DISK" ] || die "a VM $VM não tem disco ($DISK); rode: portbench provision $VM"
+  [ -f "$DISK" ] || die "a VM $VM não tem disco ($DISK); rode: portbench provision $VMREF"
   # o disco é copy-on-write sobre a imagem original: sem ela, nada liga
   local b
   b=$(qemu-img info -U --output=json "$DISK" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("backing-filename",""))')
   [ -z "$b" ] && return 0
   case "$b" in /*) ;; *) b="$(dirname "$DISK")/$b" ;; esac
-  [ -f "$b" ] || die "o disco de $VM depende de $b, que não existe.
-  Ponha a imagem de volta (ou ajuste IMAGE em $VDIR/vm.conf) e rode: portbench provision $VM"
+  [ -f "$b" ] || die "o disco de ${VMREF:-$VM} depende de $b, que não existe.
+  Ponha a imagem de volta (ou ajuste IMAGE em $VDIR/vm.conf) e rode: portbench provision $VMREF"
 }
 
 # grava o IMAGE do vm.conf e roda o provisionamento (como root)
@@ -319,7 +379,7 @@ provision_vm() {
   local img size=${1:-$DEFAULT_SIZE}
   img=$(vm_image)
   sync_comum overlay ${OVERLAY_EXTRA:+"overlay/${OVERLAY_EXTRA%%:*}"}
-  [ -n "$img" ] && [ -f "$img" ] || die "a imagem da VM $VM não existe: ${img:-(IMAGE vazio em $VDIR/vm.conf)}"
+  [ -n "$img" ] && [ -f "$img" ] || die "a imagem da VM ${VMREF:-$VM} não existe: ${img:-(IMAGE vazio em $VDIR/vm.conf)}"
   ensure_ssh_key
   pb_stage "Pedindo permissão de administrador (sudo) para mexer no disco da VM"
   pb_sudo
@@ -455,8 +515,9 @@ case "$cmd" in
         p=$(basename "$(dirname "$c")")
         # shellcheck source=/dev/null
         ( . "$c"; [ -f "$(dirname "$c")/local.conf" ] && . "$(dirname "$c")/local.conf"
-          printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$NAME" "${SSH_HOST_PORT:-}" "${FRONTEND_START:-}" \
-            "${BATTERY_DRAIN:-}" "$(x=${OVERLAY_EXTRA:-}; echo "${x%%:*}")" "${PORTMASTER_DIR:-}" "${SD2_FS:-}" "$RAM" )
+          printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$NAME" "${SSH_HOST_PORT:-}" "${FRONTEND_START:-}" \
+            "${BATTERY_DRAIN:-}" "$(x=${OVERLAY_EXTRA:-}; echo "${x%%:*}")" "${PORTMASTER_DIR:-}" "${SD2_FS:-}" "$RAM" "${RES:-}" \
+            "$("$ROOT/lib/provision-id.sh" "$p" 2>/dev/null)" )
       done
       for l in "${LIBS[@]}"; do
         for v in "$l"/*/vm.conf; do
@@ -467,8 +528,9 @@ case "$cmd" in
             [ -f "$ROOT/profiles/$p/profile.conf" ] && . "$ROOT/profiles/$p/profile.conf"
             # shellcheck source=/dev/null
             . "$v"
-            printf 'V\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" "$l" "${SSH_HOST_PORT:-}" \
-              "${RAM:-}" "$([ -f "$VDIR/sd2.qcow2" ] && echo 1)" )
+            printf 'V\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" "$l" "${SSH_HOST_PORT:-}" \
+              "${RAM:-}" "$([ -f "$VDIR/sd2.qcow2" ] && echo 1)" "$(vm_ref "$VDIR")" "${RES:-}" \
+              "$(cat "$VDIR/provision.id" 2>/dev/null)" )
         done
       done
     } | python3 -I "$ROOT/lib/status.py" "$RUNDIR"
@@ -508,7 +570,11 @@ case "$cmd" in
         found=1
         n=$(basename "$(dirname "$v")")
         p=$(sed -n 's/^PROFILE=//p' "$v" | tr -d '"' | tail -n 1)
-        st=desligada; pgrep -f -- "-qmp unix:$RUNDIR/$n.qmp" >/dev/null && st=ligada
+        st=desligada
+        for pid in $(pgrep -f -- "-qmp unix:$RUNDIR/$n.qmp" || true); do
+          qemu_disk_is "$pid" "$(dirname "$v")/disco.qcow2" && st=ligada
+        done
+        n=$(vm_ref "$(dirname "$v")")
         [ -f "$(dirname "$v")/disco.qcow2" ] || st="sem disco"
         port=$(sed -n 's/^SSH_HOST_PORT=\([0-9]*\).*/\1/p' "$v" | tail -n 1)
         [ -n "$port" ] || port="$( . "$ROOT/profiles/$p/profile.conf" 2>/dev/null; echo "${SSH_HOST_PORT:--}")*"
@@ -545,8 +611,8 @@ case "$cmd" in
       [ -n "${SD2_FS:-}" ] || die "o perfil $PROFILE não monta um 2º SD na VM (sem SD2_FS)"
       [[ "$SD2" =~ ^[0-9]+[MG]$ ]] || die "--sd2 com unidade, ex.: 8G"
     fi
-    other=$(find_vm "$VM" || true)
-    [ -z "$other" ] || die "já existe uma VM $VM ($other)"
+    other=$(vm_dirs "$VM" | head -n 1)
+    [ -z "$other" ] || die "já existe uma VM ${VMREF:-$VM} ($other)"
     TARGET=$(realpath -m "$TARGET")
     mkdir -p "$TARGET" 2>/dev/null && [ -w "$TARGET" ] || die "não consigo gravar em $TARGET"
     case "$(fs_type "$TARGET")" in
@@ -617,6 +683,7 @@ case "$cmd" in
 
   provision)
     load_vm "${1:-}"
+    vm_off || die "desligue a VM ${VMREF:-$VM} antes (o provision mexe no disco dela)"
     # antes do sudo: sem o overlay comum, o provision quebraria no meio e deixaria o disco com dono root
     miss=$(overlay_missing)
     [ -z "$miss" ] || die "falta compilar $miss; compile e rode o provision de novo"
@@ -681,6 +748,7 @@ case "$cmd" in
         --no-ssh) NET="user,id=n0" ;;
         --cpus) CPUS=${2:?--cpus N}; shift ;;
         --ram) RAM=${2:?--ram MB}; shift ;;
+        --res) RES=${2:?--res LxA, ex.: 1280x720}; shift ;;
         --cpu-limit) CPU_LIMIT=${2:?--cpu-limit P}; shift ;;
         --frontend) FRONTEND=${2:?--frontend studio|native}; shift ;;
         --debug-shell) DEBUG_SHELL=1 ;;
@@ -688,8 +756,13 @@ case "$cmd" in
       esac
       shift
     done
-    vm_off || die "a VM $VM já está ligada"
+    vm_off || die "a VM $VMREF já está ligada"
+    if twin_on; then
+      other=$(vm_dirs "$VM" | while IFS= read -r d; do [ "$d" = "$VDIR" ] || vm_ref "$d"; done | head -n 1)
+      die "a outra VM '$VM' ($other) está ligada; duas VMs com o mesmo nome não ligam juntas. Desligue-a antes"
+    fi
     [[ "$CPUS" =~ ^[1-8]$ ]] || die "--cpus deve ser de 1 a 8"
+    valid_res "$RES" || die "resolução inválida: $RES (LxA, ex.: 1280x720)"
     [[ "$RAM" =~ ^[0-9]+$ ]] && [ "$RAM" -ge 256 ] || die "--ram em MB, no mínimo 256"
     # Limite de CPU: cota do cgroup (systemd) sobre todo o QEMU. 100 = um núcleo do PC.
     # Com N vCPUs ocupadas, cada uma recebe cerca de LIMITE/N; com uma só, ela pode usar até o limite inteiro.
@@ -738,7 +811,7 @@ case "$cmd" in
     EXTRA=()
     if [ -n "${INITRD:-}" ]; then
       INITRD_FILE="$VDIR/$INITRD"
-      [ -f "$INITRD_FILE" ] || die "falta $INITRD_FILE; rode: portbench provision $VM"
+      [ -f "$INITRD_FILE" ] || die "falta $INITRD_FILE; rode: portbench provision $VMREF"
       EXTRA+=(-initrd "$INITRD_FILE")
     fi
     # identidade pelo device tree (o ROCKNIX reconhece o aparelho pelo model): o dtb da máquina virt,
@@ -784,7 +857,7 @@ case "$cmd" in
     mkdir -p "$RUNDIR"
     echo "portbench: $VM — $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
     echo "portbench: $CPUS vCPU ($CPU), ${RAM} MB, limite de CPU: ${CPU_LIMIT:-0}% (0 = sem limite)"
-    case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $VM)" ;; esac
+    case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $VMREF)" ;; esac
     QEMU=("${LIMIT[@]}" qemu-system-aarch64
       -name "portbench-$VM"
       -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
@@ -811,10 +884,29 @@ case "$cmd" in
     "${QEMU[@]}" || exit $?
     ;;
 
+  resolucao)
+    # tamanho da tela desta VM (RES no vm.conf, por cima do do perfil); vale a partir do próximo boot.
+    # O CFW pode não se adaptar a um tamanho que o aparelho não tem (ver docs/fidelidade.md).
+    load_vm "${1:-}"
+    prof_res=$( . "$PDIR/profile.conf"; [ -f "$PDIR/local.conf" ] && . "$PDIR/local.conf"; echo "$RES")
+    case "${2:-}" in
+      "") echo "$RES${RES:+ }(do aparelho/perfil: $prof_res)"; exit 0 ;;
+      perfil|padrao|aparelho) sed -i '/^RES=/d' "$VDIR/vm.conf"; new=$prof_res ;;
+      *) valid_res "$2" || die "resolução inválida: $2 (LxA, ex.: 1280x720; ou perfil)"
+         sed -i '/^RES=/d' "$VDIR/vm.conf"
+         printf 'RES=%s     # tamanho da tela (o perfil usa %s, o do aparelho)\n' "$2" "$prof_res" >> "$VDIR/vm.conf"
+         new=$2 ;;
+    esac
+    echo "portbench: tela de $VMREF: $new$([ "$new" = "$prof_res" ] && echo " (a do aparelho)")"
+    vm_off || echo "portbench: vale a partir do próximo boot (a VM está ligada)"
+    ;;
+
   ssh)
     load_vm "${1:-}"; shift
+    # a outra VM com o mesmo nome ligada usa a mesma porta: o ssh chegaria nela
+    ! twin_on || die "a VM $VMREF está desligada (a ligada é a outra VM '$VM')"
     [ -n "${SSH_HOST_PORT:-}" ] || die "o perfil $PROFILE não tem SSH (SSH_HOST_PORT)"
-    [ -f "$SSH_KEY" ] || die "sem chave em $COMUM/ssh; rode: portbench provision $VM"
+    [ -f "$SSH_KEY" ] || die "sem chave em $COMUM/ssh; rode: portbench provision $VMREF"
     exec ssh -i "$SSH_KEY" -p "$SSH_HOST_PORT" -o IdentitiesOnly=yes \
       -o UserKnownHostsFile="$KNOWN" -o StrictHostKeyChecking=accept-new \
       -o ConnectTimeout=5 root@127.0.0.1 "$@"
@@ -822,7 +914,7 @@ case "$cmd" in
 
   battery)
     load_vm "${1:-}"; shift
-    SSH=("$0" ssh "$VM")
+    SSH=("$0" ssh "$VMREF")
     ST=${STUDIO_GUEST:-/opt/studio}   # pasta do portbench dentro da VM (AmberELEC: /storage/.portbench/studio)
     conf() { "${SSH[@]}" "sed -i '/^$1=/d' $ST/battery.conf; echo '$1=$2' >> $ST/battery.conf"; }
     onoff() { case "$1" in on) echo 1 ;; off) echo 0 ;; *) die "use on ou off" ;; esac; }
@@ -833,8 +925,11 @@ case "$cmd" in
       charge) conf CHARGE "$(num "${2:-}")" ;;
       charger) conf CHARGER "$(onoff "${2:-}")" ;;
       cutoff) conf CUTOFF "$(onoff "${2:-}")" ;;
-      *) [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -le 100 ] || die "uso: portbench battery $VM [0-100|drain R|charge R|charger on|off|cutoff on|off]"
-         "${SSH[@]}" "mkdir -p /run/portbench; echo $1 > /run/portbench/battery.set" ;;
+      *) [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -le 100 ] || die "uso: portbench battery $VMREF [0-100|drain R|charge R|charger on|off|cutoff on|off]"
+         "${SSH[@]}" "mkdir -p /run/portbench; echo $1 > /run/portbench/battery.set"
+         # CFWs que suavizam a carga e não a deixam subir sem carregador (o batteryplus do KNULLI): o perfil diz como
+         # o CFW recalcula, depois que o battery.sh aplicar a carga nova
+         [ -z "${BATTERY_SET_AFTER:-}" ] || { sleep 6; "${SSH[@]}" "$BATTERY_SET_AFTER" >/dev/null 2>&1 || true; } ;;
     esac
     [ -z "${1:-}" ] || sleep 6   # um ciclo do battery.sh
     "${SSH[@]}" "B=/sys/class/power_supply/${BATTERY_NAME:-test_battery}; U=/sys/class/power_supply/${CHARGER_NAME:-test_usb}"'
@@ -847,7 +942,7 @@ case "$cmd" in
     load_vm "${1:-}"
     Z=${BENCH_7Z:-/mnt/mmc/MUOS/PortMaster/7zzs.aarch64}
     echo "7-Zip (MIPS) na VM, com 1 thread e com todos os núcleos dela; leva alguns minutos..."
-    OUT=$("$0" ssh "$VM" "N=\$(nproc); echo \$N; cut -d' ' -f1 /proc/loadavg; $Z b -mmt1 -md22 2>&1 | awk '/^Tot:/{print \$4}'; $Z b -mmt\$N -md22 2>&1 | awk '/^Tot:/{print \$4}'") || die "falhou (VM ligada? $Z existe?)"
+    OUT=$("$0" ssh "$VMREF" "N=\$(nproc); echo \$N; cut -d' ' -f1 /proc/loadavg; $Z b -mmt1 -md22 2>&1 | awk '/^Tot:/{print \$4}'; $Z b -mmt\$N -md22 2>&1 | awk '/^Tot:/{print \$4}'") || die "falhou (VM ligada? $Z existe?)"
     read -r CPUS LOAD ONE MANY <<<"$(echo $OUT)"
     [[ "$MANY" =~ ^[0-9]+$ ]] || die "não consegui ler o resultado do 7-Zip: $OUT"
     printf '%-12s %8s %8s\n' "" "1 thread" "$CPUS thr"
@@ -869,6 +964,7 @@ case "$cmd" in
 
   power)
     load_vm "${1:-}"
+    ! vm_off || die "a VM $VMREF está desligada"
     qmp system_powerdown && echo "botão de energia apertado"
     ;;
 
@@ -881,7 +977,7 @@ case "$cmd" in
     # Captura da tela (PNG) para testes e agentes: o que a VM mostra agora. Só com a tela por D-Bus (ligada pela
     # interface, ou run --display dbus): com o virgl, o screendump do QEMU não tem a imagem. Detalhes: lib/tela.py
     load_vm "${1:-}"; shift || true
-    ! vm_off || die "a VM $VM está desligada"
+    ! vm_off || die "a VM ${VMREF:-$VM} está desligada"
     OUT=${1:-tela-$VM-$(date +%Y%m%d-%H%M%S).png}; [ $# -gt 0 ] && shift
     python3 -I "$ROOT/lib/tela.py" "$RUNDIR/$VM.bus" "$OUT" "$@"
     ;;
@@ -891,17 +987,17 @@ case "$cmd" in
     # o QEMU recebe as teclas (QMP send-key) e o studio-pad, na VM, as transforma nos botões (keymap.conf).
     # Para testes automáticos e agentes que precisam jogar/navegar um port. Detalhes: lib/tecla.py
     load_vm "${1:-}"; shift || true
-    ! vm_off || die "a VM $VM está desligada"
-    [ $# -gt 0 ] || die "uso: portbench tecla $VM <passo>... (ex.: a, start, hotkey+start, a@1000, espera:2, pc:f1)"
+    ! vm_off || die "a VM ${VMREF:-$VM} está desligada"
+    [ $# -gt 0 ] || die "uso: portbench tecla $VMREF <passo>... (ex.: a, start, hotkey+start, a@1000, espera:2, pc:f1)"
     python3 -I "$ROOT/lib/tecla.py" "$(QMP)" "$ROOT/guest/keymap.conf" "$@"
     ;;
 
   stop)
     load_vm "${1:-}"
-    [ -S "$(QMP)" ] && ! vm_off || die "VM $VM não está ligada"
+    [ -S "$(QMP)" ] && ! vm_off || die "VM ${VMREF:-$VM} não está ligada"
     if [ "${2:-}" = --forcar ] || [ "${2:-}" = --forçar ]; then
       # VM travada (ex.: parada no initramfs, sem SSH nem botão): como tirar a bateria, na hora
-      echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: portbench fsck $VM"
+      echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: portbench fsck $VMREF"
       qmp quit || true
       for _ in $(seq 1 20); do vm_off && { echo "desligada"; exit 0; }; sleep 0.5; done
       die "o QEMU não saiu"
@@ -932,18 +1028,18 @@ case "$cmd" in
       fi
     fi
     vm_off && { echo "desligada"; exit 0; }
-    echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: portbench fsck $VM"
+    echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: portbench fsck $VMREF"
     qmp quit || true
     ;;
 
   mover)
     # muda a VM de pasta das VMs (ex.: do pendrive para o PC). Desligada; a original só sai depois da cópia conferida.
     load_vm "${1:-}"
-    [ -n "${2:-}" ] || die "uso: portbench mover $VM <pasta das VMs de destino> [--levar-imagem]"
+    [ -n "${2:-}" ] || die "uso: portbench mover $VMREF <pasta das VMs de destino> [--levar-imagem]"
     TAKE=0; [ "${3:-}" = --levar-imagem ] && TAKE=1
-    vm_off || die "desligue a VM $VM antes"
+    vm_off || die "desligue a VM ${VMREF:-$VM} antes"
     DEST=$(realpath -m "$2")
-    [ "$DEST" != "$LIBDIR" ] || die "a VM $VM já está em $DEST"
+    [ "$DEST" != "$LIBDIR" ] || die "a VM ${VMREF:-$VM} já está em $DEST"
     mkdir -p "$DEST" 2>/dev/null && [ -w "$DEST" ] || die "não consigo gravar em $DEST"
     case "$(fs_type "$DEST")" in
       msdos|vfat|fat) die "$DEST é FAT32: não guarda os arquivos de mais de 4 GB da VM. Use exFAT, NTFS ou ext4" ;;
@@ -1010,9 +1106,9 @@ case "$cmd" in
     # acrescenta um 2º SD a uma VM que já existe (o provision cria a partição e formata; pede o sudo)
     load_vm "${1:-}"
     [ -n "${SD2_FS:-}" ] || die "o perfil $PROFILE não monta um 2º SD na VM (sem SD2_FS)"
-    [ -n "${2:-}" ] && [[ "$2" =~ ^[0-9]+[MG]$ ]] || die "uso: portbench sd2 $VM <tamanho, ex.: 8G>"
-    [ ! -f "$VDIR/sd2.qcow2" ] || die "a VM $VM já tem um 2º SD ($VDIR/sd2.qcow2)"
-    vm_off || die "desligue a VM $VM antes"
+    [ -n "${2:-}" ] && [[ "$2" =~ ^[0-9]+[MG]$ ]] || die "uso: portbench sd2 ${VMREF:-$VM} <tamanho, ex.: 8G>"
+    [ ! -f "$VDIR/sd2.qcow2" ] || die "a VM ${VMREF:-$VM} já tem um 2º SD ($VDIR/sd2.qcow2)"
+    vm_off || die "desligue a VM ${VMREF:-$VM} antes"
     pb_stage "Criando o 2º cartão SD ($2)"
     qemu-img create -q -f qcow2 "$VDIR/sd2.qcow2" "$2"
     echo "portbench: 2º SD de $2 em $VDIR/sd2.qcow2 ($SD2_FS); formatando pelo provision"
@@ -1025,7 +1121,7 @@ case "$cmd" in
     # vai para a VM num tar pelo SSH, que preserva as permissões e não depende de curl/unzip no CFW.
     load_vm "${1:-}"
     [ -n "${PORTMASTER_DIR:-}" ] || die "o perfil $PROFILE já traz o PortMaster (não define PORTMASTER_DIR)"
-    ! vm_off || die "ligue a VM $VM antes (o PortMaster vai por SSH)"
+    ! vm_off || die "ligue a VM ${VMREF:-$VM} antes (o PortMaster vai por SSH)"
     URL=${PORTMASTER_URL:-https://github.com/PortsMaster/PortMaster-GUI/releases/latest/download/PortMaster.zip}
     W="$CACHE/portmaster-$VM"
     rm -rf "$W"; mkdir -p "$W"
@@ -1040,38 +1136,38 @@ case "$cmd" in
     # (KNULLI: o PortMaster mora em /userdata/system/.local/share e o script em /userdata/roms/ports)
     SD=${PORTMASTER_SCRIPT_DIR:-$PORTMASTER_DIR}
     pb_stage "Copiando para a VM ($PORTMASTER_DIR)"
-    tar -C "$W/x" --owner=0 --group=0 -cf - PortMaster | "$0" ssh "$VM" "mkdir -p '$PORTMASTER_DIR' && rm -rf '$PORTMASTER_DIR/PortMaster' && tar -xf - -C '$PORTMASTER_DIR' && sync" \
+    tar -C "$W/x" --owner=0 --group=0 -cf - PortMaster | "$0" ssh "$VMREF" "mkdir -p '$PORTMASTER_DIR' && rm -rf '$PORTMASTER_DIR/PortMaster' && tar -xf - -C '$PORTMASTER_DIR' && sync" \
       || die "não consegui copiar para a VM (SSH no ar?)"
-    tar -C "$W/x" --owner=0 --group=0 -cf - PortMaster.sh | "$0" ssh "$VM" "mkdir -p '$SD' && tar -xf - -C '$SD' && sync" \
+    tar -C "$W/x" --owner=0 --group=0 -cf - PortMaster.sh | "$0" ssh "$VMREF" "mkdir -p '$SD' && tar -xf - -C '$SD' && sync" \
       || die "não consegui copiar o PortMaster.sh para a VM"
     # portbench antigo instalava a pasta junto do script; se ela ficou lá, sai (o PortMaster acharia a errada)
     if [ "$SD" != "$PORTMASTER_DIR" ]; then
-      "$0" ssh "$VM" "[ -f '$SD/PortMaster/control.txt' ] && rm -rf '$SD/PortMaster' && echo 'portbench: removida a cópia antiga em $SD/PortMaster'; true"
+      "$0" ssh "$VMREF" "[ -f '$SD/PortMaster/control.txt' ] && rm -rf '$SD/PortMaster' && echo 'portbench: removida a cópia antiga em $SD/PortMaster'; true"
     fi
     echo "portbench: PortMaster instalado em $PORTMASTER_DIR/PortMaster (e $SD/PortMaster.sh)"
     if [ -n "${PORTMASTER_AFTER:-}" ]; then
       pb_stage "Reiniciando o menu do CFW para o PortMaster aparecer"
-      "$0" ssh "$VM" "$PORTMASTER_AFTER" || echo "portbench: aviso: o menu não reiniciou; reinicie a VM para o PortMaster aparecer"
+      "$0" ssh "$VMREF" "$PORTMASTER_AFTER" || echo "portbench: aviso: o menu não reiniciou; reinicie a VM para o PortMaster aparecer"
     fi
     ;;
 
   fsck)
     # depois de uma queda (pendrive desconectado, VM desligada à força): checa e conserta o disco por dentro
     load_vm "${1:-}"; need_disk
-    vm_off || die "desligue a VM $VM antes (portbench stop $VM)"
+    vm_off || die "desligue a VM $VM antes (portbench stop $VMREF)"
     echo "portbench: checando os sistemas de arquivos de $VM ($DISK)"
     exec sudo "$ROOT/lib/fsck.sh" "$DISK"
     ;;
 
   snapshot)
     load_vm "${1:-}"; need_disk
-    [ -n "${2:-}" ] || die "uso: portbench snapshot $VM <nome>"
+    [ -n "${2:-}" ] || die "uso: portbench snapshot $VMREF <nome>"
     qemu-img snapshot -c "$2" "$DISK" && echo "estado '$2' guardado"
     ;;
 
   restore)
     load_vm "${1:-}"; need_disk
-    [ -n "${2:-}" ] || die "uso: portbench restore $VM <nome>"
+    [ -n "${2:-}" ] || die "uso: portbench restore $VMREF <nome>"
     qemu-img snapshot -a "$2" "$DISK" && echo "disco voltou para '$2'"
     ;;
 

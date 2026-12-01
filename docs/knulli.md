@@ -139,6 +139,23 @@ nome, e o carregador é `axp2202-usb`. Com o carregador ligado, o `charger` do `
 carregamento e espera o botão de energia ("Press Power Button to Boot"). A bateria virtual começa desligada do
 carregador, então o boot segue direto.
 
+O número na tela vem do `batteryplus` (`S21batteryplus-daemon`, modo `voltage`), que calcula a carga pela tensão e a
+grava em `/tmp/battery.percent`. Três coisas dele explicam o "travado em 4%" das primeiras versões:
+
+* **guarda estado entre boots**: ao desligar, grava o número visível e a média da tensão em
+  `/userdata/system/configs/batteryplus/batteryplus-restore.state`, e o restaura no boot seguinte, acima da tensão lida;
+* **descarregando, o número nunca sobe** (só desce, e devagar: é suavizado);
+* **o `rcS` roda os serviços em paralelo** (menos S00–S12): o `S21` lia a bateria antes do `battery.sh` do `launch.sh`
+  (`S30portbench`), via a tensão padrão do `test_power` (3300, "4%") e guardava esse número para sempre.
+
+Correções: o init da VM (`lib/knulli-init.sh`) roda `battery.sh --once` antes do `rcS`, para a carga e a tensão salvas já
+estarem no `test_power`; o `provision` apaga o estado salvo velho. A curva de tensão do perfil foi medida no próprio
+`batteryplus` (com o mapa padrão, cheia em 4000 mV e vazia em 3250 mV), e a tela acompanha a bateria virtual (95%→96%,
+70%→67%, 45%→45%, 20%→20%). Como o número não sobe sem carregador, `portbench battery knulli <carga>` recomeça o
+`batteryplus` do zero depois de mudar a carga (`BATTERY_SET_AFTER` no perfil).
+
+Com 0% na tela, o próprio KNULLI desliga, como o aparelho, mesmo com a bateria virtual em outro valor.
+
 ## Estado
 
 Testado: boot pelo init do portbench, Dropbear, EmulationStation com o Mesa virgl e o SDL do portbench,

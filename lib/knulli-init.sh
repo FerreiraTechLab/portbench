@@ -59,6 +59,11 @@ do_root() {
     lower=/overlay_root/base
     mkdir -p /overlay_root/portbench-share
     if mount -t ext4 -o rw,noatime "${share}" /overlay_root/portbench-share 2>/dev/null; then
+        # bateria virtual já com a carga salva: o rcS do KNULLI roda os serviços em paralelo, e o batteryplus
+        # (S21) leria os valores padrão do test_power antes do battery.sh do launch.sh (S30), mostraria ~4% e
+        # guardaria isso (profiles/knulli/provision.sh)
+        b=/overlay_root/portbench-share/.portbench/studio/battery.sh
+        [ -f "$b" ] && sh "$b" --once >/dev/null 2>&1
         if [ -d /overlay_root/portbench-share/.portbench/root ]; then
             lower=/overlay_root/portbench-share/.portbench/root:/overlay_root/base
         else

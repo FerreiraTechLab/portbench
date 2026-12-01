@@ -7,8 +7,12 @@ Entrada (stdin), uma linha por item, separada por TAB:
         <1 se tem build/ antigo>  <1 se o kernel é o que o repositório pede (kernel/id.sh)>
   P     <perfil>  <NAME>  <SSH_HOST_PORT>  <FRONTEND_START>  <BATTERY_DRAIN>  <parte extra do overlay (OVERLAY_EXTRA)>
         <PORTMASTER_DIR: onde portbench portmaster instala, nos CFWs que não trazem o PortMaster>
-  V     <vm>  <perfil>  <imagem de origem>  <pasta das VMs>  <porta SSH no PC>
+  V     <vm>  <perfil>  <imagem de origem>  <pasta das VMs>  <porta SSH no PC>  <RAM>  <1 se tem 2º SD>
+        <id: como chamá-la na CLI; o nome, ou nome@pc / nome@cartucho / nome@<pasta> se o nome se repete>
+        <resolução da tela (RES do perfil ou do vm.conf)>  <provision.id: versão do que o provision instalou>
+  (P termina com a versão atual do que o provision instala para o perfil: lib/provision-id.sh)
 Argumento: <pasta dos sockets QMP> (<vm>.qmp)
+Duas VMs com o mesmo nome dividem o socket (só uma liga por vez): a ligada é a do disco na linha de comando do QEMU.
 Também lista os pendrives/HDs montados ("drives") e, para cada pasta das VMs, o formato do disco em que ela está.
 """
 import json
@@ -19,8 +23,8 @@ import sys
 
 
 def running_qmp_sockets():
-    """Caminhos dos sockets QMP de todo QEMU rodando (-qmp unix:<caminho>,server,nowait)."""
-    found = set()
+    """{socket QMP: argumentos} de todo QEMU rodando (-qmp unix:<caminho>,server,nowait)."""
+    found = {}
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
             continue
@@ -33,7 +37,8 @@ def running_qmp_sockets():
             continue
         for i, a in enumerate(args[:-1]):
             if a == b"-qmp" and args[i + 1].startswith(b"unix:"):
-                found.add(args[i + 1][5:].split(b",")[0].decode(errors="replace"))
+                found[args[i + 1][5:].split(b",")[0].decode(errors="replace")] = \
+                    [a.decode(errors="replace") for a in args]
     return found
 
 
@@ -122,22 +127,33 @@ def main():
                                     "battery": bool(f[5]), "overlay_extra": extras[f[1]],
                                     "portmaster": bool(f[7]) if len(f) > 7 else False,
                                     "sd2_fs": f[8] if len(f) > 8 else "",
-                                    "ram": int(f[9]) if len(f) > 9 and f[9].isdigit() else 1024})
+                                    "ram": int(f[9]) if len(f) > 9 and f[9].isdigit() else 1024,
+                                    "res": f[10] if len(f) > 10 else "",
+                                    "provision_id": f[11] if len(f) > 11 else ""})
         elif f[0] == "V":
             name, profile, image, lib = f[1], f[2], f[3], f[4]
             disk = os.path.join(lib, name, "disco.qcow2")
-            vm = {"name": name, "profile": profile, "image": image, "lib": lib,
+            qemu = running.get(os.path.join(rundir, f"{name}.qmp"))
+            on = qemu is not None and any(a.startswith(f"file={disk},") for a in qemu)
+            bus = os.path.join(rundir, f"{name}.bus")
+            vm = {"name": name, "id": f[8] if len(f) > 8 and f[8] else name,
+                  "res": f[9] if len(f) > 9 else "",
+                  "provision_id": f[10] if len(f) > 10 else "", "profile": profile, "image": image, "lib": lib,
                   "ssh_port": f[5] if len(f) > 5 else "",
                   "ram": int(f[6]) if len(f) > 6 and f[6].isdigit() else None,
                   "sd2": len(f) > 7 and f[7] == "1",
                   "image_ok": bool(image) and os.path.exists(image),
                   "disk": os.path.exists(disk),
-                  "running": os.path.join(rundir, f"{name}.qmp") in running,
+                  "running": on,
                   # barramento D-Bus da tela (portbench run --display dbus); só existe com a VM ligada assim
-                  "bus": os.path.join(rundir, f"{name}.bus") if os.path.exists(os.path.join(rundir, f"{name}.bus")) else "",
+                  "bus": bus if on and os.path.exists(bus) else "",
                   "overlay_ok": overlay_ok(lib, extras.get(profile, ""))}
             vm.update(disk_info(disk) if vm["disk"] else {"used": None, "snapshots": []})
             out["vms"].append(vm)
+    # os arquivos do portbench no disco da VM são os do repositório de agora? (None: provision de antes do registro)
+    pids = {p["id"]: p["provision_id"] for p in out["profiles"]}
+    for vm in out["vms"]:
+        vm["provision_current"] = (vm["provision_id"] == pids.get(vm["profile"])) if vm["provision_id"] else None
     # o overlay de cada perfil existe em alguma pasta? (o create copia de lá)
     for p in out["profiles"]:
         p["overlay_anywhere"] = any(overlay_ok(lib["path"], p["overlay_extra"]) for lib in out["libs"])

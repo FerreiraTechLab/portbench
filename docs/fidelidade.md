@@ -9,7 +9,9 @@ Isso define o que um teste nele prova e o que não prova.
 * scripts de boot e de configuração, incluindo o reset de fábrica
 * PortMaster instalado pelo próprio CFW: `control.txt`, `device_info.txt`, `funcs.txt`
 * caminhos de diretório, variáveis de ambiente que os ports recebem
-* identidade do aparelho (nome, resolução, número de analógicos)
+* identidade do aparelho (nome, resolução, número de analógicos). A resolução da tela da VM pode ser outra
+  (`portbench resolucao`), mas o resto da identidade continua sendo a do aparelho do perfil: um port que escolhe o
+  layout pelo nome do aparelho (`device_info.txt`) não vê a mudança
 * mapeamento do controle (a linha do gamecontrollerdb do aparelho)
 
 **Um port que funciona na VM acerta caminhos, bibliotecas, dependências e controles do CFW.**

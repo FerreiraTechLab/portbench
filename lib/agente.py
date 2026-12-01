@@ -74,17 +74,35 @@ def state():
     return json.loads(out)
 
 
+def lib_of(st, where):
+    """Pasta das VMs indicada pelo que vem depois do @: pc, cartucho ou o caminho da pasta."""
+    for lib in st["libs"]:
+        if lib["source"] == where or os.path.realpath(lib["path"]) == os.path.realpath(os.path.expanduser(where)):
+            return lib["path"]
+    return None
+
+
 def find_vm(name):
+    """A VM chamada por <nome> ou <nome>@pc|cartucho|<pasta> (duas pastas podem ter VMs com o mesmo nome).
+    Nome repetido sem @ é erro, com as opções: pegar uma delas sem avisar seria agir na VM errada."""
     st = state()
-    for v in st["vms"]:
-        if v["name"] == name:
-            prof = next((p for p in st["profiles"] if p["id"] == v["profile"]), {})
-            return v, prof
-    raise Falha(f"não existe VM {name} (veja: portbench agente estado)")
+    if "@" in name:
+        n, where = name.split("@", 1)
+        lib = lib_of(st, where)
+        found = [v for v in st["vms"] if v["name"] == n and lib and v["lib"] == lib]
+    else:
+        found = [v for v in st["vms"] if v["name"] == name]
+    if not found:
+        raise Falha(f"não existe VM {name} (veja: portbench agente estado)")
+    if len(found) > 1:
+        raise Falha(f"há mais de uma VM {name}; escolha uma: " + ", ".join(v["id"] for v in found))
+    v = found[0]
+    prof = next((p for p in st["profiles"] if p["id"] == v["profile"]), {})
+    return v, prof
 
 
 def vm_info(v, prof):
-    return {"vm": v["name"], "perfil": v["profile"], "cfw": prof.get("name", v["profile"]),
+    return {"vm": v["id"], "perfil": v["profile"], "cfw": prof.get("name", v["profile"]),
             "ligada": v["running"], "tela": bool(v["bus"]), "ssh_porta": int(v["ssh_port"]) if v.get("ssh_port") else None,
             "pasta": os.path.join(v["lib"], v["name"]), "disco": v["disk"],
             "portmaster": prof.get("portmaster", False)}
@@ -92,10 +110,10 @@ def vm_info(v, prof):
 
 def need_on(v, screen=False):
     if not v["running"]:
-        raise Falha(f"a VM {v['name']} está desligada (portbench agente ligar {v['name']})")
+        raise Falha(f"a VM {v['id']} está desligada (portbench agente ligar {v['id']})")
     if screen and not v["bus"]:
-        raise Falha(f"a VM {v['name']} está ligada sem a tela por D-Bus (foi ligada com a janela do QEMU); "
-                    f"desligue e ligue com: portbench agente ligar {v['name']}")
+        raise Falha(f"a VM {v['id']} está ligada sem a tela por D-Bus (foi ligada com a janela do QEMU); "
+                    f"desligue e ligue com: portbench agente ligar {v['id']}")
 
 
 def capture(vm, path):
@@ -127,6 +145,7 @@ def png_pixels_hash(path):
 
 
 def default_png(vm, prefix="tela"):
+    vm = vm.replace("/", "_")     # o id pode ser nome@<pasta>
     return os.path.join(os.getcwd(), f"{prefix}-{vm}-{time.strftime('%Y%m%d-%H%M%S')}.png")
 
 
@@ -156,10 +175,8 @@ def main():
             prof = next((p for p in st["profiles"] if p["id"] == v["profile"]), {})
             vms.append(vm_info(v, prof))
         if args:
-            one = [x for x in vms if x["vm"] == args[0]]
-            if not one:
-                raise Falha(f"não existe VM {args[0]}")
-            responder({"ok": True, **one[0]})
+            v, prof = find_vm(args[0])     # aceita nome@pc|cartucho|<pasta>; nome repetido sem @ é erro
+            responder({"ok": True, **vm_info(v, prof)})
         responder({"ok": True, "vms": vms, "perfis": [p["id"] for p in st["profiles"]],
                    "kernel_atual": st.get("kernel_current_anywhere", True)})
 
@@ -167,6 +184,7 @@ def main():
         responder({"ok": False, "erro": f"uso: portbench agente {cmd} <vm> ..."}, 2)
     vm, args = args[0], args[1:]
     v, prof = find_vm(vm)
+    vm = v["id"]          # daqui em diante, o nome sem ambiguidade (o que a CLI aceita)
 
     if cmd == "ligar":
         if v["running"]:
@@ -177,7 +195,7 @@ def main():
         if prof.get("native") and "--sem-menu" not in args:
             run += ["--frontend", "native"]
         os.makedirs(CACHE, exist_ok=True)
-        logp = os.path.join(CACHE, f"agente-{vm}.log")
+        logp = os.path.join(CACHE, f"agente-{vm.replace('/', '_')}.log")
         with open(logp, "w") as logf:
             subprocess.Popen([PORTBENCH, *run], stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                              start_new_session=True)

@@ -775,6 +775,13 @@ class Window(Adw.ApplicationWindow):
                                         subtitle="Desligado: autoteste e autorun do portbench", active=True)
         self.native_group.add(self.native_row)
         box.append(self.native_group)
+        # tamanho da tela da VM (portbench resolucao): grava no vm.conf, vale no próximo boot
+        self.res_group = Adw.PreferencesGroup()
+        self.res_row = Adw.ComboRow(title="Tamanho da tela", subtitle="Fora o do aparelho, o CFW pode não se adaptar")
+        self.res_choices, self._res_key, self._res_guard = [], None, False
+        self.res_row.connect("notify::selected", self.on_res)
+        self.res_group.add(self.res_row)
+        box.append(self.res_group)
         self.big_start = self.pill("Ligar", self.start)
         self.btn_retry = self.pill("Tentar de novo", self.retry)
         self.btn_new = self.pill("Nova VM", self.new_vm)
@@ -786,6 +793,37 @@ class Window(Adw.ApplicationWindow):
         self.display_holder = Gtk.Box(hexpand=True, vexpand=True)
         self.screen_stack.add_named(self.display_holder, "display")
         return self.screen_stack
+
+    RES_PRESETS = ["320x240", "480x320", "640x480", "720x480", "720x720", "960x544", "1024x768", "1280x720",
+                   "1280x960", "1920x1080"]
+
+    def fill_res(self, v, p):
+        """Opções de tamanho: a do aparelho (perfil) primeiro, depois as comuns e a atual, se for outra."""
+        dev = p.get("res") or "640x480"
+        cur = v.get("res") or dev
+        key = (v["id"], dev, cur)
+        if key == self._res_key:
+            return                       # o refresh a cada 3 s não mexe na lista enquanto ela está aberta
+        self._res_key = key
+        area = lambda r: int(r.split("x")[0]) * int(r.split("x")[1])
+        rest = sorted({r for r in self.RES_PRESETS + [cur] if r != dev}, key=area)
+        self.res_choices = [dev] + rest
+        labels = [f"{dev} (do aparelho)"] + rest
+        self._res_guard = True
+        self.res_row.set_model(Gtk.StringList.new(labels))
+        self.res_row.set_selected(self.res_choices.index(cur))
+        self._res_guard = False
+
+    def on_res(self, row, _pspec):
+        v = self.vm()
+        if self._res_guard or v is None or not self.res_choices:
+            return
+        new = self.res_choices[row.get_selected()]
+        dev = self.res_choices[0]
+        if new == (v.get("res") or dev):
+            return
+        portbench(["resolucao", v["id"], "perfil" if new == dev else new],
+                  lambda ok, out: (self.toast(last_line(out)), self.refresh()))
 
     @staticmethod
     def pill(label, cb):
@@ -878,7 +916,7 @@ class Window(Adw.ApplicationWindow):
 
     def vm(self, name=None):
         name = name or self.sel
-        return next((v for v in (self.state or {}).get("vms", []) if v["name"] == name), None)
+        return next((v for v in (self.state or {}).get("vms", []) if v["id"] == name), None)
 
     def prof(self, pid):
         return next((p for p in self.state["profiles"] if p["id"] == pid),
@@ -912,27 +950,27 @@ class Window(Adw.ApplicationWindow):
         row.set_header(label)
 
     def update_list(self):
-        names = {v["name"] for v in self.state["vms"]}
+        names = {v["id"] for v in self.state["vms"]}
         for name in list(self.rows):
             if name not in names:
                 self.list.remove(self.rows.pop(name))
                 if self.sel == name:
                     self.sel = None
         for v in self.state["vms"]:
-            row = self.rows.get(v["name"])
+            row = self.rows.get(v["id"])
             if row is None:
-                row = Adw.ActionRow(title=v["name"])
+                row = Adw.ActionRow(title=v["name"])   # a lista já separa por pasta
                 row.dot = Gtk.Image(icon_name="media-record-symbolic")
                 row.add_prefix(row.dot)
-                row.vm = v["name"]
+                row.vm = v["id"]
                 row.lib = v["lib"]   # antes do append: ele já chama a ordenação e o cabeçalho
-                self.rows[v["name"]] = row
+                self.rows[v["id"]] = row
                 self.list.append(row)
             row.lib = v["lib"]
             if v["running"]:
                 sub, ok = "ligada", True
-            elif v["name"] in self.jobs:
-                j = self.job_info.get(v["name"])
+            elif v["id"] in self.jobs:
+                j = self.job_info.get(v["id"])
                 sub, ok = (self.job_summary(j) if j else "trabalhando…"), None
             elif v["disk"]:
                 sub, ok = f"desligada · {mb(v['used'] or 0)}", None
@@ -950,7 +988,7 @@ class Window(Adw.ApplicationWindow):
         elif self.sel is None and self.state["vms"]:
             run = self.running_vms()
             first = run[0] if run else self.state["vms"][0]
-            self.list.select_row(self.rows[first["name"]])
+            self.list.select_row(self.rows[first["id"]])
 
     def update_banner(self):
         st = self.state
@@ -971,11 +1009,18 @@ class Window(Adw.ApplicationWindow):
         elif v and v["disk"] and not v["overlay_ok"]:
             p = self.prof(v["profile"])
             if p["overlay_anywhere"]:
-                title = f"A pasta de {v['name']} ainda não tem todo o overlay; atualizar a VM copia o que falta."
+                title = f"A pasta de {v['id']} ainda não tem todo o overlay; atualizar a VM copia o que falta."
                 button, self._banner = "Atualizar a VM", "provision"
             else:
-                title = f"Falta compilar o overlay do perfil {p['id']}: sem ele, {v['name']} liga sem gráfico."
+                title = f"Falta compilar o overlay do perfil {p['id']}: sem ele, {v['id']} liga sem gráfico."
                 button, self._banner = "Compilar e atualizar a VM", "extra"
+        elif v and v["disk"] and v.get("provision_current") is not True and not self.jobs.get(v["id"]):
+            if v.get("provision_current") is False:
+                title = (f"Os arquivos do portbench em {v['id']} são de antes de mudanças no repositório "
+                         "(correções do perfil, scripts da VM).")
+            else:
+                title = f"Os arquivos do portbench em {v['id']} foram instalados por uma versão antiga do portbench."
+            button, self._banner = "Atualizar a VM", "update"
         elif st["warning"]:
             title, self._banner = st["warning"], "info"
         if self._banner:
@@ -999,13 +1044,15 @@ class Window(Adw.ApplicationWindow):
         elif self._banner == "kernel":
             self.run_job("build", GERAL, ["kernel"], title="Recompilando o kernel", steps=["Compilar o kernel da VM"])
         elif self._banner == "provision" and v:
-            self.run_job("provision", v["name"], ["provision", v["name"]], title=f"Atualizando {v['name']}",
+            self.run_job("provision", v["id"], ["provision", v["id"]], title=f"Atualizando {v['id']}",
                          steps=["Copiar o que falta para o disco da VM"])
+        elif self._banner == "update" and v:
+            self.update_vm()
         elif self._banner == "extra" and v:
             # a parte do overlay do perfil e, em seguida, levá-la para o disco da VM (provision pede o sudo)
-            self.run_steps("build", v["name"], f"Compilando o overlay de {v['name']}",
+            self.run_steps("build", v["id"], f"Compilando o overlay de {v['id']}",
                            [(f"Compilar o overlay do perfil {v['profile']}", ["overlay", v["profile"]]),
-                            ("Instalar no disco da VM", ["provision", v["name"]])])
+                            ("Instalar no disco da VM", ["provision", v["id"]])])
 
     def fill_keys(self, profile):
         """Monta o conteúdo do botão de teclas para o perfil (só quando ele muda)."""
@@ -1051,6 +1098,7 @@ class Window(Adw.ApplicationWindow):
             self.status_page.set_title("Nenhuma VM")
             self.status_page.set_description("Crie uma a partir da imagem oficial do CFW.")
             self.native_group.set_visible(False)
+            self.res_group.set_visible(False)
             self.big_start.set_visible(False)
             self.btn_retry.set_visible(False)
             self.btn_new.set_visible(True)
@@ -1060,39 +1108,41 @@ class Window(Adw.ApplicationWindow):
             return
         p = self.prof(v["profile"])
         self.fill_keys(v["profile"])
-        self.content_page.set_title(v["name"])
-        mine = self.jobs.get(v["name"])
+        self.content_page.set_title(v["id"])   # knulli@pc quando o nome se repete em outra pasta
+        mine = self.jobs.get(v["id"])
         can_start = v["disk"] and not v["running"] and not mine and st["kernel_anywhere"]
         self.btn_start.set_sensitive(can_start)
         self.btn_stop.set_sensitive(v["running"])
-        self.btn_stop.set_tooltip_text("Forçar o desligamento" if v["name"] in self.stopping
+        self.btn_stop.set_tooltip_text("Forçar o desligamento" if v["id"] in self.stopping
                                        else "Desligar pelo próprio CFW")
         self.btn_power.set_sensitive(v["running"])
         self.act_portmaster.set_enabled(v["running"] and p.get("portmaster", False) and
-                                        f"{v['name']}/portmaster" not in self.jobs)
-        idle = not v["running"] and not any(k == v["name"] or k.startswith(v["name"] + "/") for k in self.jobs)
+                                        f"{v['id']}/portmaster" not in self.jobs)
+        idle = not v["running"] and not any(k == v["id"] or k.startswith(v["id"] + "/") for k in self.jobs)
         self.act_sd2.set_enabled(idle and v["disk"] and bool(p.get("sd2_fs")) and not v.get("sd2"))
         self.act_move.set_enabled(idle and v["disk"])
         self.act_update.set_enabled(idle and v["disk"])
         self.btn_new.set_visible(False)
 
-        scr = self.screens.get(v["name"])
+        scr = self.screens.get(v["id"])
         if v["running"] and scr and scr.get("screen") is not None:
-            self.show_display(v["name"])
+            self.show_display(v["id"])
         else:
             self.show_display(None)
             off = v["disk"] and not v["running"]
             self.native_group.set_visible(off and p["native"] and not mine)
+            self.res_group.set_visible(off and not mine)
+            self.fill_res(v, p)
             self.big_start.set_visible(off and not mine)
             self.big_start.set_sensitive(can_start)
             self.btn_retry.set_visible(not v["disk"] and not mine)
-            self.btn_progress.set_visible(v["name"] in self.job_info)
+            self.btn_progress.set_visible(v["id"] in self.job_info)
             self.btn_retry.set_sensitive(not mine and v["image_ok"])
             if mine == "vm" or (v["running"] and v["bus"]):
                 title, desc = "Ligando…", ("A tela aparece quando o QEMU a publicar. "
                                            "O boot do CFW está na aba Console.")
             elif mine:
-                j = self.job_info.get(v["name"])
+                j = self.job_info.get(v["id"])
                 title = j.title if j else "Trabalhando…"
                 desc = GLib.markup_escape_text(self.job_summary(j)) if j else "Acompanhe na aba Console."
             elif v["running"]:
@@ -1148,7 +1198,7 @@ class Window(Adw.ApplicationWindow):
     # ------------------------------------------------------------------ tela (libmks), uma por VM
     def sync_screens(self):
         """Conecta a tela de cada VM ligada com barramento próprio; solta as das que desligaram."""
-        live = {v["name"]: v["bus"] for v in self.state["vms"] if v["running"] and v["bus"]}
+        live = {v["id"]: v["bus"] for v in self.state["vms"] if v["running"] and v["bus"]}
         for name in list(self.screens):
             if name not in live or self.screens[name]["bus"] != live[name]:
                 self.drop_screen(name)
@@ -1290,11 +1340,11 @@ class Window(Adw.ApplicationWindow):
         """O terminal do Console a mostrar: um comando auxiliar da VM rodando (ex.: <vm>/portmaster), o da VM
         selecionada (serial) ou, sem nenhum, o dos comandos gerais."""
         if v is not None:
-            aux = next((k for k in self.jobs if k.startswith(v["name"] + "/")), None)
+            aux = next((k for k in self.jobs if k.startswith(v["id"] + "/")), None)
             if aux:
                 return aux
-        if v is not None and v["name"] in self.terms:
-            return v["name"]
+        if v is not None and v["id"] in self.terms:
+            return v["id"]
         return GERAL if GERAL in self.terms else None
 
     def update_console(self, v):
@@ -1525,8 +1575,8 @@ class Window(Adw.ApplicationWindow):
         return t
 
     def update_shell(self, v):
-        if v is not None and v["name"] in self.shell_live:
-            self.shell_stack.set_visible_child_name(v["name"])
+        if v is not None and v["id"] in self.shell_live:
+            self.shell_stack.set_visible_child_name(v["id"])
             return
         self.shell_stack.set_visible_child_name("status")
         ssh = v is not None and self.prof(v["profile"])["ssh"]
@@ -1537,7 +1587,7 @@ class Window(Adw.ApplicationWindow):
             self.shell_status.set_description("Este perfil não tem SSH.")
             self.btn_shell.set_visible(False)
         else:
-            end = self.shell_end.get(v["name"])
+            end = self.shell_end.get(v["id"])
             if end is not None and end != 0:
                 desc = (f"A última sessão terminou com o código {end}. "
                         "Se a VM acabou de ligar, espere o boot terminar e tente de novo.")
@@ -1552,9 +1602,9 @@ class Window(Adw.ApplicationWindow):
 
     def open_shell(self):
         v = self.vm()
-        if v is None or not v["running"] or v["name"] in self.shell_live:
+        if v is None or not v["running"] or v["id"] in self.shell_live:
             return
-        name = v["name"]
+        name = v["id"]
         t = self.shell_for(name)
         t.reset(True, True)
         t.feed(f"portbench: conectando por SSH a {name}…\r\n".encode())
@@ -1588,29 +1638,29 @@ class Window(Adw.ApplicationWindow):
         tab = self.stack.get_visible_child_name()
         v = self.vm()
         if tab == "tela" and v and v["running"]:
-            self.show_display(v["name"])     # a tela da VM se liga de novo ao voltar para a aba
+            self.show_display(v["id"])     # a tela da VM se liga de novo ao voltar para a aba
         if tab == "shell" and v:
             # entrar na aba Shell com a VM ligada já abre o shell (uma vez; depois, pelo botão)
-            if v["name"] in self.shell_live:
-                self.shells[v["name"]].grab_focus()
-            elif v["running"] and v["name"] not in self.shell_end and self.prof(v["profile"])["ssh"]:
+            if v["id"] in self.shell_live:
+                self.shells[v["id"]].grab_focus()
+            elif v["running"] and v["id"] not in self.shell_end and self.prof(v["profile"])["ssh"]:
                 self.open_shell()
         elif tab == "console":
             key = self.console_key(v)
             if key:
                 self.terms[key].grab_focus()
-        elif tab == "tela" and v and v["name"] in self.screens and self.screens[v["name"]]["display"]:
-            self.screens[v["name"]]["display"].grab_focus()
+        elif tab == "tela" and v and v["id"] in self.screens and self.screens[v["id"]]["display"]:
+            self.screens[v["id"]]["display"].grab_focus()
 
     # ------------------------------------------------------------------ VM
     def start(self, name=None):
         v = self.vm(name)
         if v is None:
             return
-        args = ["run", v["name"], "--display", "dbus"]
+        args = ["run", v["id"], "--display", "dbus"]
         if self.prof(v["profile"])["native"] and self.native_row.get_active():
             args += ["--frontend", "native"]
-        if self.run_job("vm", v["name"], args):
+        if self.run_job("vm", v["id"], args):
             self.btn_start.set_sensitive(False)
 
     def portmaster(self):
@@ -1618,7 +1668,7 @@ class Window(Adw.ApplicationWindow):
         if v is None:
             return
         dlg = Adw.AlertDialog(heading="Instalar o PortMaster?",
-                              body=f"Baixa o PortMaster oficial mais recente e instala em {v['name']} (atualiza, se já "
+                              body=f"Baixa o PortMaster oficial mais recente e instala em {v['id']} (atualiza, se já "
                                    "houver). No fim, o menu do CFW reinicia para ele aparecer em Ports: feche o jogo "
                                    "que estiver aberto.")
         dlg.add_response("cancel", "Cancelar")
@@ -1627,8 +1677,8 @@ class Window(Adw.ApplicationWindow):
 
         def chosen(d, res):
             if d.choose_finish(res) == "install":
-                self.run_job("portmaster", f"{v['name']}/portmaster", ["portmaster", v["name"]],
-                             title=f"Instalando o PortMaster em {v['name']}", steps=["Baixar e instalar o PortMaster"])
+                self.run_job("portmaster", f"{v['id']}/portmaster", ["portmaster", v["id"]],
+                             title=f"Instalando o PortMaster em {v['id']}", steps=["Baixar e instalar o PortMaster"])
 
         dlg.choose(self, None, chosen)
 
@@ -1640,7 +1690,7 @@ class Window(Adw.ApplicationWindow):
         box = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
         size = Adw.ComboRow(title="Tamanho", model=Gtk.StringList.new(["4G", "8G", "16G", "32G"]), selected=1)
         box.append(size)
-        dlg = Adw.AlertDialog(heading=f"2º cartão SD para {v['name']}",
+        dlg = Adw.AlertDialog(heading=f"2º cartão SD para {v['id']}",
                               body=f"Um disco à parte, formatado em {FS_NAMES.get(p['sd2_fs'], p['sd2_fs'])}, que o CFW "
                                    "monta como o 2º cartão. A formatação pede a senha do sudo na aba Console.",
                               extra_child=box)
@@ -1651,8 +1701,8 @@ class Window(Adw.ApplicationWindow):
         def chosen(d, res):
             if d.choose_finish(res) == "add":
                 sz = ["4G", "8G", "16G", "32G"][size.get_selected()]
-                self.run_job("sd2", f"{v['name']}/sd2", ["sd2", v["name"], sz],
-                             title=f"2º cartão SD para {v['name']}", steps=[f"Criar e formatar o 2º SD ({sz})"])
+                self.run_job("sd2", f"{v['id']}/sd2", ["sd2", v["id"], sz],
+                             title=f"2º cartão SD para {v['id']}", steps=[f"Criar e formatar o 2º SD ({sz})"])
 
         dlg.choose(self, None, chosen)
 
@@ -1674,7 +1724,7 @@ class Window(Adw.ApplicationWindow):
                                       "liga neste PC, com o arquivo nesse lugar", visible=outside)
         box.append(where)
         box.append(take)
-        dlg = Adw.AlertDialog(heading=f"Mover {v['name']}",
+        dlg = Adw.AlertDialog(heading=f"Mover {v['id']}",
                               body="Copia a VM para o novo lugar, confere o disco e só então apaga a original.",
                               extra_child=box)
         dlg.add_response("cancel", "Cancelar")
@@ -1688,8 +1738,8 @@ class Window(Adw.ApplicationWindow):
             if location_problem(loc):
                 self.toast(location_problem(loc))
                 return
-            args = ["mover", v["name"], loc["path"]] + (["--levar-imagem"] if outside and take.get_active() else [])
-            self.run_job("mover", f"{v['name']}/mover", args, title=f"Movendo {v['name']}",
+            args = ["mover", v["id"], loc["path"]] + (["--levar-imagem"] if outside and take.get_active() else [])
+            self.run_job("mover", f"{v['id']}/mover", args, title=f"Movendo {v['id']}",
                          steps=[f"Copiar para {loc['label']}, conferir e apagar a original"])
 
         dlg.choose(self, None, chosen)
@@ -1700,7 +1750,10 @@ class Window(Adw.ApplicationWindow):
         v = self.vm()
         if v is None:
             return
-        dlg = Adw.AlertDialog(heading=f"Atualizar {v['name']}?",
+        if v["running"]:
+            self.toast(f"Desligue {v['id']} antes de atualizar (o provision mexe no disco dela)")
+            return
+        dlg = Adw.AlertDialog(heading=f"Atualizar {v['id']}?",
                               body="Copia de novo para o disco da VM os arquivos do portbench (gráfico, gamepad, "
                                    "scripts), com o que mudou no repositório ou no overlay. Jogos, configurações e o "
                                    "resto do CFW ficam como estão. Pede a senha do sudo.")
@@ -1710,7 +1763,7 @@ class Window(Adw.ApplicationWindow):
 
         def chosen(d, res):
             if d.choose_finish(res) == "go":
-                self.run_job("provision", v["name"], ["provision", v["name"]], title=f"Atualizando {v['name']}",
+                self.run_job("provision", v["id"], ["provision", v["id"]], title=f"Atualizando {v['id']}",
                              steps=["Atualizar os arquivos do portbench no disco"])
 
         dlg.choose(self, None, chosen)
@@ -1718,7 +1771,7 @@ class Window(Adw.ApplicationWindow):
     def retry(self):
         v = self.vm()
         if v:
-            self.run_job("provision", v["name"], ["provision", v["name"]], title=f"Terminando de criar {v['name']}",
+            self.run_job("provision", v["id"], ["provision", v["id"]], title=f"Terminando de criar {v['id']}",
                          steps=["Criar o disco e preparar a VM"])
 
     def new_vm(self):
@@ -1729,7 +1782,7 @@ class Window(Adw.ApplicationWindow):
         v = self.vm(name)
         if v is None:
             return
-        vm = v["name"]
+        vm = v["id"]
         if vm in self.stopping:
             # já está desligando: o segundo clique oferece forçar (VM travada, sem SSH nem botão)
             if name is None:
@@ -1764,8 +1817,8 @@ class Window(Adw.ApplicationWindow):
 
     def power(self):
         v = self.vm()
-        self.toast(f"{v['name']}: apertando o botão de energia…")
-        portbench(["power", v["name"]], lambda ok, out: self.toast(f"{v['name']}: {last_line(out)}"))
+        self.toast(f"{v['id']}: apertando o botão de energia…")
+        portbench(["power", v["id"]], lambda ok, out: self.toast(f"{v['id']}: {last_line(out)}"))
 
     # ------------------------------------------------------------------ pastas das VMs
     def lib_add(self):
@@ -1781,7 +1834,7 @@ class Window(Adw.ApplicationWindow):
             self.toast("Dê um nome sem espaços")
             return
         self.toast(f"Guardando o estado “{name}”…")
-        portbench(["snapshot", v["name"], name],
+        portbench(["snapshot", v["id"], name],
                   lambda ok, out: (self.toast(last_line(out)), self.snap_entry.set_text("") if ok else None,
                                    self.refresh()))
 
@@ -1796,7 +1849,7 @@ class Window(Adw.ApplicationWindow):
         def chosen(d, res):
             if d.choose_finish(res) == "restore":
                 self.toast(f"Voltando para “{name}”…")
-                portbench(["restore", v["name"], name], lambda ok, out: (self.toast(last_line(out)), self.refresh()))
+                portbench(["restore", v["id"], name], lambda ok, out: (self.toast(last_line(out)), self.refresh()))
 
         dlg.choose(self, None, chosen)
 
@@ -1814,7 +1867,7 @@ class Window(Adw.ApplicationWindow):
                     self.bat_charger.set_active("carregador: ligado" in ln)
                     self._charger_guard = False
 
-        portbench(["battery", v["name"], *args], done)
+        portbench(["battery", v["id"], *args], done)
 
     def on_charger(self, row, _pspec):
         if not self._charger_guard:
