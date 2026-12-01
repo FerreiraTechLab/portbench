@@ -21,6 +21,14 @@ Subcomandos:
   botoes <vm>                      nomes dos botões, a tecla do PC de cada um e os atalhos do CFW (sair do jogo...)
   ssh <vm> <comando>               roda um comando de shell na VM (root); devolve código e saída
   log <vm> <arquivo> [--linhas N]  as últimas N linhas (padrão 50) de um arquivo da VM
+  ports <vm>                       os ports instalados (os .sh de PORTS_DIR) e o que está rodando
+  rodando <vm>                     o port aberto agora (nenhum = "rodando": false)
+  abrir <vm> <port> [--espera S]   abre o port como o frontend do CFW abriria e espera até S s (padrão 20):
+                                   devolve se está rodando, se saiu (e o código) e o fim do log.txt dele
+  fechar <vm>                      fecha o port como o CFW fecha (atalho de sair) e confere que fechou
+
+ports/rodando/abrir/fechar respondem pelo estado da VM (SSH), sem captura de tela: um agente só precisa olhar a tela
+quando quiser ver o jogo. Cada perfil diz como o CFW faz (PORTS_DIR, PORT_OPEN, PORT_RUNNING, PORT_STOP).
 """
 import hashlib
 import json
@@ -264,7 +272,134 @@ def main():
         responder({"ok": c == 0, "vm": vm, "codigo": c, "saida": text[-MAX_OUT:], "cortado": cut,
                    **({} if c == 0 else {"erro": last(err) or f"o comando saiu com {c}"})}, 0 if c == 0 else 1)
 
+    if cmd in ("ports", "rodando", "abrir", "fechar"):
+        need_on(v)
+        pv = prof_vars(v["profile"], "PORTS_DIR", "PORTS_DATA_DIR", "PORT_OPEN", "PORT_RUNNING", "PORT_STOP")
+        if not pv["PORTS_DIR"]:
+            raise Falha(f"o perfil {v['profile']} ainda não diz onde ficam os ports (PORTS_DIR)")
+
+        if cmd == "ports":
+            out = ssh_out(vm, f"ls -1 {sh_quote(pv['PORTS_DIR'])} 2>/dev/null | grep '\\.sh$' || true")
+            names = [ln.strip() for ln in out.splitlines() if ln.strip()]
+            responder({"ok": True, "vm": vm, "pasta": pv["PORTS_DIR"],
+                       "ports": [n[:-3] for n in names], "rodando": running(vm, pv)})
+
+        if cmd == "rodando":
+            responder({"ok": True, "vm": vm, **running(vm, pv)})
+
+        if cmd == "abrir":
+            if not pv["PORT_OPEN"]:
+                raise Falha(f"o perfil {v['profile']} ainda não sabe abrir um port sem o menu (PORT_OPEN); "
+                            "use tecla e tela")
+            wait = opt(args, "--espera", 20.0)
+            if not args:
+                raise Falha("diga o port (ex.: KMP, love-teste; veja: portbench agente ports " + vm + ")")
+            script = resolve_port(vm, pv, args[0])
+            t0 = time.time()
+            # marcador para achar o log.txt escrito por este port (o find do BusyBox não tem -newermt)
+            mark = "/run/portbench/abrir.mark"
+            ssh_out(vm, f"mkdir -p /run/portbench && touch {mark}")
+            c, out, err = pb("ssh", vm, pv["PORT_OPEN"].replace("%s", sh_quote(script)), timeout=60)
+            if c != 0:
+                raise Falha(last(err) or last(out) or f"não abriu ({c})")
+            # espera o port aparecer como rodando; se sair antes do prazo, diz como saiu
+            # responde 4 s depois de o port aparecer (tempo de ele escrever o log.txt), sem esperar o prazo inteiro
+            seen, st = None, {}
+            while time.time() - t0 < wait:
+                time.sleep(1)
+                st = running(vm, pv)
+                if st["rodando"]:
+                    seen = seen or time.time()
+                    if time.time() - seen >= 4:
+                        break
+                elif seen or exit_code(vm) is not None:
+                    break
+            st = running(vm, pv)
+            code = exit_code(vm)
+            estado = "rodando" if st["rodando"] else ("saiu" if (seen is not None or code is not None) else "não abriu")
+            resp = {"ok": estado != "não abriu", "vm": vm, "port": script, "estado": estado,
+                    "segundos": round(time.time() - t0, 1), **({"codigo_saida": code} if code is not None else {}),
+                    **port_log(vm, pv, mark)}
+            if estado == "não abriu":
+                resp["erro"] = f"o port não apareceu como rodando em {wait:g} s (abriu devagar? veja o log)"
+            responder(resp, 0 if resp["ok"] else 1)
+
+        if cmd == "fechar":
+            st = running(vm, pv)
+            if not st["rodando"]:
+                responder({"ok": True, "vm": vm, "estado": "nenhum port rodando"})
+            if not pv["PORT_STOP"]:
+                raise Falha(f"o perfil {v['profile']} ainda não sabe fechar um port (PORT_STOP); use o atalho em botoes")
+            pb("ssh", vm, pv["PORT_STOP"], timeout=60)
+            for _ in range(15):
+                time.sleep(1)
+                if not running(vm, pv)["rodando"]:
+                    code = exit_code(vm)
+                    responder({"ok": True, "vm": vm, "port": st["port"], "estado": "fechado",
+                               **({"codigo_saida": code} if code is not None else {})})
+            raise Falha(f"o port {st['port']} continua rodando 15 s depois de {pv['PORT_STOP']}")
+
     responder({"ok": False, "erro": f"subcomando desconhecido: {cmd} (veja: portbench agente ajuda)"}, 2)
+
+
+def prof_vars(profile, *names):
+    """Variáveis do profile.conf do perfil (o mesmo bash que o portbench usa para lê-lo)."""
+    conf = os.path.join(ROOT, "profiles", profile, "profile.conf")
+    script = '. "$1"; shift; for n in "$@"; do printf "%s\\0" "${!n:-}"; done'
+    p = subprocess.run(["bash", "-c", script, "prof", conf, *names], capture_output=True, text=True)
+    if p.returncode != 0:
+        raise Falha(f"não consegui ler {conf}")
+    vals = p.stdout.split("\0")
+    return dict(zip(names, vals))
+
+
+def ssh_out(vm, remote, timeout=60):
+    c, out, err = pb("ssh", vm, remote, timeout=timeout)
+    if c != 0:
+        raise Falha(last(err) or f"o comando na VM saiu com {c}")
+    return out
+
+
+def running(vm, pv):
+    """O port rodando agora, pelo PORT_RUNNING do perfil (vazio = nenhum)."""
+    if not pv["PORT_RUNNING"]:
+        return {"rodando": None, "port": None, "obs": "o perfil não diz como ver o port rodando (PORT_RUNNING)"}
+    c, out, _e = pb("ssh", vm, pv["PORT_RUNNING"] + " || true", timeout=30)
+    port = last(out) if c == 0 else ""
+    return {"rodando": bool(port), "port": port or None}
+
+
+def exit_code(vm):
+    """Código de saída do último port aberto pelo agente (gravado pelo PORT_OPEN), ou None se ele não terminou."""
+    c, out, _e = pb("ssh", vm, "cat /run/portbench/port-exit 2>/dev/null || true", timeout=30)
+    t = out.strip()
+    return int(t) if c == 0 and t.lstrip("-").isdigit() else None
+
+
+def resolve_port(vm, pv, name):
+    """KMP, KMP.sh ou o caminho inteiro -> o caminho do .sh na VM (sem diferenciar maiúsculas)."""
+    if name.startswith("/"):
+        return name
+    out = ssh_out(vm, f"ls -1 {sh_quote(pv['PORTS_DIR'])} 2>/dev/null | grep '\\.sh$' || true")
+    names = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    want = name.lower().removesuffix(".sh")
+    hits = [n for n in names if n.lower().removesuffix(".sh") == want]
+    if not hits:
+        raise Falha(f"não há port {name} em {pv['PORTS_DIR']} (há: {', '.join(n[:-3] for n in names) or 'nenhum'})")
+    return pv["PORTS_DIR"].rstrip("/") + "/" + hits[0]
+
+
+def port_log(vm, pv, mark, lines=15):
+    """O log.txt de port escrito depois do arquivo 'mark' na VM: os ports do PortMaster gravam a saída ali.
+    Procura em PORTS_DIR e em PORTS_DATA_DIR (muOS: scripts em ROMS/Ports, dados em ports/)."""
+    d = " ".join(sh_quote(x) for x in (pv["PORTS_DIR"], pv.get("PORTS_DATA_DIR") or "") if x)
+    remote = (f"f=$(find {d} -maxdepth 2 -name log.txt -newer {mark} 2>/dev/null | head -n 1); "
+              f"[ -n \"$f\" ] && {{ echo \"$f\"; tail -n {lines} \"$f\"; }} || true")
+    c, out, _e = pb("ssh", vm, remote, timeout=30)
+    if c != 0 or not out.strip():
+        return {"log": None}
+    first, _, rest = out.partition("\n")
+    return {"log": first.strip(), "log_fim": rest.rstrip("\n")[-4000:]}
 
 
 def sh_quote(s):

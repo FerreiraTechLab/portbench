@@ -108,3 +108,14 @@ autoteste e do autorun, roda `systemctl start emulationstation` (`FRONTEND_START
 
 * Calibrar `BENCH_REF_1T`/`BENCH_REF_MT` e a curva da bateria no R36H.
 * Patch do virtio-snd para o `dmix` funcionar sem trocar o `asound.conf`.
+
+## Abrir e fechar ports sem o menu (portbench agente) — ainda não testado
+
+* O ES-fcamod não tem API. Ele abre um port com o comando do `es_systems.cfg`,
+  `sudo perfmax %GOVERNOR% %ROM%; nice -n -19 %ROM%; sudo perfnorm`, como `ark`, e larga a tela (KMSDRM) até o
+  port sair. Com o ES ligado, outro programa não pega a tela.
+* `profiles/darkos/port.sh` (instalado em `/opt/studio`): `abrir` roda esse mesmo comando como `ark` (com o governor
+  `performance`) e, se o ES estiver ligado, para o ES antes e o liga de novo no fim; `rodando` acha o `bash` de um
+  `.sh` em `/roms/ports` (aberto pelo ES ou pelo agente); `fechar` encerra o port e os filhos (TERM, depois KILL).
+* O `perfmax`/`perfnorm` apagam e restauram o `/home/ark/.asoundrc` a cada jogo no RK3326. Na VM isso não roda: o
+  device tree da máquina virt não diz `rk3326`, e a saída de áudio direta do portbench fica.

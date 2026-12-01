@@ -145,3 +145,9 @@ Testado: boot pelo init do portbench, Dropbear, EmulationStation com o Mesa virg
 controle (o ES passa `Deeplay-keys` com 16 botões, 1 direcional e 4 eixos aos emuladores), um jogo de C64 no
 RetroArch (`vice_x64`) com imagem, controle e som (PipeWire no virtio-snd, tocando), e a instalação do PortMaster.
 Ainda não testado: um port pelo PortMaster.
+
+## Abrir e fechar ports sem o menu (portbench agente) — ainda não testado
+
+O EmulationStation do KNULLI tem a API HTTP do Batocera em `127.0.0.1:1234` (o `install.sh` do love-teste já usa
+`/reloadgames`). O perfil usa `/reloadgames` e depois `/launch` (o próprio ES abre o port), `/runningGame` para saber
+o que roda e `/emukill` para fechar, a mesma configuração do ROCKNIX com os caminhos de `/userdata`.

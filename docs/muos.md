@@ -121,3 +121,18 @@ tem o mesmo efeito de confirmar "Instalar"**, e é o que `profiles/muos/autoinst
 | `no supported LED backend found` | não há LED |
 | `amixer: Unable to find simple control 'OutputL Mixer DACL'` | controles do codec do H700 não existem na placa virtio |
 | `Invalid card number '0'`, `Translate ID error` | só aparecem se a VM rodar sem placa de som |
+
+## Abrir e fechar ports sem o menu (portbench agente)
+
+* O muX abre um jogo gravando o pedido em `/run/muos/content` (o `ROM_GO`, 9 linhas: nome, core, atribuição, dois
+  campos vazios, launcher, diretório em duas partes, arquivo) e saindo; o laço do `frontend.sh` chama o
+  `RUN_CONTENT_LOADER` no começo de cada volta e roda o `/opt/muos/script/mux/launch.sh`.
+* Para um port: core `external`, atribuição `External - Ports`, launcher `ext-external`; o `launch.sh` acha no
+  `core.json` o `general.sh` e roda `script/launch/ext-general.sh`, que executa o `.sh`.
+* `profiles/muos/port.sh` (em `/opt/studio`): `abrir` grava esse mesmo pedido e encerra o
+  `/opt/muos/frontend/muxfrontend` (o nome do processo muda conforme a tela: `muxlaunch`...), como quando o muX sai;
+  sem o menu ligado, roda o `launch.sh` direto. `rodando` acha o `bash` de um `.sh` em `ROMS/Ports` (o `ps` do
+  BusyBox põe `{nome}` antes da linha de comando). `fechar` encerra o port e os filhos: o `proc_die.sh` do muOS
+  mata pelo `foreground_process`, que para ports é só a palavra `external`.
+* Testado (01/12/2026) com o love-teste: abre pelo `launch.sh` do muOS, roda com o `muOS-Keys` como gamepad, e o
+  menu volta depois de `fechar`. O log.txt dos ports fica em `/mnt/mmc/ports/<port>/` (`PORTS_DATA_DIR`).

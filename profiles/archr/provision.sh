@@ -57,6 +57,7 @@ profile_overlay() {
   local MNT=$1 OVL=$2
   mkdir -p "$MNT${STUDIO_HOST}"
   cp -a --no-preserve=ownership "$OVL/opt/studio/." "$MNT${STUDIO_HOST}/"   # studio-pad e testes
+  install -m 0755 "$PDIR/abrir-port.sh" "$MNT${STUDIO_HOST}/"             # portbench agente abrir
   if [ -d "$OVL/archr-mesa/lib" ]; then
     rm -rf "$MNT/.portbench/usr/lib"; mkdir -p "$MNT/.portbench/usr"
     cp -a --no-preserve=ownership "$OVL/archr-mesa/lib" "$MNT/.portbench/usr/lib"

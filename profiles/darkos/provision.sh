@@ -22,6 +22,9 @@ profile_provision() {
   local MNT=$1 NEW=$2 SD="$MNT/etc/systemd/system" T
   local WANTS="$SD/multi-user.target.wants"
 
+  # portbench agente abrir/rodando/fechar (o ES-fcamod não tem API; ver o próprio script)
+  install -m 0755 "$PDIR/port.sh" "$S/"
+
   # 1. disco novo: termina o 1º boot (rootfs maior, roms.tar e temas na EASYROMS, fstab exFAT)
   if [ "$NEW" -eq 1 ]; then
     btrfs filesystem resize max "$MNT" >/dev/null

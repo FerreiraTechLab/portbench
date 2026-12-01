@@ -95,6 +95,22 @@ ExFAT importa para testar ports: não guarda permissões nem dono, como no apare
   pela rede ou pelo PC) aparece depois de abrir e fechar qualquer jogo. O menu da aba (Y) não tem "atualizar lista".
 * O love-teste leva alguns segundos para abrir (CPU emulada): a tela fica preta antes de o Love desenhar.
 
+## Abrir e fechar ports sem o menu (portbench agente)
+
+* O `archr-launcher` não aceita jogo por linha de comando (`--windowed`, `--window-size`, `--check-module`,
+  `--roms-migrate-screen`) e ignora `SIGTERM` e `SIGINT`. Ele só sai quando o usuário escolhe um jogo: grava
+  `game <comando>` em `/run/archr-launcher/next` e sai com 0; a `archr-launcher-session` roda o comando num escopo
+  do systemd (`archr-game-N.scope`) e reabre o launcher depois.
+* Para um port, o comando é `/usr/bin/runemu.sh "$ARCHR_ROM" -Pports --core=portmaster --emulator=portmaster
+  --controllers=`, com `ARCHR_ROM`, `ARCHR_BASENAME` e `ARCHR_SYSTEM` exportados.
+* `profiles/archr/abrir-port.sh` (o `PORT_OPEN` do perfil) faz o mesmo que a sessão: para a
+  `archr-launcher-session`, roda esse comando num escopo com o ambiente do launcher (`/proc/<pid>/environ`) e
+  inicia a sessão de novo quando o jogo termina. O código de saída fica em `/run/portbench/port-exit`.
+* O port rodando sai de `/run/archr/current-game` (gravado pelo `runemu.sh`); para fechar, o `archr-port-stop`
+  oficial. Fechado assim, o `runemu.sh` sai com 1.
+* Testado (01/12/2026) com o love-teste e o KMP: rodam em tela cheia (o `portmaster_sway_fullscreen.sh` do Arch R
+  age normalmente) e o launcher volta depois de `fechar`.
+
 ## Tela por D-Bus congelada
 
 Com a interface do portbench aberta e a VM fora de vista, as trocas de quadro do sway passaram a falhar com

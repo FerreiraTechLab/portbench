@@ -5,6 +5,9 @@
 
 profile_provision() {
   local MNT=$1 C S99 IT L
+
+  # portbench agente abrir/rodando/fechar (o pedido vai como o muX grava; ver o próprio script)
+  install -m 0755 "$PDIR/port.sh" "$S/"
   C="$MNT/opt/muos/device/config"
 
   # 1. armazenamento: o muOS monta por storage/*/{dev,sep,num}. mmcblk0pN -> vdaN.

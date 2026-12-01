@@ -32,6 +32,17 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 | `botoes <vm>` | nomes dos botões, a tecla do PC de cada um e os atalhos do CFW (ex.: sair do jogo) |
 | `ssh <vm> '<comando>'` | shell de root na VM; devolve `codigo` e `saida` |
 | `log <vm> <arquivo> [--linhas N]` | as últimas linhas de um arquivo da VM (ex.: o `log.txt` de um port) |
+| `ports <vm>` | os ports instalados e o que está rodando |
+| `rodando <vm>` | o port aberto agora (`"rodando": false` = nenhum) |
+| `abrir <vm> <port> [--espera S]` | abre o port como o frontend do CFW abriria e diz se ficou `rodando`, se `saiu` (com o código) e o fim do `log.txt` |
+| `fechar <vm>` | fecha o port como o CFW fecha e confere que fechou |
+
+**Prefira o estado à tela.** Cada captura é uma imagem que o modelo precisa ler (lento e caro); `ports`, `rodando`,
+`abrir`, `fechar` e `log` respondem em JSON pelo SSH. Capture a tela só para ver o jogo ou para navegar por um menu que
+o estado não descreve. `abrir`/`fechar` dependem do perfil (`PORTS_DIR`, `PORT_OPEN`, `PORT_RUNNING`, `PORT_STOP`);
+Arch R e muOS (testados), dArkOS, ROCKNIX e KNULLI (escritos, ainda não testados) têm os quatro; o AmberELEC ainda
+não. Onde faltar, `abrir` responde com erro e o caminho é `tecla` + `tela`. No ROCKNIX (e no KNULLI) o próprio EmulationStation tem uma API em
+`127.0.0.1:1234` (`/launch`, `/runningGame`, `/emukill`, `/reloadgames`, `/systems/ports/games`).
 
 O ciclo para navegar e jogar é **apertar, esperar, olhar**:
 
