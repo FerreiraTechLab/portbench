@@ -450,6 +450,7 @@ case "$cmd" in
       echo "portbench: overlay do perfil $PROFILE ($x_dest, Mesa $x_ver${x_sdl:+, SDL $x_sdl}, Debian ${x_base:-trixie}) vai para $COMUM/overlay/$x_dest"
       "$ROOT/overlay/mesa.sh" "$COMUM" "$x_ver" "$x_prefix" "$x_plat" "$x_dest" "${x_base:-trixie}" "${x_glvnd:-sim}" \
         "${x_sdl:-}" "${x_knulli:-}"
+      "$ROOT/overlay/id.sh" "$PROFILE" > "$COMUM/overlay/$x_dest/.id"   # identidade do extra (docs/formato-pacotes.md)
       comum_save
       exit 0
     fi

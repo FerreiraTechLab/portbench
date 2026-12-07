@@ -40,4 +40,6 @@ rm -rf "$WORK"
 
 # Mesa com GLES 1 em opt/portbench-mesa (o do Debian vem sem; o EmulationStation do dArkOS precisa)
 "$HERE/mesa.sh" "$BUILD"
+# identidade do que foi compilado (overlay/id.sh): a distribuição e o portbench comparam com a do repositório
+"$HERE/id.sh" > "$BUILD/overlay/.id"
 echo "OK: $BUILD/overlay — agora: portbench create <vm> <perfil> <imagem>"

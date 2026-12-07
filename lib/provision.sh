@@ -120,7 +120,11 @@ if [ -d "$OVL" ] && declare -F profile_overlay >/dev/null; then
   profile_overlay "$MNT" "$OVL"
 elif [ -d "$OVL" ]; then
   pb_stage "Instalando o gráfico (SDL e Mesa) no disco da VM"
-  cp -a --no-preserve=ownership "$OVL/." "$MNT/"
+  # só o overlay comum (opt/ e usr/): as partes extras dos outros perfis (archr-mesa, knulli-mesa...) e o .id
+  # moram ao lado, em comum/overlay, e não são deste CFW
+  for d in opt usr; do
+    [ -d "$OVL/$d" ] && cp -a --no-preserve=ownership "$OVL/$d" "$MNT/"
+  done
   # Os nomes que o CFW usa para GL/SDL passam a apontar para o overlay.
   # Os originais ficam em /usr/lib/portbench-orig (e intactos na imagem original).
   mkdir -p "$MNT/usr/lib/portbench-orig"
