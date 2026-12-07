@@ -21,6 +21,10 @@ command -v aarch64-linux-gnu-gcc >/dev/null || { echo "falta o aarch64-linux-gnu
 if [ ! -d "$SRC" ]; then
   pb_stage "Baixando o Linux $VER (~140 MB)"
   curl -fL -o "$WORK/linux-$VER.tar.xz" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$VER.tar.xz"
+  # confere pelo sha256sums.asc do kernel.org: a versão fixa o nome, o hash garante o conteúdo
+  sum=$(curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc" | awk -v f="linux-$VER.tar.xz" '$2==f{print $1}')
+  [ -n "$sum" ] && [ "$(sha256sum "$WORK/linux-$VER.tar.xz" | cut -d' ' -f1)" = "$sum" ] \
+    || { rm -f "$WORK/linux-$VER.tar.xz"; echo "ERRO: o SHA-256 de linux-$VER.tar.xz não confere com o kernel.org"; exit 1; }
   pb_stage "Descompactando a fonte do Linux $VER"
   tar -C "$WORK" -xf "$WORK/linux-$VER.tar.xz"
   rm -f "$WORK/linux-$VER.tar.xz"

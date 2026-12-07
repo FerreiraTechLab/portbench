@@ -17,7 +17,7 @@ BASE=${6:-trixie}; GLVND=${7:-sim}; SDLV=${8-}; KNULLI=${9-}
 WORK="$BUILD/mesa-work-$(echo "$DEST" | tr / _)"
 
 rm -rf "$WORK"; mkdir -p "$WORK"
-cp "$HERE/inner-mesa.sh" "$HERE/apt-snapshot.sh" "$HERE/../lib/progress.sh" "$WORK/"
+cp "$HERE/inner-mesa.sh" "$HERE/apt-snapshot.sh" "$HERE/conferir.sh" "$HERE/fontes.sha256" "$HERE/licencas.sh" "$HERE/../lib/progress.sh" "$WORK/"
 # o container grava o progresso em /work/progresso; daqui ele segue para o arquivo da interface
 FWD=""
 if [ -n "${PORTBENCH_PROGRESS:-}" ]; then

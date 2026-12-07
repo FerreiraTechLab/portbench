@@ -10,7 +10,7 @@ ROOT=$(dirname "$HERE")
 cd "$HERE"
 # a imagem base fixada (overlay/imagens.conf) de uma versão do Debian: entra na identidade
 # e a data do snapshot do apt (overlay/apt-snapshot.sh), que também decide os pacotes
-image() { (. ./imagens.conf; v="DEBIAN_$(echo "$1" | tr '[:lower:]' '[:upper:]')"; echo "${!v:-} $DEBIAN_SNAPSHOT"); cat apt-snapshot.sh; }
+image() { (. ./imagens.conf; v="DEBIAN_$(echo "$1" | tr '[:lower:]' '[:upper:]')"; echo "${!v:-} $DEBIAN_SNAPSHOT"); cat apt-snapshot.sh conferir.sh fontes.sha256 licencas.sh; }
 if [ -z "${1:-}" ]; then
   # o comum: build.sh + inner.sh (container Debian trixie) + src/ + o Mesa com GLES 1 (mesa.sh com os padrões)
   { echo comum; image trixie; cat build.sh inner.sh mesa.sh inner-mesa.sh

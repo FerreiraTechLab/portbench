@@ -1,0 +1,47 @@
+#!/bin/bash
+# dist/conferir-build.sh <comum> — confere um comum/ compilado antes de empacotar (Épico 2 do plano de distribuição):
+#   * o Image-virt é um kernel ARM64 e a identidade gravada é a do checkout (kernel/id.sh);
+#   * o overlay comum e cada extra presente têm a identidade do checkout (overlay/id.sh) e a pasta licencas/;
+#   * todo binário ELF do overlay é aarch64 (um build no container errado sairia x86-64 sem avisar).
+# Sai com erro na primeira coisa errada; serve no CI e em casa.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+C=$(realpath "${1:?uso: dist/conferir-build.sh <comum>}")
+die() { echo "conferir: $*" >&2; exit 1; }
+ok() { echo "conferir: ok: $*"; }
+same_id() {   # <nome> <arquivo .id> <id do checkout>
+  [ -f "$2" ] || die "$1 sem identidade gravada ($2)"
+  [ "$(tr -d '[:space:]' < "$2")" = "$3" ] || die "$1 com identidade $(cat "$2"), o checkout pede $3"
+}
+
+if [ -f "$C/Image-virt" ]; then
+  file -b "$C/Image-virt" | grep -i 'arm64' >/dev/null || die "Image-virt não é um kernel ARM64: $(file -b "$C/Image-virt")"
+  same_id kernel "$C/Image-virt.id" "$("$ROOT/kernel/id.sh")"
+  ok "kernel $(cat "$C/Image-virt.id")"
+fi
+
+check_elf() {   # <pasta>
+  local bad
+  bad=$(find "$1" -type f -print0 | xargs -0 file -N -F $'\t' 2>/dev/null \
+        | awk -F'\t' '$2 ~ /ELF/ && $2 !~ /ARM aarch64/ {print $1 ": " $2}' | head -n 5)
+  [ -z "$bad" ] || die "binários que não são aarch64:"$'\n'"$bad"
+}
+
+if [ -d "$C/overlay/usr" ]; then
+  same_id "overlay comum" "$C/overlay/.id" "$("$ROOT/overlay/id.sh")"
+  [ -s "$C/overlay/licencas/arquivos.tsv" ] || die "overlay comum sem licencas/arquivos.tsv"
+  check_elf "$C/overlay/opt"; check_elf "$C/overlay/usr"
+  ok "overlay comum $(cat "$C/overlay/.id") ($(wc -l < "$C/overlay/licencas/arquivos.tsv") arquivos com origem)"
+fi
+
+for conf in "$ROOT"/profiles/*/profile.conf; do
+  prof=$(basename "$(dirname "$conf")")
+  X=$(OVERLAY_EXTRA=""; . "$conf"; echo "${OVERLAY_EXTRA:-}")
+  [ -n "$X" ] || continue
+  d="$C/overlay/${X%%:*}"
+  [ -d "$d" ] || continue
+  same_id "extra ${X%%:*}" "$d/.id" "$("$ROOT/overlay/id.sh" "$prof")"
+  [ -s "$d/licencas/arquivos.tsv" ] || die "extra ${X%%:*} sem licencas/arquivos.tsv"
+  check_elf "$d"
+  ok "extra ${X%%:*} $(cat "$d/.id")"
+done

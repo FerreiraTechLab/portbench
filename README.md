@@ -112,6 +112,14 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 * `create` também aceita `--ram <MB>` (padrão: a do aparelho, 1 GB) e `--sd2 <tamanho>` (2º cartão SD, nos CFWs que o
   montam na VM: hoje o muOS, em exFAT). Para uma VM que já existe: `./portbench sd2 <vm> 8G`.
 * `run` aceita `--serial` (sem janela), `--display dbus` (tela para a interface), `--no-audio` e `--no-ssh`.
+* **Componentes prontos** (kernel, overlay comum e o extra de cada perfil), sem compilar:
+  `./portbench componentes` mostra o instalado, o que o checkout pede e o que há para baixar;
+  `./portbench baixar kernel overlay` (ou `knulli`, `tudo`) baixa da release com a identidade do checkout, confere o
+  SHA-256 e troca o componente sem deixar nada pela metade. `--de <pasta>` usa uma release já baixada (sem rede);
+  `--mais-nova` aceita a release mais nova quando nenhuma tem a identidade do checkout; `--pasta` escolhe a pasta das
+  VMs. O `./portbench setup` já baixa o kernel e o overlay comum que faltarem; compilar (`setup --build`, `kernel`,
+  `overlay`) continua valendo. Releases e formato: [docs/release.md](docs/release.md),
+  [docs/formato-pacotes.md](docs/formato-pacotes.md).
 * **Atualizar uma VM** depois de mudanças no repositório: `./portbench provision <vm>` (pede o sudo, com a VM
   desligada) refaz os arquivos do portbench no disco dela, sem mexer nos jogos nem no CFW. Ele grava a versão em
   `<pasta da VM>/provision.id` (`lib/provision-id.sh`), e a interface avisa no topo quando o repositório mudou depois

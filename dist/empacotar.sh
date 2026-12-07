@@ -101,7 +101,12 @@ if want kernel && [ -f "$COMUM/Image-virt" ]; then
   id=$(check_id kernel "$COMUM/Image-virt.id" "$KID")
   root="$STAGE/kernel"; mkdir -p "$root"
   cp -a "$COMUM/Image-virt" "$root/"; echo "$id" > "$root/Image-virt.id"
-  pack kernel kernel "$id" "{\"kernel_version\": \"$KVER\"}" "$t" "$root" Image-virt Image-virt.id
+  cat > "$root/Image-virt.licenca.txt" <<EOF
+Image-virt: kernel Linux $KVER (kernel.org), licença GPL-2.0, com a configuração e os patches do portbench
+(kernel/virt.config, kernel/patches/). O código-fonte correspondente está em portbench-fontes-kernel-$id.tar, na
+mesma release (dist/fontes.sh).
+EOF
+  pack kernel kernel "$id" "{\"kernel_version\": \"$KVER\"}" "$t" "$root" Image-virt Image-virt.id Image-virt.licenca.txt
 fi
 
 # ---- overlay comum: opt/ e usr/ (os extras moram ao lado e não entram) ----
@@ -111,6 +116,10 @@ if want overlay && [ -d "$COMUM/overlay/usr" ]; then
   id=$(check_id "overlay comum" "$COMUM/overlay/.id" "$OID")
   root="$STAGE/overlay"; mkdir -p "$root/overlay"
   for d in opt usr; do [ -d "$COMUM/overlay/$d" ] && cp -a "$COMUM/overlay/$d" "$root/overlay/"; done
+  # de onde veio cada arquivo e as licenças (overlay/licencas.sh); um build de antes disso não tem
+  if [ -d "$COMUM/overlay/licencas" ]; then cp -a "$COMUM/overlay/licencas" "$root/overlay/"
+  elif [ "$TEST" = 1 ]; then echo "empacotar: AVISO: overlay comum sem licencas/ (build antigo); aceito pelo --teste" >&2
+  else die "o overlay comum não tem licencas/ (build de antes do registro de licenças): recompile, ou use --teste"; fi
   echo "$id" > "$root/overlay/.id"
   pack overlay overlay "$id" "{\"requires\": {\"glibc_min\": \"$(glibc_of trixie)\"}}" "$t" "$root" overlay
 fi
@@ -129,6 +138,10 @@ for c in "$ROOT"/profiles/*/profile.conf; do
   root="$STAGE/extra-$dest"; mkdir -p "$root/overlay"
   cp -a "$COMUM/overlay/$dest" "$root/overlay/"
   echo "$id" > "$root/overlay/$dest/.id"
+  if [ ! -d "$root/overlay/$dest/licencas" ]; then
+    [ "$TEST" = 1 ] || die "o extra $dest não tem licencas/ (build de antes do registro de licenças): recompile, ou use --teste"
+    echo "empacotar: AVISO: extra $dest sem licencas/ (build antigo); aceito pelo --teste" >&2
+  fi
   pack extra "extra-$dest" "$id" "{\"profiles\": [\"$prof\"], \"requires\": {\"glibc_min\": \"$(glibc_of "$base")\"}}" \
     "$t" "$root" "overlay/$dest"
 done
@@ -179,9 +192,9 @@ for c in man["components"]:
     names = subprocess.run(["tar", "--zstd", "-tf", os.path.join(out, c["file"])], check=True,
                            capture_output=True, text=True).stdout.split()
     if c["type"] == "kernel":
-        ok = lambda n: n in ("Image-virt", "Image-virt.id")
+        ok = lambda n: n in ("Image-virt", "Image-virt.id", "Image-virt.licenca.txt")
     elif c["type"] == "overlay":
-        ok = lambda n: n == "overlay/.id" or n.split("/")[:2] in (["overlay", "opt"], ["overlay", "usr"]) or n == "overlay" or n == "overlay/"
+        ok = lambda n: n == "overlay/.id" or n.split("/")[:2] in (["overlay", "opt"], ["overlay", "usr"], ["overlay", "licencas"]) or n.rstrip("/") == "overlay"
     else:
         ok = lambda n, d=c["name"]: n.rstrip("/") == "overlay" or n.startswith(f"overlay/{d}/") or n.rstrip("/") == f"overlay/{d}"
     bad = [n for n in names if n.startswith("/") or ".." in n.split("/") or not ok(n)]

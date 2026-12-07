@@ -45,8 +45,10 @@ O `apt-get install` dentro do container também está fixado: `overlay/apt-snaps
 A data e o script entram na identidade. Os outros downloads do build têm versão fixa: os tarballs do Mesa e do SDL
 pela versão, e os patches do SDL do KNULLI pelo commit.
 
-> Pendência do Épico 1: conferir o SHA-256 dos tarballs do Mesa e do SDL no build. A versão fixa o nome do arquivo,
-> mas um arquivo trocado no servidor passaria sem aviso.
+Os tarballs do Mesa e do SDL são conferidos pelo SHA-256 logo depois do download (`overlay/conferir.sh`, com os
+valores de `overlay/fontes.sha256`, que também entram na identidade). Os do Mesa são os oficiais, das notas de versão.
+O SDL não publica hash, então os dele foram calculados dos tarballs da release. Uma versão nova precisa da sua linha
+em `fontes.sha256`, ou o build para.
 
 ## Arquivo do pacote
 
@@ -62,6 +64,8 @@ pela versão, e os patches do SDL do KNULLI pelo commit.
   um extra nunca toca no comum nem nos outros extras.
 
 ## Manifesto
+
+As releases ficam num repositório público só para elas (o código é privado): ver [release.md](release.md).
 
 Cada release traz um `manifest.json` com todos os pacotes:
 
@@ -144,7 +148,37 @@ dist/empacotar.sh <comum> <saída> --teste                           # aceita bu
   pacote (o mesmo SHA-256).
 * Medido no `comum/` deste PC: kernel 13 MB, overlay comum 45 MB, extras de 4 a 6 MB; ~35 s com zstd -19.
 
+## Licenças e código-fonte
+
+**De onde veio cada arquivo.** No fim de cada build do overlay, `overlay/licencas.sh` (dentro do container) grava em
+`overlay/licencas/` (comum), `overlay/opt/portbench-mesa/licencas/` (Mesa do dArkOS) e `overlay/<destino>/licencas/`
+(extras):
+
+* `arquivos.tsv`: cada arquivo do overlay, com o pacote do Debian de onde saiu (versão, pacote-fonte e versão da
+  fonte) ou o componente compilado aqui (SDL, Mesa, `studio-pad`...);
+* `fontes-debian.tsv`: os pacotes-fonte do Debian, uma vez cada, e `snapshot-debian.txt`, a data do snapshot;
+* `debian/<pacote>`: o `copyright` de cada pacote do Debian usado; `locais/`: as licenças do Mesa e do SDL.
+
+Um arquivo sem origem conhecida (nem no dpkg, nem na lista do que é compilado aqui) para o build. Os pacotes levam
+essa pasta, e o do kernel leva `Image-virt.licenca.txt`. O `dist/empacotar.sh` recusa um overlay sem `licencas/`
+(build de antes deste registro), menos com `--teste`.
+
+**Código-fonte correspondente:** `dist/fontes.sh <comum> <saída>`, depois do `empacotar.sh`, grava
+`portbench-fontes-<nome>-<id>.tar` para cada componente e os acrescenta ao manifesto (`"sources"`) e ao `SHA256SUMS`:
+
+* **kernel**: o `linux-<versão>.tar.xz` do kernel.org (conferido pelo `sha256sums.asc` dele) e o `kernel/` do
+  portbench (`virt.config`, patches, scripts);
+* **overlay e extras**: os pacotes-fonte do Debian da lista (`.dsc`, tarball original e diff do Debian), baixados do
+  `snapshot.debian.org` na data do build, as licenças e a receita (os scripts de `overlay/`). O Mesa (MIT) e o SDL
+  (zlib) ficam referenciados pela versão e pelo SHA-256 de `fontes.sha256`.
+
+São fontes grandes (as do LLVM sozinhas passam de 100 MB): o `fontes.sh` roda só ao preparar uma release.
+
+> **Falta decidir:** o repositório não tem licença própria (`LICENSE`). O que é do portbench e vai nos pacotes (o
+> `studio-pad`, o stub da libz3, os patches do kernel) aparece em `arquivos.tsv` como "portbench" sem licença
+> declarada. Os patches do kernel são GPL-2.0 de qualquer jeito, por serem obra derivada do Linux.
+
 ## Próximos passos (Épico 1)
 
-* Conferir o SHA-256 dos tarballs do Mesa e do SDL no build (imagens e apt já estão fixados).
-* Lista de pacotes Debian de cada overlay e fontes correspondentes (licenças).
+* Escolher a licença do portbench (`LICENSE` na raiz) e citá-la nos componentes "portbench" de `arquivos.tsv`.
+* Recompilar o kernel e os overlays com o registro novo (identidade, licenças) e gerar a primeira pré-release.

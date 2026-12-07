@@ -38,6 +38,7 @@ pb_stage "Baixando o Mesa $V"
 
 cd /tmp
 curl -fsSL -o mesa.tar.xz "https://archive.mesa3d.org/mesa-$V.tar.xz"
+sh /work/conferir.sh "mesa-$V.tar.xz" mesa.tar.xz
 tar xf mesa.tar.xz
 # As opções mudaram de tipo entre versões (booleano -> feature): o valor sai do tipo declarado na própria fonte.
 mapfile -t OPTS < <(python3 - "mesa-$V" "$GLVND" <<'PY'
@@ -91,6 +92,7 @@ if [ -n "$SDLV" ]; then
   pb_stage "Baixando o SDL $SDLV${KNULLI:+ e os patches do KNULLI}"
   cd /tmp
   curl -fsSL -o sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDLV/SDL2-$SDLV.tar.gz"
+  sh /work/conferir.sh "SDL2-$SDLV.tar.gz" sdl.tar.gz
   tar xf sdl.tar.gz
   if [ -n "$KNULLI" ]; then
     # os patches na ordem do buildroot (nome, em C); o do Raspberry Pi só mexe no configure do vídeo rpi
@@ -131,5 +133,9 @@ fi
 
 mkdir -p "/work/out/$DEST"
 cp -a "/tmp/inst$P/." "/work/out/$DEST/"
+# licenças (docs/formato-pacotes.md): a libdrm vem do Debian; o SDL e o resto, compilados aqui
+LIC="Mesa:/tmp/mesa-$V/docs/license.rst${SDLV:+ SDL:/tmp/SDL2-$SDLV/LICENSE.txt}" \
+  LIC_FILES="$LIC" bash /work/licencas.sh "/work/out/$DEST" "/work/out/$DEST/licencas" "libdrm.so.2=@dpkg" \
+  ${SDLV:+"libSDL2*=SDL $SDLV (libsdl.org${KNULLI:+, com os patches do KNULLI em $KNULLI})"} "*=Mesa $V (mesa3d.org)"
 ls -R "/work/out/$DEST/lib" | head -40
 echo "== Mesa $V ($PLAT) com GLES 1, glvnd: $GLVND${SDLV:+, SDL $SDLV}, prefixo $P -> $DEST"

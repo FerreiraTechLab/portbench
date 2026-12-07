@@ -1,0 +1,218 @@
+# Release dos componentes prontos (kernel, overlay comum e extras): Épico 2 de docs/plano-distribuicao.md.
+# Manual: Actions > release > Run workflow. Compila tudo do zero com os scripts do repositório (os mesmos de
+# "portbench kernel" e "portbench overlay"), confere, empacota (dist/empacotar.sh), junta as fontes (dist/fontes.sh)
+# e só então publica. Se qualquer job falhar, nenhuma release é criada; a release nasce como rascunho e só vira
+# pública depois de todos os arquivos enviados. Detalhes e como refazer: docs/release.md.
+#
+# Roda em dois lugares: no próprio repositório do portbench, ou num repositório público só de releases (o jeito
+# recomendado enquanto o código for privado: lá o runner ARM64 é gratuito e o atestado de procedência funciona).
+# Fora do repositório do código, ele busca o código em SRC_REPO, na revisão "ref", com o segredo
+# PORTBENCH_SRC_TOKEN (token só de leitura do repositório do código). A release é criada onde o workflow roda.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release (ex.: v0.1.0); não pode existir ainda"
+        required: true
+      prerelease:
+        description: "Marcar como pré-release"
+        type: boolean
+        default: true
+      overlay_runner:
+        description: "Onde compilar os overlays (ARM64 nativo, ou x86 emulado: bem mais lento)"
+        type: choice
+        options: [ubuntu-24.04-arm, ubuntu-24.04]
+        default: ubuntu-24.04-arm
+      fontes:
+        description: "Juntar o código-fonte correspondente (dist/fontes.sh; necessário numa release de verdade)"
+        type: boolean
+        default: true
+      ref:
+        description: "Revisão do código a compilar (branch, tag ou commit); só vale fora do repositório do código"
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # o repositório do código; o checkout abaixo usa o daqui quando o workflow roda nele mesmo
+  SRC_REPO: wesleiferreira98/portbench
+  # a "pasta das VMs" do CI: a CLI grava kernel e overlay em $PORTBENCH_DATA/comum, como num PC
+  PORTBENCH_DATA: ${{ github.workspace }}/../pb-lib
+  PORTBENCH_CACHE: ${{ github.workspace }}/../pb-cache
+
+jobs:
+  checar:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: wesleiferreira98/portbench
+          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
+          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+      - name: A tag ainda não existe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "tag inválida: $TAG (ex.: v0.1.0)"; exit 1; }
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "a tag $TAG já existe: uma correção sai com uma tag nova"; exit 1
+          fi
+
+  kernel:
+    needs: checar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: wesleiferreira98/portbench
+          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
+          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+      - name: Dependências (compilador cruzado)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev zstd
+      - name: Compilar (portbench kernel)
+        run: ./portbench kernel
+      - name: Conferir
+        run: dist/conferir-build.sh "$PORTBENCH_DATA/comum"
+      - name: Guardar
+        run: tar -C "$PORTBENCH_DATA/comum" --zstd -cf kernel.tar.zst Image-virt Image-virt.id
+      - uses: actions/upload-artifact@v4
+        with: { name: kernel, path: kernel.tar.zst, retention-days: 7 }
+
+  overlay:
+    needs: checar
+    runs-on: ${{ inputs.overlay_runner }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: wesleiferreira98/portbench
+          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
+          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+      - name: Emulação ARM64 (só no runner x86)
+        if: inputs.overlay_runner == 'ubuntu-24.04'
+        uses: docker/setup-qemu-action@v3
+        with: { platforms: arm64 }
+      - name: Podman
+        run: command -v podman >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
+      - name: Compilar (portbench overlay)
+        run: ./portbench overlay
+      - name: Conferir
+        run: dist/conferir-build.sh "$PORTBENCH_DATA/comum"
+      - name: Guardar
+        # tar, não o zip do upload-artifact: links simbólicos e permissões precisam chegar inteiros
+        run: tar -C "$PORTBENCH_DATA/comum" --zstd -cf overlay.tar.zst overlay
+      - uses: actions/upload-artifact@v4
+        with: { name: overlay, path: overlay.tar.zst, retention-days: 7 }
+
+  extras:
+    needs: checar
+    runs-on: ${{ inputs.overlay_runner }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: true
+      matrix:
+        perfil: [rocknix, archr, amberelec, knulli]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: wesleiferreira98/portbench
+          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
+          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+      - name: Emulação ARM64 (só no runner x86)
+        if: inputs.overlay_runner == 'ubuntu-24.04'
+        uses: docker/setup-qemu-action@v3
+        with: { platforms: arm64 }
+      - name: Podman
+        run: command -v podman >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
+      - name: Compilar (portbench overlay ${{ matrix.perfil }})
+        run: ./portbench overlay "${{ matrix.perfil }}"
+      - name: Conferir e guardar
+        run: |
+          dist/conferir-build.sh "$PORTBENCH_DATA/comum"
+          d=$(. profiles/${{ matrix.perfil }}/profile.conf; echo "${OVERLAY_EXTRA%%:*}")
+          tar -C "$PORTBENCH_DATA/comum" --zstd -cf "extra-${{ matrix.perfil }}.tar.zst" "overlay/$d"
+      - uses: actions/upload-artifact@v4
+        with: { name: "extra-${{ matrix.perfil }}", path: "extra-${{ matrix.perfil }}.tar.zst", retention-days: 7 }
+
+  empacotar:
+    needs: [kernel, overlay, extras]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: wesleiferreira98/portbench
+          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
+          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with: { path: builds }
+      - name: Juntar o comum/
+        run: |
+          mkdir -p comum
+          for t in builds/*/*.tar.zst; do tar -C comum --zstd -xf "$t"; done
+          dist/conferir-build.sh comum
+      - name: Empacotar
+        run: dist/empacotar.sh comum release --tag "${{ inputs.tag }}"
+      - name: Emulação ARM64 (o fontes.sh baixa as fontes num container arm64 da mesma base)
+        if: inputs.fontes
+        uses: docker/setup-qemu-action@v3
+        with: { platforms: arm64 }
+      - name: Fontes
+        if: inputs.fontes
+        run: dist/fontes.sh comum release
+      - name: Conferir o que vai ser publicado
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS
+          python3 -I -c 'import json; m=json.load(open("manifest.json")); assert m["format"] == 1; assert not any(c.get("test_build") for c in m["components"]), "pacote de teste"; print(len(m["components"]), "componentes")'
+          ls -la
+      - uses: actions/upload-artifact@v4
+        with: { name: release, path: release/, retention-days: 7 }
+
+  publicar:
+    needs: empacotar
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write        # criar a tag e a release
+      id-token: write        # atestado de procedência
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: wesleiferreira98/portbench
+          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
+          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: release }
+      - name: Atestado de procedência (gh attestation verify)
+        # o GitHub só oferece atestados em repositórios públicos (ou no Enterprise Cloud)
+        if: github.event.repository.private == false
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "release/*.tar*"
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PRE: ${{ inputs.prerelease }}
+        run: |
+          # rascunho primeiro: a release só fica visível com todos os arquivos já enviados
+          # a revisão do código compilado (no repositório de releases, o commit dele não diz nada)
+          SRC=$(python3 -I -c 'import json; print(json.load(open("release/manifest.json"))["commit"])')
+          R=(--repo "$GITHUB_REPOSITORY")
+          gh release create "$TAG" "${R[@]}" --draft --target "$GITHUB_SHA" --title "portbench $TAG" \
+            --notes "Componentes prontos do portbench (kernel, overlay comum e extras), compilados da revisão $SRC de $SRC_REPO. Veja manifest.json e docs/formato-pacotes.md." \
+            $([ "$PRE" = true ] && echo --prerelease)
+          gh release upload "$TAG" "${R[@]}" release/*
+          gh release edit "$TAG" "${R[@]}" --draft=false

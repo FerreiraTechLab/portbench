@@ -20,6 +20,9 @@
 #                                             .img de fora: --copiar para a pasta da VM ou --no-lugar)
 #   portbench provision <vm> [tamanho]        refaz/atualiza os arquivos do portbench no disco da VM
 #   portbench migrar                          converte o formato antigo (<dados>/build) em pastas de VM
+#   portbench componentes [--pasta P] [--json] [--de F]  kernel, overlay e extras: instalado, pedido e disponível
+#   portbench baixar <kernel|overlay|perfil|tudo>... [--pasta P] [--de F] [--mais-nova]
+#                                             baixa os componentes prontos (sem compilar; docs/release.md)
 #   portbench resolucao <vm> [LxA|perfil]     tamanho da tela da VM (no próximo boot); perfil = o do aparelho
 #   portbench run <vm> [--serial|--display gtk|dbus] [--no-audio|--audio B] [--no-ssh] [--cpus N] [--ram MB] [--res LxA] [--cpu-limit P]
 #                                             [--frontend native]: abre a interface do próprio CFW
@@ -415,8 +418,32 @@ case "$cmd" in
       sudo systemctl restart systemd-binfmt || true
     fi
     echo "OK: dependências instaladas"
-    [ -e "$COMUM/Image-virt" ] || echo "falta o kernel em $COMUM: rode portbench kernel (precisa do setup --build)"
-    [ -e "$COMUM/overlay" ] || echo "falta o overlay em $COMUM: rode portbench overlay (precisa do setup --build)"
+    if [ "${1:-}" != --build ]; then
+      # o kernel e o overlay comum prontos, sem compilar (os extras vêm com o perfil, no create ou: portbench baixar <perfil>)
+      "$0" baixar kernel overlay --so-faltando || echo "portbench: não deu para baixar os componentes prontos; tente de novo" \
+        "(portbench baixar kernel overlay) ou compile (portbench setup --build && portbench kernel && portbench overlay)"
+    else
+      [ -e "$COMUM/Image-virt" ] || echo "falta o kernel em $COMUM: rode portbench kernel"
+      [ -e "$COMUM/overlay" ] || echo "falta o overlay em $COMUM: rode portbench overlay"
+    fi
+    ;;
+
+  componentes|baixar)
+    # componentes prontos (lib/componentes.py): consulta e download, sem compilar. --pasta escolhe a pasta das VMs
+    ARGS=(); target=$LIB
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --pasta) target=$(realpath -m "${2:?--pasta <pasta das VMs>}"); shift ;;
+        *) ARGS+=("$1") ;;
+      esac
+      shift
+    done
+    use_lib "$target"
+    others=""; for l in "${LIBS[@]}"; do others="$others:$(comum_of "$l")"; done
+    sub=estado; [ "$cmd" = baixar ] && sub=baixar
+    python3 -I "$ROOT/lib/componentes.py" "$sub" "$ROOT" "$COMUM" --outros "$others" "${ARGS[@]}"
+    [ "$cmd" = baixar ] && comum_save
+    exit 0
     ;;
 
   kernel)

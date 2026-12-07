@@ -18,7 +18,7 @@ WORK="$BUILD/overlay-work"     # só esta pasta é montada no container (o :Z re
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
-cp "$HERE/src/studio-pad.c" "$HERE/inner.sh" "$HERE/apt-snapshot.sh" "$WORK/"
+cp "$HERE/src/studio-pad.c" "$HERE/inner.sh" "$HERE/apt-snapshot.sh" "$HERE/conferir.sh" "$HERE/fontes.sha256" "$HERE/licencas.sh" "$WORK/"
 # shellcheck source=../lib/progress.sh
 . "$HERE/../lib/progress.sh"
 pb_stage "Compilando o overlay comum no container (SDL, Mesa do Debian, studio-pad; emulado, ~20–40 min)"

@@ -8,29 +8,33 @@ O portbench deve permitir que um usuário do Fedora instale as dependências da 
 - [x] Criar um script de empacotamento que use uma área de build isolada e inclua somente os arquivos de cada componente. Preservar permissões e links simbólicos com tar. Manter a chave SSH e os dados de VMs fora da distribuição. (Feito: `dist/empacotar.sh`.)
 - [x] Definir um manifesto versionado com tag, arquitetura ARM64 do convidado, identificador de cada componente, requisitos de compatibilidade, nome do pacote, tamanho e SHA-256. Reutilizar a identidade existente do kernel (`kernel/id.sh`) e definir identidades para o overlay comum e os extras do mesmo jeito: um hash dos insumos de build de cada um (scripts de `overlay/` e versões fixadas), no modelo de `lib/provision-id.sh`. Assim, "compatível com o checkout" é comparar dois hashes. (Feito: `overlay/id.sh`, gravado pelo build em `overlay/.id` e `overlay/<destino>/.id`; manifesto em [formato-pacotes.md](formato-pacotes.md).)
 - [ ] Definir o comportamento quando o checkout não tem release correspondente (ex.: `main` entre duas releases, com um id que não foi publicado): oferecer a release mais nova com um aviso, como o aviso de kernel desatualizado de hoje, ou indicar o build local.
-- [ ] Fixar as versões das fontes e imagens de build usadas na publicação e registrar sua procedência. (Imagens base fixadas por digest e apt no `snapshot.debian.org` numa data fixa, em `overlay/imagens.conf`. Falta conferir o SHA-256 dos tarballs do Mesa e do SDL.) Conferir avisos de licença e disponibilizar o código-fonte correspondente, incluindo configuração e patches, conforme aplicável a cada pacote.
-- [ ] Gerar no próprio build a lista dos pacotes Debian que entram em cada overlay (Mesa, SDL, libdrm, GStreamer...), com as versões, e anexar à release as fontes correspondentes (`.dsc` e arquivos de fonte), junto com o `virt.config` e os patches do kernel (GPL). Fazer isso de forma automática, não à mão.
+- [ ] Fixar as versões das fontes e imagens de build usadas na publicação e registrar sua procedência. (Feito para as fontes: imagens base por digest e apt no `snapshot.debian.org` em `overlay/imagens.conf`; SHA-256 dos tarballs do Mesa e do SDL em `overlay/fontes.sha256`. Falta a parte de licenças.) Conferir avisos de licença e disponibilizar o código-fonte correspondente, incluindo configuração e patches, conforme aplicável a cada pacote.
+- [x] Gerar no próprio build a lista dos pacotes Debian que entram em cada overlay (Mesa, SDL, libdrm, GStreamer...), com as versões, e anexar à release as fontes correspondentes (`.dsc` e arquivos de fonte), junto com o `virt.config` e os patches do kernel (GPL). Fazer isso de forma automática, não à mão. (Feito: `overlay/licencas.sh` no build e `dist/fontes.sh` na release. Falta a licença do próprio portbench.)
 
 **Aceite.** Cada pacote pode ser extraído isoladamente, o manifesto permite selecionar a versão compatível com o checkout e a lista de arquivos corresponde ao componente anunciado.
 
 ## Épico 2 Build e publicação no GitHub
 
-- [ ] Criar um workflow manual que reutilize os scripts de `kernel/` e `overlay/`. Executar o kernel, o overlay comum e os extras em jobs separados. Compilar os overlays nos runners ARM64 do GitHub (`ubuntu-24.04-arm`, gratuitos para repositório público), nativos e sem `qemu-user-static`; o kernel pode seguir no x86 com compilador cruzado.
-- [ ] Conferir os arquivos esperados, a arquitetura dos binários e os hashes antes de reunir os pacotes, o manifesto e os materiais de licença.
-- [ ] Gerar atestados de procedência dos pacotes (`actions/attest-build-provenance`). O SHA-256 do manifesto vem do mesmo lugar que o pacote: protege contra download corrompido, não contra uma release adulterada. Com o atestado, a origem pode ser conferida com `gh attestation verify`.
+- [x] Criar um workflow manual que reutilize os scripts de `kernel/` e `overlay/`. Executar o kernel, o overlay comum e os extras em jobs separados. Compilar os overlays nos runners ARM64 do GitHub (`ubuntu-24.04-arm`, gratuitos para repositório público), nativos e sem `qemu-user-static`; o kernel pode seguir no x86 com compilador cruzado.
+- [x] Conferir os arquivos esperados, a arquitetura dos binários e os hashes antes de reunir os pacotes, o manifesto e os materiais de licença.
+- [x] Gerar atestados de procedência dos pacotes (`actions/attest-build-provenance`). O SHA-256 do manifesto vem do mesmo lugar que o pacote: protege contra download corrompido, não contra uma release adulterada. Com o atestado, a origem pode ser conferida com `gh attestation verify`.
 - [ ] Publicar uma pré-release de teste e medir tamanho e duração dos builds. Configurar a publicação estável por tag depois da validação de ponta a ponta. Publicar a release somente quando todos os pacotes e o manifesto estiverem disponíveis.
-- [ ] Registrar como executar novamente um build e como publicar uma correção com uma nova versão.
+- [x] Registrar como executar novamente um build e como publicar uma correção com uma nova versão.
+
+(Feito: `.github/workflows/release.yml`, `dist/conferir-build.sh` e [release.md](release.md). O atestado só roda em repositório público. Falta a pré-release de teste, que precisa do workflow no GitHub.)
 
 **Aceite.** Uma tag identifica a revisão usada para produzir todos os arquivos publicados, e a falha de um job impede a publicação de uma release incompleta.
 
 ## Épico 3 Instalação e atualização pela CLI
 
-- [ ] Implementar comandos de consulta, instalação e atualização de componentes. Permitir operar sobre o kernel, o overlay comum e os extras selecionados em uma biblioteca de VMs. Expor versões, tamanhos e disponibilidade em JSON para a GUI.
-- [ ] Resolver a versão compatível antes do download. Reutilizar os componentes compatíveis de outras bibliotecas quando disponíveis e baixar somente os que faltam ou foram selecionados para atualização.
-- [ ] Baixar sem `sudo` para uma área temporária, conferir tamanho e SHA-256 (e o atestado, quando o `gh` estiver disponível) e validar a estrutura do pacote antes de instalar. Preservar links válidos e impedir que a extração escreva fora da área de preparação.
-- [ ] Serializar alterações na mesma biblioteca e ativar cada componente após validação completa. Preservar a instalação anterior em caso de download interrompido, pacote inválido ou falha ao gravar. Atualizar um extra sem substituir o overlay comum ou os outros extras.
-- [ ] Integrar a instalação à organização atual de `comum/`, à cópia entre bibliotecas e ao cache com `comum.tar` de discos exFAT e NTFS. Reconhecer componentes de instalações existentes e builds locais.
-- [ ] Fazer `./portbench setup` instalar as dependências do Fedora e baixar o kernel e o overlay comum. Usar `sudo` na etapa de pacotes do Fedora. Atualizar `help` e manter `setup --build`, `kernel` e `overlay` para builds locais.
+- [x] Implementar comandos de consulta, instalação e atualização de componentes. Permitir operar sobre o kernel, o overlay comum e os extras selecionados em uma biblioteca de VMs. Expor versões, tamanhos e disponibilidade em JSON para a GUI.
+- [x] Resolver a versão compatível antes do download. Reutilizar os componentes compatíveis de outras bibliotecas quando disponíveis e baixar somente os que faltam ou foram selecionados para atualização.
+- [x] Baixar sem `sudo` para uma área temporária, conferir tamanho e SHA-256 (e o atestado, quando o `gh` estiver disponível) e validar a estrutura do pacote antes de instalar. Preservar links válidos e impedir que a extração escreva fora da área de preparação.
+- [x] Serializar alterações na mesma biblioteca e ativar cada componente após validação completa. Preservar a instalação anterior em caso de download interrompido, pacote inválido ou falha ao gravar. Atualizar um extra sem substituir o overlay comum ou os outros extras.
+- [x] Integrar a instalação à organização atual de `comum/`, à cópia entre bibliotecas e ao cache com `comum.tar` de discos exFAT e NTFS. Reconhecer componentes de instalações existentes e builds locais.
+- [x] Fazer `./portbench setup` instalar as dependências do Fedora e baixar o kernel e o overlay comum. Usar `sudo` na etapa de pacotes do Fedora. Atualizar `help` e manter `setup --build`, `kernel` e `overlay` para builds locais.
+
+(Feito: `lib/componentes.py`, `portbench componentes` e `portbench baixar`, testados com uma release local. Atestado no download: ainda não. Falta validar com uma release publicada, num Fedora limpo.)
 
 **Aceite.** Em um Fedora limpo, o setup deixa o kernel e o overlay comum prontos sem compiladores. Atualizar apenas o kernel ou apenas um overlay funciona com a mesma CLI, inclusive ao repetir uma operação que falhou.
 

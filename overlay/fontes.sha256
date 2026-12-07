@@ -1,0 +1,12 @@
+# overlay/fontes.sha256 — SHA-256 dos tarballs que os builds do overlay baixam (conferidos por overlay/conferir.sh).
+# Uma versão nova (do Mesa no OVERLAY_EXTRA de um perfil, ou do SDL) precisa da linha dela aqui, ou o build para.
+# Entra na identidade do overlay (overlay/id.sh).
+#
+# Mesa: os valores oficiais, das notas de versão (docs/relnotes/<versão>.rst no repositório do Mesa).
+592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6  mesa-25.0.7.tar.xz
+bce5f7fbebb934373b86c999a064d52fb5065878dc57f287f95346648ec832e9  mesa-26.2.4.tar.xz
+04294f75d22e9f61cd1e050206bc48b3d39366e788f1803a3368e3d5a872ce18  mesa-26.2.7.tar.xz
+cd3d6c60121dea73abbae99d399dc2facaecde1a8c6bd647e6d85410ff4b577b  mesa-23.3.6.tar.xz
+# SDL: o projeto não publica hash (só a assinatura .sig); calculados dos tarballs da release no GitHub em 2026-12-07.
+332cb37d0be20cb9541739c61f79bae5a477427d79ae85e352089afdaf6666e4  SDL2-2.28.5.tar.gz
+0ca83e9c9b31e18288c7ec811108e58bac1f1bb5ec6577ad386830eac51c787e  SDL2-2.32.8.tar.gz

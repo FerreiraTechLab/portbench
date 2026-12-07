@@ -16,6 +16,7 @@ echo "== Mesa no container: $(dpkg-query -W -f='${Version}' libegl-mesa0)"
 # ---------- SDL com KMSDRM ----------
 cd /tmp
 curl -fsSL -o SDL2.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL2-$SDL_VERSION.tar.gz"
+sh /work/conferir.sh "SDL2-$SDL_VERSION.tar.gz" SDL2.tar.gz
 tar xf SDL2.tar.gz
 # incompatible-pointer-types: o GCC 14 tornou erro o que no SDL_pipewire.c do 2.28.5 era aviso
 # (pw_proxy* onde os headers novos do PipeWire declaram pw_node*; o ponteiro é o mesmo objeto)
@@ -102,6 +103,13 @@ find "$L" -type f -name '*.so*' -exec patchelf --set-rpath /usr/lib/aarch64-linu
 for f in "$B"/*; do
   if file "$f" | grep 'ELF.*dynamically linked' >/dev/null; then patchelf --set-rpath /usr/lib/aarch64-linux-gnu "$f"; fi
 done
+
+# ---------- licenças: de onde veio cada arquivo (docs/formato-pacotes.md) ----------
+# o que não é compilado aqui sai dos pacotes do Debian (do snapshot fixado); sem origem conhecida, o build para
+LIC_FILES="SDL:/tmp/SDL2-$SDL_VERSION/LICENSE.txt" bash /work/licencas.sh "$O" "$O/licencas" \
+  "libSDL2*=SDL $SDL_VERSION (libsdl.org)" "testgles2=SDL $SDL_VERSION (teste)" "testgamecontroller=SDL $SDL_VERSION (teste)" \
+  "*.bmp=SDL $SDL_VERSION (imagens dos testes)" "studio-pad=portbench (overlay/src/studio-pad.c)" \
+  "libz3.so.4=portbench (stub gerado no build)" "50_mesa.json=portbench (gerado no build)"
 
 echo "== overlay: $(du -sh "$O" | cut -f1), $(ls "$L" | wc -l) bibliotecas"
 echo "== GLIBC máxima exigida: $( (find "$L" "$B" -type f -exec objdump -T {} \; 2>/dev/null || true) | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -n 1)"
