@@ -36,9 +36,17 @@ Um componente sem o arquivo de identidade foi compilado antes deste registro. El
 o trata como **build local de versão desconhecida**: usa, não o substitui sem pedir e avisa que pode estar
 desatualizado.
 
-> Pendência do Épico 1: as imagens base do container (`debian:trixie`, `debian:bookworm`) não estão fixadas por
-> digest, então dois builds da mesma identidade podem sair de pacotes Debian diferentes. A identidade só fica exata
-> quando a base for fixada e entrar no hash.
+As imagens base do container estão fixadas por digest em `overlay/imagens.conf` (variante arm64 de
+`debian:trixie` e `debian:bookworm`), e o digest entra na identidade: o comum usa o do trixie; um extra, o da base
+do seu `OVERLAY_EXTRA`.
+
+O `apt-get install` dentro do container também está fixado: `overlay/apt-snapshot.sh` aponta o apt para o
+`snapshot.debian.org` na data de `DEBIAN_SNAPSHOT` (`overlay/imagens.conf`), a mesma de onde as imagens foram geradas.
+A data e o script entram na identidade. Os outros downloads do build têm versão fixa: os tarballs do Mesa e do SDL
+pela versão, e os patches do SDL do KNULLI pelo commit.
+
+> Pendência do Épico 1: conferir o SHA-256 dos tarballs do Mesa e do SDL no build. A versão fixa o nome do arquivo,
+> mas um arquivo trocado no servidor passaria sem aviso.
 
 ## Arquivo do pacote
 
@@ -138,5 +146,5 @@ dist/empacotar.sh <comum> <saída> --teste                           # aceita bu
 
 ## Próximos passos (Épico 1)
 
-* Fixar as imagens base por digest e incluí-las na identidade.
+* Conferir o SHA-256 dos tarballs do Mesa e do SDL no build (imagens e apt já estão fixados).
 * Lista de pacotes Debian de cada overlay e fontes correspondentes (licenças).

@@ -30,6 +30,7 @@ case ",$PLAT," in *,x11,*) PKGS="$PKGS libx11-dev libx11-xcb-dev libxext-dev lib
   libxshmfence-dev libxrandr-dev libxxf86vm-dev libxcb-glx0-dev libxcb-dri2-0-dev" ;; esac
 # no container emulado (arm64 no PC x86) o apt leva minutos sem imprimir nada: avisa as etapas
 pb_stage "Instalando as ferramentas de compilação no container (emulado: minutos sem saída)"
+sh /work/apt-snapshot.sh           # pacotes numa data fixa (overlay/imagens.conf)
 apt-get update -qq
 # shellcheck disable=SC2086
 apt-get install -y -qq --no-install-recommends $PKGS >/dev/null

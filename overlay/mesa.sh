@@ -17,7 +17,7 @@ BASE=${6:-trixie}; GLVND=${7:-sim}; SDLV=${8-}; KNULLI=${9-}
 WORK="$BUILD/mesa-work-$(echo "$DEST" | tr / _)"
 
 rm -rf "$WORK"; mkdir -p "$WORK"
-cp "$HERE/inner-mesa.sh" "$HERE/../lib/progress.sh" "$WORK/"
+cp "$HERE/inner-mesa.sh" "$HERE/apt-snapshot.sh" "$HERE/../lib/progress.sh" "$WORK/"
 # o container grava o progresso em /work/progresso; daqui ele segue para o arquivo da interface
 FWD=""
 if [ -n "${PORTBENCH_PROGRESS:-}" ]; then
@@ -26,8 +26,13 @@ if [ -n "${PORTBENCH_PROGRESS:-}" ]; then
   FWD=$!
 fi
 trap '[ -n "$FWD" ] && kill "$FWD" 2>/dev/null' EXIT
-podman run --rm --platform linux/arm64 -v "$WORK":/work:Z ${PORTBENCH_PROGRESS:+-e PORTBENCH_PROGRESS=/work/progresso} \
-  docker.io/library/debian:"$BASE" bash /work/inner-mesa.sh "$V" "$P" "$PLAT" "$DEST" "$GLVND" "$SDLV" "$KNULLI"
+# imagem base fixada por digest (overlay/imagens.conf): DEBIAN_TRIXIE, DEBIAN_BOOKWORM...
+. "$HERE/imagens.conf"
+VAR="DEBIAN_$(echo "$BASE" | tr '[:lower:]' '[:upper:]')"
+IMG=${!VAR:-}
+[ -n "$IMG" ] || { echo "ERRO: base '$BASE' sem imagem fixada em overlay/imagens.conf ($VAR)"; exit 1; }
+podman run --rm --platform linux/arm64 -v "$WORK":/work:Z -e DEBIAN_SNAPSHOT="$DEBIAN_SNAPSHOT" ${PORTBENCH_PROGRESS:+-e PORTBENCH_PROGRESS=/work/progresso} \
+  "$IMG" bash /work/inner-mesa.sh "$V" "$P" "$PLAT" "$DEST" "$GLVND" "$SDLV" "$KNULLI"
 [ -n "$FWD" ] && { sleep 1; kill "$FWD" 2>/dev/null; FWD=""; }
 mkdir -p "$(dirname "$BUILD/overlay/$DEST")"
 rm -rf "${BUILD:?}/overlay/$DEST"

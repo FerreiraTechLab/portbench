@@ -4,6 +4,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 SDL_VERSION=2.28.5
 
+sh /work/apt-snapshot.sh           # pacotes numa data fixa (overlay/imagens.conf)
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential cmake ninja-build pkg-config curl ca-certificates patchelf file binutils \

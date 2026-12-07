@@ -18,13 +18,15 @@ WORK="$BUILD/overlay-work"     # só esta pasta é montada no container (o :Z re
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
-cp "$HERE/src/studio-pad.c" "$HERE/inner.sh" "$WORK/"
+cp "$HERE/src/studio-pad.c" "$HERE/inner.sh" "$HERE/apt-snapshot.sh" "$WORK/"
 # shellcheck source=../lib/progress.sh
 . "$HERE/../lib/progress.sh"
 pb_stage "Compilando o overlay comum no container (SDL, Mesa do Debian, studio-pad; emulado, ~20–40 min)"
 
-podman run --rm --platform linux/arm64 -v "$WORK":/work:Z \
-  docker.io/library/debian:trixie bash /work/inner.sh
+# imagem base fixada por digest (overlay/imagens.conf)
+. "$HERE/imagens.conf"
+podman run --rm --platform linux/arm64 -v "$WORK":/work:Z -e DEBIAN_SNAPSHOT="$DEBIAN_SNAPSHOT" \
+  "$DEBIAN_TRIXIE" bash /work/inner.sh
 
 # a parte de cada perfil (OVERLAY_EXTRA: rocknix-mesa, archr-mesa...) fica: leva quase uma hora para compilar
 if [ -d "$BUILD/overlay" ]; then
