@@ -88,6 +88,7 @@ while read -r type name id profs; do
   fi
   r="$STAGE/$name"; mkdir -p "$r/licencas" "$r/receita"
   : > "$STAGE/lista-$name"; snap=""
+  [ -s "${dirs[0]}/arquivos.tsv" ] || die "$name sem licencas/arquivos.tsv em $COMUM (build de antes do registro de licenças: recompile)"
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
     mkdir -p "$r/licencas/$(basename "$(dirname "$d")")"
@@ -95,14 +96,20 @@ while read -r type name id profs; do
     cat "$d/fontes-debian.tsv" >> "$STAGE/lista-$name"
     [ -f "$d/snapshot-debian.txt" ] && snap=$(cat "$d/snapshot-debian.txt")
   done
-  [ -s "$STAGE/lista-$name" ] || die "$name sem licencas/fontes-debian.tsv em $COMUM (build de antes do registro de licenças: recompile)"
   LC_ALL=C sort -u -o "$STAGE/lista-$name" "$STAGE/lista-$name"
-  echo "fontes: $name: $(wc -l < "$STAGE/lista-$name") pacotes-fonte do Debian (snapshot ${snap:-$DEBIAN_SNAPSHOT})"
-  debian_sources "$img" "${snap:-$DEBIAN_SNAPSHOT}" "$STAGE/lista-$name" "$r/debian"
+  # lista vazia é normal: um extra pode ser só o Mesa compilado aqui (AmberELEC, Arch R, ROCKNIX)
+  deb="nada: este componente não leva nenhum arquivo do Debian"
+  if [ -s "$STAGE/lista-$name" ]; then
+    deb="os pacotes-fonte do Debian de que saíram os arquivos (snapshot.debian.org, ${snap:-$DEBIAN_SNAPSHOT})"
+    echo "fontes: $name: $(wc -l < "$STAGE/lista-$name") pacotes-fonte do Debian (snapshot ${snap:-$DEBIAN_SNAPSHOT})"
+    debian_sources "$img" "${snap:-$DEBIAN_SNAPSHOT}" "$STAGE/lista-$name" "$r/debian"
+  else
+    echo "fontes: $name: sem arquivos do Debian, só o que é compilado aqui"
+  fi
   cp -a "$ROOT/overlay/." "$r/receita/"
   cat > "$r/LEIA-ME.txt" <<EOF
 Fontes do componente $name do portbench (identidade $id).
-  debian/    os pacotes-fonte do Debian de que saíram os arquivos (snapshot.debian.org, ${snap:-$DEBIAN_SNAPSHOT})
+  debian/    $deb
   licencas/  de onde veio cada arquivo (arquivos.tsv) e as licenças (copyright do Debian, Mesa, SDL)
   receita/   os scripts de overlay/ que montam o componente; o Mesa e o SDL compilados aqui são baixados pela
              versão e conferidos pelo SHA-256 de receita/fontes.sha256
