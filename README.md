@@ -122,7 +122,8 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
   [docs/formato-pacotes.md](docs/formato-pacotes.md).
 * **Atualizar uma VM** depois de mudanças no repositório: `./portbench provision <vm>` (pede o sudo, com a VM
   desligada) refaz os arquivos do portbench no disco dela, sem mexer nos jogos nem no CFW. Ele grava a versão em
-  `<pasta da VM>/provision.id` (`lib/provision-id.sh`), e a interface avisa no topo quando o repositório mudou depois
+  `<pasta da VM>/provision.id` (a dos arquivos do repositório, `lib/provision-id.sh`, e a de cada overlay aplicado).
+  Um overlay baixado só vale para uma VM depois disso; o kernel não fica no disco e vale no próximo boot. A interface avisa no topo quando o repositório mudou depois
   ("Atualizar a VM"); a mesma ação fica no menu ⋮ da VM.
 * **Tamanho da tela**: a VM sobe com a resolução do aparelho (`RES` do perfil, 640x480 nos perfis de hoje).
   `./portbench resolucao <vm> 1280x720` muda a dela a partir do próximo boot (grava no `vm.conf`; `perfil` volta à do

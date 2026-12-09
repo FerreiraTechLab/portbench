@@ -105,7 +105,9 @@ def vm_info(v, prof):
     return {"vm": v["id"], "perfil": v["profile"], "cfw": prof.get("name", v["profile"]),
             "ligada": v["running"], "tela": bool(v["bus"]), "ssh_porta": int(v["ssh_port"]) if v.get("ssh_port") else None,
             "pasta": os.path.join(v["lib"], v["name"]), "disco": v["disk"],
-            "portmaster": prof.get("portmaster", False)}
+            "portmaster": prof.get("portmaster", False),
+            # overlays já baixados que o disco desta VM ainda não tem (quem aplica é o usuário: portbench provision)
+            "overlay_pendente": v.get("overlay_pending", [])}
 
 
 def need_on(v, screen=False):

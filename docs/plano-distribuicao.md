@@ -42,10 +42,12 @@ O portbench deve permitir que um usuário do Fedora instale as dependências da 
 
 Já existe a base: o `provision` grava em `<pasta da VM>/provision.id` a versão dos arquivos do repositório que instalou (`lib/provision-id.sh`), o `portbench json` compara (`provision_current`: em dia, desatualizada ou desconhecida) e a interface avisa "Atualizar a VM". O `provision` recusa rodar com a VM ligada.
 
-- [ ] Estender o mesmo registro com as identidades do overlay comum e do extra do perfil aplicadas no último provisionamento bem-sucedido, em vez de criar um segundo mecanismo.
-- [x] Incluir a comparação no estado JSON da bancada. Para VMs antigas sem esse registro, indicar versão desconhecida e permitir o provisionamento pelo fluxo existente. (Feito para os arquivos do repositório; falta incluir o overlay.)
-- [ ] Usar `provision` para aplicar a atualização com a VM desligada (a recusa com a VM ligada já existe). Validar a sincronização do overlay selecionado para a biblioteca da VM antes do provisionamento e gravar as versões aplicadas depois do sucesso.
-- [ ] Indicar que um kernel instalado será usado no próximo boot. Para overlays, indicar quando ainda é preciso aplicar a atualização à VM.
+- [x] Estender o mesmo registro com as identidades do overlay comum e do extra do perfil aplicadas no último provisionamento bem-sucedido, em vez de criar um segundo mecanismo.
+- [x] Incluir a comparação no estado JSON da bancada. Para VMs antigas sem esse registro, indicar versão desconhecida e permitir o provisionamento pelo fluxo existente. (Feito: `provision_current` para os arquivos do repositório e `overlays`/`overlay_pending` para os overlays.)
+- [x] Usar `provision` para aplicar a atualização com a VM desligada (a recusa com a VM ligada já existe). Validar a sincronização do overlay selecionado para a biblioteca da VM antes do provisionamento e gravar as versões aplicadas depois do sucesso.
+- [x] Indicar que um kernel instalado será usado no próximo boot. Para overlays, indicar quando ainda é preciso aplicar a atualização à VM.
+
+(Feito: a comparação é entre o disco da VM e o `comum/` da pasta dela; o aviso aparece na interface, no `portbench baixar` e no `agente estado` (`overlay_pendente`). Um overlay local sem identidade não gera pendência. Falta validar com um `provision` de verdade, que pede o sudo.)
 
 **Aceite.** A interface distingue os componentes já baixados daqueles ainda pendentes em cada disco. Aplicar um overlay preserva os jogos e as configurações do usuário.
 
@@ -54,7 +56,7 @@ Já existe a base: o `provision` grava em `<pasta da VM>/provision.id` a versão
 - [ ] Trocar as ações de compilação no primeiro uso e em **Nova VM** por **Baixar componentes**. Quando o perfil exigir um extra, incluí-lo no download antes da criação.
 - [ ] Adicionar **Configurações → Componentes da VM** com seleção da biblioteca, versões instaladas e disponíveis, tamanhos e ações independentes **Atualizar kernel** e **Atualizar overlays**. Permitir escolher os extras por perfil.
 - [ ] Reutilizar os trabalhos em segundo plano e o diálogo de progresso da GUI. Mostrar falhas de rede ou validação e permitir nova tentativa. Quando faltarem dependências para abrir a própria GUI, documentar a entrada pelo `./portbench setup`.
-- [x] Exibir **Aplicar atualização à VM** quando o provisionamento estiver pendente, usando a ação existente e indicando que a VM precisa estar desligada. (Feito: aviso "Atualizar a VM" no topo e a ação no menu ⋮; falta o texto específico quando a causa for o overlay.)
+- [x] Exibir **Aplicar atualização à VM** quando o provisionamento estiver pendente, usando a ação existente e indicando que a VM precisa estar desligada. (Feito: aviso "Atualizar a VM" no topo e a ação no menu ⋮, com texto próprio quando a causa é o overlay.)
 
 **Aceite.** Depois de instalar as dependências do Fedora, o usuário consegue preparar os componentes, criar uma VM e atualizar kernel ou overlays pela GUI, com indicação da biblioteca afetada.
 

@@ -1014,13 +1014,20 @@ class Window(Adw.ApplicationWindow):
             else:
                 title = f"Falta compilar o overlay do perfil {p['id']}: sem ele, {v['id']} liga sem gráfico."
                 button, self._banner = "Compilar e atualizar a VM", "extra"
-        elif v and v["disk"] and v.get("provision_current") is not True and not self.jobs.get(v["id"]):
-            if v.get("provision_current") is False:
+        elif v and v["disk"] and not self.jobs.get(v["id"]) and (
+                v.get("provision_current") is not True or v.get("overlay_pending")):
+            if v.get("overlay_pending"):
+                # baixado ou compilado para a pasta das VMs, mas o disco desta VM ainda tem o anterior
+                title = (f"O gráfico novo ({', '.join(v['overlay_pending'])}) já está na pasta das VMs, mas falta "
+                         f"aplicá-lo ao disco de {v['id']}" + (" (desligue-a antes)." if v["running"] else "."))
+            elif v.get("provision_current") is False:
                 title = (f"Os arquivos do portbench em {v['id']} são de antes de mudanças no repositório "
                          "(correções do perfil, scripts da VM).")
             else:
                 title = f"Os arquivos do portbench em {v['id']} foram instalados por uma versão antiga do portbench."
             button, self._banner = "Atualizar a VM", "update"
+        elif v and v.get("kernel_next_boot"):
+            title, self._banner = f"O kernel foi atualizado: {v['id']} passa a usá-lo no próximo boot.", "info"
         elif st["warning"]:
             title, self._banner = st["warning"], "info"
         if self._banner:

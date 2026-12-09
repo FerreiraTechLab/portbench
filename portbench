@@ -280,6 +280,42 @@ sync_comum() {
   if [ "$copied" = 1 ]; then comum_save; fi
 }
 
+# O overlay (comum e, se houver, o extra do perfil carregado) que faltar vem de outra pasta, com a identidade (.id) e
+# as licenças da mesma pasta de onde veio. comum/overlay pode existir só com um extra: quem diz que o comum está lá é
+# o opt/studio. O que já existe nunca é trocado aqui (trocar de versão: portbench baixar).
+sync_overlay() {
+  local l c d x=${OVERLAY_EXTRA:-}
+  x=${x%%:*}
+  if [ ! -d "$COMUM/overlay/opt/studio" ]; then
+    for l in "${LIBS[@]}"; do
+      c=$(comum_of "$l")
+      [ "$c" != "$COMUM" ] && [ -d "$c/overlay/opt/studio" ] && [ -d "$c/overlay/usr" ] || continue
+      echo "portbench: copiando o overlay comum de $l para $LIBDIR (uma vez)"
+      mkdir -p "$COMUM/overlay"
+      # opt por último: é ele que diz que o overlay comum está completo
+      for d in usr licencas .id opt; do
+        rm -rf "${COMUM:?}/overlay/$d"
+        [ -e "$c/overlay/$d" ] || continue
+        rm -rf "$COMUM/overlay/$d.part"
+        cp -a "$c/overlay/$d" "$COMUM/overlay/$d.part" && mv "$COMUM/overlay/$d.part" "$COMUM/overlay/$d"
+      done
+      comum_save
+      break
+    done
+  fi
+  if [ -n "$x" ]; then sync_comum "overlay/$x"; fi
+}
+
+# identidades do overlay de uma pasta comum/, para o perfil carregado: "overlay=<id>;<extra>=<id>". Vazio depois do =
+# quer dizer presente sem identidade (build local de antes do registro); ausente não aparece.
+overlay_ids() {
+  local x=${OVERLAY_EXTRA:-} out=""
+  x=${x%%:*}
+  [ -d "$1/overlay/opt/studio" ] && out="overlay=$(cat "$1/overlay/.id" 2>/dev/null || true)"
+  [ -n "$x" ] && [ -d "$1/overlay/$x" ] && out="$out;$x=$(cat "$1/overlay/$x/.id" 2>/dev/null || true)"
+  echo "${out#;}"
+}
+
 # Kernel que o repositório pede (kernel/id.sh: versão, opções do virt.config e patches). O kernel/build.sh grava a
 # do que compilou em Image-virt.id; um Image-virt sem ela, ou com outra, é de antes de alguma mudança (ex.: uma
 # opção que um perfil novo precisa) e está desatualizado.
@@ -381,9 +417,12 @@ need_disk() {
 provision_vm() {
   local img size=${1:-$DEFAULT_SIZE}
   img=$(vm_image)
-  sync_comum overlay ${OVERLAY_EXTRA:+"overlay/${OVERLAY_EXTRA%%:*}"}
+  sync_overlay
   [ -n "$img" ] && [ -f "$img" ] || die "a imagem da VM ${VMREF:-$VM} não existe: ${img:-(IMAGE vazio em $VDIR/vm.conf)}"
   ensure_ssh_key
+  # trava dos componentes (lib/componentes.py): o provision a segura para o overlay não ser trocado no meio da cópia.
+  # Criada aqui, sem root, para continuar sendo do usuário
+  : >> "$COMUM/.portbench-componentes.lock"
   pb_stage "Pedindo permissão de administrador (sudo) para mexer no disco da VM"
   pb_sudo
   exec sudo ROOT="$ROOT" COMUM="$COMUM" VDIR="$VDIR" PORTBENCH_PROGRESS="${PORTBENCH_PROGRESS:-}" \
@@ -442,7 +481,11 @@ case "$cmd" in
     others=""; for l in "${LIBS[@]}"; do others="$others:$(comum_of "$l")"; done
     sub=estado; [ "$cmd" = baixar ] && sub=baixar
     python3 -I "$ROOT/lib/componentes.py" "$sub" "$ROOT" "$COMUM" --outros "$others" "${ARGS[@]}"
-    [ "$cmd" = baixar ] && comum_save
+    if [ "$cmd" = baixar ]; then
+      comum_save
+      # o que ainda falta para as VMs desta pasta usarem o que foi baixado
+      "$0" json 2>/dev/null | python3 -I "$ROOT/lib/pendencias.py" "$LIBDIR" || true
+    fi
     exit 0
     ;;
 
@@ -534,9 +577,9 @@ case "$cmd" in
     {
       printf 'WARN\t%s\n' "$LIB_WARN"
       for l in "${LIBS[@]}"; do
-        printf 'L\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$l" "$(lib_source "$l")" "$([ "$l" = "$LIB" ] && echo 1)" \
-          "$([ -f "$(comum_of "$l")/Image-virt" ] && echo 1)" "$([ -d "$(comum_of "$l")/overlay" ] && echo 1)" \
-          "$([ -d "$l/build" ] && echo 1)" "$(kernel_current "$(comum_of "$l")" && echo 1)"
+        printf 'L\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$l" "$(lib_source "$l")" "$([ "$l" = "$LIB" ] && echo 1)" \
+          "$([ -f "$(comum_of "$l")/Image-virt" ] && echo 1)" "$([ -d "$(comum_of "$l")/overlay/opt/studio" ] && echo 1)" \
+          "$([ -d "$l/build" ] && echo 1)" "$(kernel_current "$(comum_of "$l")" && echo 1)" "$(comum_of "$l")"
       done
       for c in "$ROOT"/profiles/*/profile.conf; do
         [ -f "$c" ] || continue
@@ -556,9 +599,12 @@ case "$cmd" in
             [ -f "$ROOT/profiles/$p/profile.conf" ] && . "$ROOT/profiles/$p/profile.conf"
             # shellcheck source=/dev/null
             . "$v"
-            printf 'V\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" "$l" "${SSH_HOST_PORT:-}" \
+            OVERLAY_EXTRA=${OVERLAY_EXTRA:-}; c=$(comum_of "$l")
+            printf 'V\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$VDIR")" "$PROFILE" "$(vm_image)" "$l" "${SSH_HOST_PORT:-}" \
               "${RAM:-}" "$([ -f "$VDIR/sd2.qcow2" ] && echo 1)" "$(vm_ref "$VDIR")" "${RES:-}" \
-              "$(cat "$VDIR/provision.id" 2>/dev/null)" )
+              "$(head -n 1 "$VDIR/provision.id" 2>/dev/null)" \
+              "$(sed 1d "$VDIR/provision.id" 2>/dev/null | paste -sd ';')" "$(overlay_ids "$c")" \
+              "$(cat "$c/Image-virt.id" 2>/dev/null)" "$c" )
         done
       done
     } | python3 -I "$ROOT/lib/status.py" "$RUNDIR"
@@ -654,7 +700,7 @@ case "$cmd" in
     VDIR="$TARGET/$VM"
     # antes de descompactar gigabytes: o kernel e o overlay desta pasta (copiados de outra, se for preciso)
     pb_stage "Conferindo o kernel e o overlay da pasta das VMs"
-    sync_comum Image-virt overlay ${OVERLAY_EXTRA:+"overlay/${OVERLAY_EXTRA%%:*}"}
+    sync_comum Image-virt; sync_overlay
     miss=$(overlay_missing)
     [ -z "$miss" ] || die "falta compilar $miss (nenhuma pasta das VMs tem); compile e rode o create de novo"
     [ -f "$SRC" ] || die "imagem não encontrada: $SRC"
@@ -712,9 +758,11 @@ case "$cmd" in
   provision)
     load_vm "${1:-}"
     vm_off || die "desligue a VM ${VMREF:-$VM} antes (o provision mexe no disco dela)"
-    # antes do sudo: sem o overlay comum, o provision quebraria no meio e deixaria o disco com dono root
+    # o que faltar vem de outra pasta das VMs; só então confere, antes do sudo: sem o overlay comum, o provision
+    # quebraria no meio e deixaria o disco com dono root
+    sync_overlay
     miss=$(overlay_missing)
-    [ -z "$miss" ] || die "falta compilar $miss; compile e rode o provision de novo"
+    [ -z "$miss" ] || die "falta $miss; baixe (portbench baixar overlay${OVERLAY_EXTRA:+ $PROFILE}) ou compile, e rode o provision de novo"
     provision_vm "${2:-}"
     ;;
 
@@ -897,6 +945,8 @@ case "$cmd" in
       -device virtio-keyboard-pci \
       -audiodev "$AUDIO,id=snd0" -device virtio-sound-pci,audiodev=snd0 \
       -qmp "unix:$(QMP),server,nowait")
+    # com qual kernel esta VM subiu: se ele for trocado com ela ligada, o novo só vale no próximo boot (portbench json)
+    cp "$KERNEL.id" "$RUNDIR/$VM.kernel" 2>/dev/null || rm -f "$RUNDIR/$VM.kernel"
     if [ "$MODE" != dbus ]; then exec "${QEMU[@]}"; fi
     # tela no D-Bus: o barramento da VM sobe antes do QEMU e é encerrado depois dele (também se a interface
     # fechar o terminal: o SIGHUP chega aos dois)

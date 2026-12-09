@@ -4,12 +4,14 @@
 Entrada (stdin), uma linha por item, separada por TAB:
   WARN  <aviso sobre pastas inacessíveis>
   L     <pasta das VMs>  <cartucho|pc|adicionada|variavel>  <1 se padrão>  <1 se tem kernel>  <1 se tem overlay>
-        <1 se tem build/ antigo>  <1 se o kernel é o que o repositório pede (kernel/id.sh)>
+        <1 se tem build/ antigo>  <1 se o kernel é o que o repositório pede (kernel/id.sh)>  <a pasta comum/ dela>
   P     <perfil>  <NAME>  <SSH_HOST_PORT>  <FRONTEND_START>  <BATTERY_DRAIN>  <parte extra do overlay (OVERLAY_EXTRA)>
         <PORTMASTER_DIR: onde portbench portmaster instala, nos CFWs que não trazem o PortMaster>
   V     <vm>  <perfil>  <imagem de origem>  <pasta das VMs>  <porta SSH no PC>  <RAM>  <1 se tem 2º SD>
         <id: como chamá-la na CLI; o nome, ou nome@pc / nome@cartucho / nome@<pasta> se o nome se repete>
         <resolução da tela (RES do perfil ou do vm.conf)>  <provision.id: versão do que o provision instalou>
+        <overlays aplicados no disco>  <overlays em comum/>  <id do kernel em comum/>  <pasta comum/>
+        (overlays: "overlay=<id>;<extra>=<id>"; id vazio = sem registro)
   (P termina com a versão atual do que o provision instala para o perfil: lib/provision-id.sh)
 Argumento: <pasta dos sockets QMP> (<vm>.qmp)
 Duas VMs com o mesmo nome dividem o socket (só uma liga por vez): a ligada é a do disco na linha de comando do QEMU.
@@ -98,9 +100,31 @@ def drives():
     return found
 
 
-def overlay_ok(lib, extra):
-    base = os.path.join(lib, "comum", "overlay")
-    return os.path.isdir(base) and (not extra or os.path.isdir(os.path.join(base, extra)))
+def pairs(text):
+    """"a=1;b=" -> {"a": "1", "b": ""}"""
+    return dict(x.split("=", 1) for x in text.split(";") if "=" in x)
+
+
+def overlay_state(applied, library):
+    """O que o disco da VM tem contra o que a pasta das VMs tem, por componente. current: True (em dia), False (falta
+    aplicar com o provision) ou None (a pasta tem um build local sem identidade: não há o que comparar). Com identidade
+    na pasta e sem registro no disco, conta como pendente: não dá para dizer que o disco tem aquela versão."""
+    return [{"name": n, "applied": applied.get(n), "library": lib or None,
+             "current": (applied.get(n) == lib) if lib else None} for n, lib in library.items()]
+
+
+def read_id(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def overlay_ok(comum, extra):
+    # opt/studio só vem do overlay comum: a pasta pode existir só com o extra de um perfil
+    base = os.path.join(comum, "overlay")
+    return os.path.isdir(os.path.join(base, "opt", "studio")) and (not extra or os.path.isdir(os.path.join(base, extra)))
 
 
 def main():
@@ -120,6 +144,7 @@ def main():
                                 "mount": mnt, "fstype": fstype, "posix": fstype not in NOT_POSIX,
                                 "kernel": f[4] == "1", "overlay": f[5] == "1", "legacy": f[6] == "1",
                                 "kernel_current": len(f) > 7 and f[7] == "1",
+                                "comum": f[8] if len(f) > 8 else os.path.join(f[1], "comum"),
                                 "free": du.free, "total": du.total})
         elif f[0] == "P":
             extras[f[1]] = f[6] if len(f) > 6 else ""
@@ -147,7 +172,13 @@ def main():
                   "running": on,
                   # barramento D-Bus da tela (portbench run --display dbus); só existe com a VM ligada assim
                   "bus": bus if on and os.path.exists(bus) else "",
-                  "overlay_ok": overlay_ok(lib, extras.get(profile, ""))}
+                  "overlay_ok": overlay_ok(f[14] if len(f) > 14 else os.path.join(lib, "comum"),
+                                           extras.get(profile, ""))}
+            vm["overlays"] = overlay_state(pairs(f[11]), pairs(f[12])) if len(f) > 12 else []
+            vm["overlay_pending"] = [o["name"] for o in vm["overlays"] if o["current"] is False] if vm["disk"] else []
+            # kernel trocado com a VM ligada: ela segue com o antigo até o próximo boot
+            booted = read_id(os.path.join(rundir, f"{name}.kernel")) if on else ""
+            vm["kernel_next_boot"] = bool(booted and len(f) > 13 and f[13] and booted != f[13])
             vm.update(disk_info(disk) if vm["disk"] else {"used": None, "snapshots": []})
             out["vms"].append(vm)
     # os arquivos do portbench no disco da VM são os do repositório de agora? (None: provision de antes do registro)
@@ -156,7 +187,7 @@ def main():
         vm["provision_current"] = (vm["provision_id"] == pids.get(vm["profile"])) if vm["provision_id"] else None
     # o overlay de cada perfil existe em alguma pasta? (o create copia de lá)
     for p in out["profiles"]:
-        p["overlay_anywhere"] = any(overlay_ok(lib["path"], p["overlay_extra"]) for lib in out["libs"])
+        p["overlay_anywhere"] = any(overlay_ok(lib["comum"], p["overlay_extra"]) for lib in out["libs"])
     out["kernel_anywhere"] = any(lib["kernel"] for lib in out["libs"])
     # o kernel que o repositório pede existe em alguma pasta? (senão: recompilar; o run copia de lá)
     out["kernel_current_anywhere"] = any(lib["kernel_current"] for lib in out["libs"])

@@ -20,6 +20,19 @@ PDIR="$ROOT/profiles/$PROFILE"
 VM=$(basename "$VDIR")
 DISK="$VDIR/disco.qcow2"
 OVL="$COMUM/overlay"
+# segura a trava dos componentes (compartilhada): o "portbench baixar" não troca o overlay durante a cópia
+LOCK="$COMUM/.portbench-componentes.lock"
+if [ -e "$LOCK" ]; then
+  exec 8<"$LOCK"
+  flock -s -w 120 8 || { echo "ERRO: os componentes em $COMUM estão sendo trocados (portbench baixar); tente depois"; exit 1; }
+fi
+# identidade do que vai ser copiado para o disco: uma linha "<componente>=<id>" por overlay (vazio: sem registro)
+APPLIED=""
+if [ -d "$OVL/opt/studio" ]; then APPLIED="overlay=$(cat "$OVL/.id" 2>/dev/null || true)"; fi
+XD=${OVERLAY_EXTRA:-}; XD=${XD%%:*}
+if [ -n "$XD" ] && [ -d "$OVL/$XD" ]; then
+  APPLIED="${APPLIED:+$APPLIED$'\n'}$XD=$(cat "$OVL/$XD/.id" 2>/dev/null || true)"
+fi
 NBD=${NBD:-/dev/nbd0}
 MNT=/mnt/portbench-$VM
 
@@ -198,8 +211,14 @@ fi
 
 pb_stage "Gravando tudo no disco"
 sync
-# versão do que foi instalado (lib/provision-id.sh): a interface avisa quando o repositório mudou depois
-"$ROOT/lib/provision-id.sh" "$PROFILE" > "$VDIR/provision.id" || rm -f "$VDIR/provision.id"
+# o que foi instalado, gravado só no fim (um provision que falha não muda o registro): 1ª linha, a versão dos arquivos
+# do repositório (lib/provision-id.sh); depois, uma linha por overlay aplicado. O portbench json compara com o
+# repositório e com o comum/ da pasta, e a interface avisa quando a VM ficou para trás
+if PID=$("$ROOT/lib/provision-id.sh" "$PROFILE"); then
+  { echo "$PID"; [ -z "$APPLIED" ] || echo "$APPLIED"; } > "$VDIR/provision.id"
+else
+  rm -f "$VDIR/provision.id"
+fi
 # exFAT/NTFS não têm dono por arquivo: lá o chown falha, e tudo bem
 [ -n "${SUDO_USER:-}" ] && { chown "$SUDO_USER:" "$DISK" "$VDIR" "$VDIR/provision.id" 2>/dev/null || true; }
 echo "OK: $DISK pronto. Ligue com: portbench run $VM"
