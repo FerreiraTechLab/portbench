@@ -120,6 +120,8 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
   VMs. O `./portbench setup` já baixa o kernel e o overlay comum que faltarem; compilar (`setup --build`, `kernel`,
   `overlay`) continua valendo. Releases e formato: [docs/release.md](docs/release.md),
   [docs/formato-pacotes.md](docs/formato-pacotes.md).
+  Na interface: menu ☰ → **Componentes da VM…**, e a **Nova VM** baixa sozinha o que faltar. Se a interface nem abrir
+  por falta de dependências, rode antes `./portbench setup`.
 * **Atualizar uma VM** depois de mudanças no repositório: `./portbench provision <vm>` (pede o sudo, com a VM
   desligada) refaz os arquivos do portbench no disco dela, sem mexer nos jogos nem no CFW. Ele grava a versão em
   `<pasta da VM>/provision.id` (a dos arquivos do repositório, `lib/provision-id.sh`, e a de cada overlay aplicado).

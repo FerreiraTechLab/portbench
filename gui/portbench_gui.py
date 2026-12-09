@@ -169,6 +169,25 @@ def last_line(text):
     return lines[-1] if lines else ""
 
 
+def mb(n):
+    return f"{max(round(n / 1048576), 1)} MB"
+
+
+def fetch_components(lib, done):
+    """portbench componentes --json para uma pasta das VMs (consulta as releases na rede, sem travar a janela).
+    done({nome: componente}, motivo): motivo != "" quando não deu para ver as releases."""
+    def finished(ok, out):
+        try:
+            data = json.loads(out)
+            comps = {c["name"]: c for c in data["components"]}
+        except (ValueError, KeyError, TypeError):
+            done({}, last_line(out) or "não consegui consultar os componentes")
+            return
+        done(comps, data.get("source_error") or "")
+
+    portbench(["componentes", "--json", "--pasta", lib], finished, merge=False)
+
+
 def pick_folder(parent, title, initial, callback):
     """Seletor de pastas do GNOME; callback(caminho) se o usuário escolher."""
     dlg = Gtk.FileDialog(title=title, modal=True)
@@ -249,16 +268,15 @@ class NewVmDialog(Adw.Dialog):
         self.how.add(self.copy_row)
         self.how.add(self.place_row)
 
-        # o que falta compilar para este CFW (kernel, overlay comum, parte do overlay do perfil): roda antes do create,
-        # no mesmo Console, como faria a sequência de comandos no terminal
-        self.prep = Adw.PreferencesGroup(title="Antes de criar",
-                                         description="Compilado uma vez e guardado na pasta das VMs padrão; "
-                                                     "roda na aba Console, antes da criação")
+        # componentes que faltam para este CFW (kernel, overlay comum, parte do overlay do perfil): vão para a pasta
+        # escolhida antes do create. Baixados da release; compilar no PC só quando não há o que baixar
+        self.prep = Adw.PreferencesGroup(title="Antes de criar")
         self.prep_rows = []
-        self.rebuild_kernel = Adw.SwitchRow(title="Recompilar o kernel", active=True,
-                                            subtitle="O kernel é de antes de mudanças em kernel/ (opções novas que "
-                                                     "alguns CFWs precisam); ~10–20 min")
-        self.rebuild_kernel.connect("notify::active", lambda *_a: self.validate())
+        self.comps, self.comps_why = None, ""      # None: a consulta às releases ainda não voltou
+        self.new_kernel = Adw.SwitchRow(title="Atualizar o kernel", active=True)
+        # depois do clique: validate() refaz a lista em que este próprio interruptor está
+        self.new_kernel.connect("notify::active", lambda *_a: GLib.idle_add(lambda: (self.validate(), False)[1]))
+        self.prep_key = None
 
         self.note = Gtk.Label(wrap=True, xalign=0, css_classes=["dim-label"], margin_top=6)
         g3 = Adw.PreferencesGroup()
@@ -277,36 +295,68 @@ class NewVmDialog(Adw.Dialog):
         self.cfw.connect("notify::selected", lambda *_a: self.apply_profile())
         self.apply_profile()
         self.suggest_name()
+        # consulta uma vez só; o que existe nas releases não depende da pasta nem do CFW escolhidos
+        fetch_components(next((lib["path"] for lib in st["libs"] if lib["default"]), st["libs"][0]["path"]),
+                         self.on_components)
 
-    def steps(self):
-        """Comandos do portbench que precisam rodar antes do create, com uma descrição de cada."""
+    def needs(self):
+        """[(nome do componente, rótulo, args para compilar, quanto demora)] do que falta para o perfil escolhido."""
         st, p = self.win.state, self.profile()
         out = []
-        if not st["kernel_anywhere"]:
-            out.append((["kernel"], "Compilar o kernel da VM", "~10–20 min"))
-        elif not st.get("kernel_current_anywhere", True) and self.rebuild_kernel.get_active():
-            out.append((["kernel"], None, None))   # a linha é o próprio switch
+        if not st["kernel_anywhere"] or (not st.get("kernel_current_anywhere", True) and self.new_kernel.get_active()):
+            out.append(("kernel", "o kernel da VM", ["kernel"], "~10–20 min"))
         if not any(lib["overlay"] for lib in st["libs"]):
-            out.append((["overlay"], "Compilar o overlay comum (SDL, Mesa, gamepad)", "~20–40 min, emulado"))
+            out.append(("overlay", "o overlay comum (SDL, Mesa, gamepad)", ["overlay"], "~20–40 min, emulado"))
         if p and p["overlay_extra"] and not p["overlay_anywhere"]:
-            out.append((["overlay", p["id"]], f"Compilar o overlay do {p['name'].split(' (')[0]}",
-                        f"parte só deste CFW ({p['overlay_extra']}); ~20–60 min, emulado"))
+            out.append((p["overlay_extra"], f"o overlay do {p['name'].split(' (')[0]}", ["overlay", p["id"]],
+                        "~20–60 min, emulado"))
+        return out
+
+    def steps(self):
+        """Comandos do portbench que precisam rodar antes do create: [(args, título, detalhe)]."""
+        out = []
+        for name, what, build, took in self.needs():
+            c = (self.comps or {}).get(name)
+            av = c["available"] if c else None
+            if av:
+                args = ["baixar", name]
+                note = f"{mb(av['size'])}, release {av['tag']}"
+                if not av["current"]:
+                    args.append("--mais-nova")
+                    note += " (feita de outra revisão do portbench)"
+                t = self.target()
+                out.append((args + (["--pasta", t["path"]] if t else []), f"Baixar {what}", note))
+            elif self.comps is not None:
+                out.append((build, f"Compilar {what}", f"{'releases indisponíveis' if self.comps_why else 'sem versão para baixar'}; {took}, "
+                                                           "precisa do setup --build"))
         return out
 
     def fill_prep(self):
+        needs, st = self.needs(), self.win.state
+        key = ([n[0] for n in needs], [(t, d) for _a, t, d in self.steps()], self.comps is None, self.comps_why)
+        if key == self.prep_key:
+            return                       # o validate() roda a cada tecla do nome; a lista só muda com isto
+        self.prep_key = key
         for r in self.prep_rows:
             self.prep.remove(r)
         self.prep_rows = []
-        st = self.win.state
         if st["kernel_anywhere"] and not st.get("kernel_current_anywhere", True):
-            self.prep_rows.append(self.rebuild_kernel)
+            self.new_kernel.set_subtitle("O que está no PC é de antes de mudanças que alguns CFWs precisam")
+            self.prep_rows.append(self.new_kernel)
+        if needs and self.comps is None:
+            self.prep_rows.append(Adw.ActionRow(title="Vendo o que há para baixar…", icon_name="content-loading-symbolic"))
         for args, title, sub in self.steps():
-            if title:
-                self.prep_rows.append(Adw.ActionRow(title=title, subtitle=f"portbench {' '.join(args)} · {sub}",
-                                                    icon_name="system-run-symbolic"))
+            icon = "folder-download-symbolic" if args[0] == "baixar" else "system-run-symbolic"
+            self.prep_rows.append(Adw.ActionRow(title=title, subtitle=sub, icon_name=icon))
         for r in self.prep_rows:
             self.prep.add(r)
+        self.prep.set_description(f"Releases indisponíveis: {GLib.markup_escape_text(self.comps_why)}" if self.comps_why
+                                  else "Vai para a pasta das VMs escolhida; só na primeira vez")
         self.prep.set_visible(bool(self.prep_rows))
+
+    def on_components(self, comps, why):
+        self.comps, self.comps_why = comps, why
+        self.validate()
 
     def apply_profile(self):
         """Memória e 2º SD do perfil escolhido: a memória volta ao padrão do aparelho."""
@@ -423,8 +473,11 @@ class NewVmDialog(Adw.Dialog):
         if self.how.get_visible() and not (self.copy.get_active() or self.place.get_active()):
             problems.append("Escolha se a imagem é copiada ou usada onde está.")
         info = []
-        if self.steps() and any(k == "build" for k in self.win.jobs.values()):
-            problems.append("Já há uma compilação rodando (aba Console); espere ela terminar.")
+        self.fill_prep()
+        if self.needs() and self.comps is None:
+            problems.append("Espere a consulta do que há para baixar.")
+        if self.steps() and any(k in ("build", "baixar") for k in self.win.jobs.values()):
+            problems.append("Já há componentes sendo baixados ou compilados (aba Console); espere terminar.")
         t = self.target()
         if location_problem(t):
             problems.append(location_problem(t))
@@ -436,7 +489,7 @@ class NewVmDialog(Adw.Dialog):
             info.append("A imagem compactada será descompactada na pasta da VM (ocupa o tamanho descompactado; "
                         "o muOS tem ~8 GB).")
         if self.steps():
-            info.append("A compilação acontece antes da criação, no Console; se uma etapa falhar, a VM não é criada.")
+            info.append("Os componentes vêm antes da criação; se uma etapa falhar, a VM não é criada e dá para tentar de novo.")
         info.append("Se a pasta ainda não tiver o kernel e o overlay, eles são copiados de outra (~260 MB, uma vez).")
         info.append("A criação roda na aba Console e pede a senha do sudo lá.")
         self.note.set_label("\n".join(problems + info))
@@ -453,15 +506,151 @@ class NewVmDialog(Adw.Dialog):
         if self.sd2.get_visible() and self.sd2.get_active():
             args += ["--sd2", ["4G", "8G", "16G", "32G"][self.sd2_size.get_selected()]]
         self.close()
-        # compilar o que falta e criar, em sequência (para no primeiro erro)
-        plan = [(t or "Recompilar o kernel", a) for a, t, _s in self.steps()]
+        # baixar (ou compilar) o que falta e criar, em sequência (para no primeiro erro)
+        plan = [(t, a) for a, t, _s in self.steps()]
         plan.append((f"Criar a VM {args[1]} e preparar o disco", args))
         self.win.run_steps("create", args[1], f"Criando a VM {args[1]}", plan)
 
 
+class ComponentsDialog(Adw.Dialog):
+    """Componentes da VM: o kernel, o overlay comum e os extras de uma pasta das VMs: o que está nela, o que há para
+    baixar e as ações, separadas, de atualizar o kernel e os overlays escolhidos."""
+
+    def __init__(self, win, lib=None):
+        super().__init__(title="Componentes da VM", content_width=620, content_height=640)
+        self.win = win
+        self.libs = win.state["libs"]
+        self.comps, self.why, self.asked = None, "", 0
+        self.rows = []
+        page = Adw.PreferencesPage()
+
+        self.g_lib = Adw.PreferencesGroup()
+        self.where = Adw.ComboRow(title="Pasta das VMs", model=Gtk.StringList.new(
+            [f"{lib_label(x, win.state.get('drives', []))} — {home_short(x['path'])}" for x in self.libs]))
+        self.where.set_selected(next((i for i, x in enumerate(self.libs)
+                                      if (x["path"] == lib if lib else x["default"])), 0))
+        self.where.connect("notify::selected", lambda *_a: self.load())
+        self.source = Adw.ActionRow(title="Releases")
+        self.retry = Gtk.Button(label="Consultar de novo", valign=Gtk.Align.CENTER)
+        self.retry.connect("clicked", lambda _b: self.load())
+        self.source.add_suffix(self.retry)
+        self.newest = Adw.SwitchRow(title="Aceitar a release mais nova", visible=False,
+                                    subtitle="Nenhuma release é desta revisão do portbench; a mais nova costuma servir, "
+                                             "mas pode faltar alguma mudança recente")
+        self.newest.connect("notify::active", lambda *_a: self.fill())
+        for r in (self.where, self.source, self.newest):
+            self.g_lib.add(r)
+
+        self.g_kernel = Adw.PreferencesGroup(title="Kernel", description="Vale no próximo boot de cada VM desta pasta.")
+        self.btn_kernel = Gtk.Button(label="Atualizar kernel", valign=Gtk.Align.CENTER)
+        self.btn_kernel.connect("clicked", lambda _b: self.go(["kernel"], "Atualizando o kernel"))
+        self.g_kernel.set_header_suffix(self.btn_kernel)
+        self.g_overlay = Adw.PreferencesGroup(title="Overlays")
+        self.btn_overlay = Gtk.Button(label="Atualizar overlays", valign=Gtk.Align.CENTER)
+        self.btn_overlay.connect("clicked", lambda _b: self.go(self.picked(), "Atualizando os overlays"))
+        self.g_overlay.set_header_suffix(self.btn_overlay)
+        for g in (self.g_lib, self.g_kernel, self.g_overlay):
+            page.add(g)
+        tv = Adw.ToolbarView(content=page)
+        tv.add_top_bar(Adw.HeaderBar())
+        self.set_child(tv)
+        self.connect("closed", lambda _d: self.win.components_closed(self))
+        self.load()
+
+    def lib(self):
+        return self.libs[min(self.where.get_selected(), len(self.libs) - 1)]["path"]
+
+    def load(self):
+        """Consulta de novo. A resposta de uma consulta antiga (outra pasta) é descartada."""
+        self.asked += 1
+        n = self.asked
+        self.comps, self.why = None, ""
+        self.fill()
+
+        def done(comps, why):
+            if n == self.asked:
+                self.comps, self.why = comps, why
+                self.fill()
+
+        fetch_components(self.lib(), done)
+
+    def usable(self, c):
+        """Dá para instalar a versão nova deste componente?"""
+        av = c["available"]
+        return not c["current"] and bool(c["other_lib"] or (av and (av["current"] or (
+            self.newest.get_active() and av["id"] != c["installed"]))))
+
+    def describe(self, c):
+        have = {None: "não instalado", "": "build local, sem versão registrada"}.get(
+            c["installed"], "em dia" if c["current"] else "de antes de mudanças no repositório")
+        av = c["available"]
+        if c["current"]:
+            new = ""
+        elif c["other_lib"]:
+            new = "cópia em outra pasta das VMs, sem baixar"
+        elif av:
+            new = f"{mb(av['size'])} na release {av['tag']}" + ("" if av["current"] else ", feita de outra revisão")
+        else:
+            new = "não deu para consultar as releases" if self.why else "sem versão para baixar"
+        return f"{have} · {new}" if new else f"{have} ({c['installed']})"
+
+    def fill(self):
+        for g, r in self.rows:
+            g.remove(r)
+        self.rows, self.checks = [], {}
+        loading = self.comps is None
+        comps = list((self.comps or {}).values())
+        self.source.set_subtitle("Consultando…" if loading else GLib.markup_escape_text(self.why) if self.why
+                                 else "consultadas agora")
+        self.retry.set_sensitive(not loading)
+        self.newest.set_visible(any(c["available"] and not c["available"]["current"] and not c["current"]
+                                    and not c["other_lib"] for c in comps))
+        vms = [v for v in self.win.state["vms"] if v["lib"] == self.lib()]
+        used = {v["profile"] for v in vms}
+        for c in comps:
+            can = self.usable(c)
+            if c["type"] == "kernel":
+                row, g = Adw.ActionRow(title="Kernel da VM"), self.g_kernel
+            else:
+                g = self.g_overlay
+                title = ("Comum a todos os CFWs (SDL, Mesa, gamepad)" if c["type"] == "overlay"
+                         else self.win.prof(c["profile"])["name"].split(" (")[0])
+                check = Gtk.CheckButton(valign=Gtk.Align.CENTER, sensitive=can)
+                # já marcado o que esta pasta usa: o comum e os extras dos CFWs das VMs dela ou já instalados
+                check.set_active(can and (c["type"] == "overlay" or c["profile"] in used or c["installed"] is not None))
+                check.connect("toggled", lambda *_a: self.buttons())
+                row = Adw.ActionRow(title=GLib.markup_escape_text(title), activatable_widget=check)
+                row.add_prefix(check)
+                self.checks[c["name"]] = check
+            row.set_subtitle(GLib.markup_escape_text(self.describe(c)))
+            g.add(row)
+            self.rows.append((g, row))
+        wait = [v["id"] for v in vms if v.get("overlay_pending")]
+        self.g_overlay.set_description(
+            f"Falta aplicar ao disco de: {GLib.markup_escape_text(', '.join(wait))} (Atualizar a VM, com ela desligada)."
+            if wait else "Depois de atualizar, cada VM desta pasta precisa de Atualizar a VM, com ela desligada.")
+        self.buttons()
+
+    def picked(self):
+        return [n for n, b in self.checks.items() if b.get_active()]
+
+    def buttons(self):
+        free = not any(k in ("build", "baixar", "create") for k in self.win.jobs.values())
+        k = (self.comps or {}).get("kernel")
+        self.btn_kernel.set_sensitive(free and bool(k) and self.usable(k))
+        self.btn_overlay.set_sensitive(free and bool(self.picked()))
+        for b in (self.btn_kernel, self.btn_overlay):
+            b.set_css_classes(["suggested-action"] if b.get_sensitive() else [])
+
+    def go(self, names, title):
+        args = ["baixar", *names, "--pasta", self.lib()] + (["--mais-nova"] if self.newest.get_active() else [])
+        self.win.run_job("baixar", GERAL, args, title=title, steps=[f"{title} em {home_short(self.lib())}"])
+        self.buttons()
+
+
 GERAL = "_geral"   # terminal do Console para comandos que não são de uma VM (compilar, migrar)
 JOB_TITLES = {"create": "Criando a VM", "provision": "Atualizando o disco da VM", "migrar": "Migrando as VMs",
-              "build": "Compilando", "portmaster": "Instalando o PortMaster", "mover": "Movendo a VM",
+              "build": "Compilando", "baixar": "Baixando componentes", "portmaster": "Instalando o PortMaster", "mover": "Movendo a VM",
               "sd2": "Criando o 2º cartão SD"}
 RUNDIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/portbench-{os.getuid()}", "portbench")
 
@@ -487,6 +676,7 @@ class Job:
         self.code = None                       # código de saída, quando terminar
         self.cancelled = False
         self.dialog = None
+        self.again = None                      # argumentos do run_job, para "Tentar de novo"
         os.makedirs(RUNDIR, exist_ok=True)
         self.path = os.path.join(RUNDIR, "progresso-" + re.sub(r"[^A-Za-z0-9_.-]", "_", key))
         open(self.path, "w").close()
@@ -520,6 +710,12 @@ class Job:
         if self.step < 0 and changed:
             self.step = 0
         return changed
+
+    def can_retry(self):
+        """Falhou num ponto que dá para repetir: um download, ou a preparação antes de criar a VM (o create em si
+        pode ter parado com a pasta da VM já criada; para ele há o "Tentar de novo" da própria VM)."""
+        return bool(self.again) and self.code not in (None, 0) and (
+            self.kind == "baixar" or (self.kind == "create" and max(self.step, 0) < len(self.steps) - 1))
 
     def close(self):
         try:
@@ -573,7 +769,9 @@ class ProgressDialog(Adw.Dialog):
         # botões numa barra fixa embaixo: com os Detalhes abertos, o conteúdo rola e eles continuam à vista
         buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_top=8, margin_bottom=8, margin_start=12,
                           margin_end=12)
-        for b in (self.btn_cancel, self.btn_bg, self.btn_close, self.btn_go):
+        self.btn_retry = Gtk.Button(label="Tentar de novo", css_classes=["suggested-action"], visible=False)
+        self.btn_retry.connect("clicked", lambda _b: self.retry())
+        for b in (self.btn_cancel, self.btn_bg, self.btn_close, self.btn_retry, self.btn_go):
             buttons.append(b)
         header = Adw.HeaderBar(show_end_title_buttons=False)
         tv = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=box, propagate_natural_height=True),
@@ -583,6 +781,12 @@ class ProgressDialog(Adw.Dialog):
         self.set_child(tv)
         self.connect("closed", lambda _d: self.win.dialog_closed(self.job))
         self.update()
+
+    def retry(self):
+        again = self.job.again
+        self.close()
+        # depois de a janela fechar e devolver o terminal ao Console
+        GLib.timeout_add(300, lambda: (self.win.run_job(**again), GLib.SOURCE_REMOVE)[1])
 
     def attach_terminal(self, sw):
         self.term_box.append(sw)   # quem chama já o tirou da aba Console
@@ -642,6 +846,7 @@ class ProgressDialog(Adw.Dialog):
                 self.info.set_label((f"{why}\n" if why else "") +
                                     ("Parado a pedido. " if j.cancelled else f"Código {j.code}. ") +
                                     "Veja os detalhes abaixo.")
+                self.btn_retry.set_visible(j.can_retry())
                 self.expander.set_expanded(True)
 
 
@@ -689,8 +894,13 @@ class Window(Adw.ApplicationWindow):
         self.btn_jobs.connect("clicked", lambda _b: self.show_progress())
         side_header.pack_start(self.btn_jobs)
         menu = Gio.Menu()
+        menu.append("Componentes da VM…", "win.components")
         menu.append("Adicionar pasta de VMs…", "win.lib-add")
         side_header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
+        self.components = None     # a janela Componentes da VM, se aberta
+        act = Gio.SimpleAction.new("components", None)
+        act.connect("activate", lambda *_a: self.show_components())
+        self.add_action(act)
         act = Gio.SimpleAction.new("lib-add", None)
         act.connect("activate", lambda *_a: self.lib_add())
         self.add_action(act)
@@ -1000,20 +1210,19 @@ class Window(Adw.ApplicationWindow):
             title, button, self._banner = "Há VMs no formato antigo (pasta build/).", "Migrar", "migrar"
         elif not st["kernel_anywhere"] or not has_overlay:
             falta = " e ".join(n for n, ok in (("o kernel", st["kernel_anywhere"]), ("o overlay", has_overlay)) if not ok)
-            title = f"Falta compilar {falta} (uma vez; leva de 20 a 60 min)."
-            button, self._banner = "Compilar", "build"
+            title = f"Falta {falta} para ligar as VMs: baixe os componentes prontos (só na primeira vez)."
+            button, self._banner = "Baixar componentes", "components"
         elif not st.get("kernel_current_anywhere", True):
-            title = ("O kernel é de antes de mudanças em kernel/ (opções novas que alguns CFWs precisam); "
-                     "recompile (uma vez, ~10–20 min).")
-            button, self._banner = "Recompilar", "kernel"
+            title = "O kernel é de antes de mudanças que alguns CFWs precisam."
+            button, self._banner = "Atualizar o kernel", "components"
         elif v and v["disk"] and not v["overlay_ok"]:
             p = self.prof(v["profile"])
             if p["overlay_anywhere"]:
                 title = f"A pasta de {v['id']} ainda não tem todo o overlay; atualizar a VM copia o que falta."
                 button, self._banner = "Atualizar a VM", "provision"
             else:
-                title = f"Falta compilar o overlay do perfil {p['id']}: sem ele, {v['id']} liga sem gráfico."
-                button, self._banner = "Compilar e atualizar a VM", "extra"
+                title = f"Falta o overlay do {p['name'].split(' (')[0]}: sem ele, {v['id']} liga sem gráfico."
+                button, self._banner = "Baixar componentes", "components"
         elif v and v["disk"] and not self.jobs.get(v["id"]) and (
                 v.get("provision_current") is not True or v.get("overlay_pending")):
             if v.get("overlay_pending"):
@@ -1042,24 +1251,13 @@ class Window(Adw.ApplicationWindow):
                 self.toast("Desligue as VMs antes de migrar")
                 return
             self.run_job("migrar", GERAL, ["migrar"], title="Migrando as VMs do formato antigo")
-        elif self._banner == "build":
-            st = self.state
-            plan = [(lb, [c]) for c, lb, ok in (("kernel", "Compilar o kernel da VM", st["kernel_anywhere"]),
-                                                ("overlay", "Compilar o overlay comum (SDL, Mesa, gamepad)",
-                                                 any(lib["overlay"] for lib in st["libs"]))) if not ok]
-            self.run_steps("build", GERAL, "Compilando o que falta", plan)
-        elif self._banner == "kernel":
-            self.run_job("build", GERAL, ["kernel"], title="Recompilando o kernel", steps=["Compilar o kernel da VM"])
+        elif self._banner == "components":
+            self.show_components(v["lib"] if v else None)
         elif self._banner == "provision" and v:
             self.run_job("provision", v["id"], ["provision", v["id"]], title=f"Atualizando {v['id']}",
                          steps=["Copiar o que falta para o disco da VM"])
         elif self._banner == "update" and v:
             self.update_vm()
-        elif self._banner == "extra" and v:
-            # a parte do overlay do perfil e, em seguida, levá-la para o disco da VM (provision pede o sudo)
-            self.run_steps("build", v["id"], f"Compilando o overlay de {v['id']}",
-                           [(f"Compilar o overlay do perfil {v['profile']}", ["overlay", v["profile"]]),
-                            ("Instalar no disco da VM", ["provision", v["id"]])])
 
     def fill_keys(self, profile):
         """Monta o conteúdo do botão de teclas para o perfil (só quando ele muda)."""
@@ -1162,7 +1360,7 @@ class Window(Adw.ApplicationWindow):
                         if v["image_ok"] else
                         f"A imagem de origem não está acessível:\n{GLib.markup_escape_text(v['image'] or '?')}")
             elif not st["kernel_anywhere"]:
-                title, desc = "Desligada", "Falta compilar o kernel (aviso acima)."
+                title, desc = "Desligada", "Falta o kernel (aviso acima)."
             else:
                 where = self.lib(v["lib"])
                 ssh = f"\nSSH: 127.0.0.1:{v['ssh_port']}" if v.get("ssh_port") else ""
@@ -1390,6 +1588,7 @@ class Window(Adw.ApplicationWindow):
         env = None
         if kind != "vm":
             job = Job(kind, key, title or JOB_TITLES.get(kind, "Trabalhando"), steps)
+            job.again = {"kind": kind, "key": key, "args": args, "raw": raw, "title": title, "steps": steps}
             old = self.job_info.pop(key, None)
             if old is not None:
                 old.close()
@@ -1551,6 +1750,7 @@ class Window(Adw.ApplicationWindow):
             "provision": ("VM atualizada", "a atualização do disco falhou; veja a aba Console"),
             "migrar": ("migração concluída", "a migração falhou; veja a aba Console"),
             "build": ("compilação concluída", "a compilação falhou; veja a aba Console"),
+            "baixar": ("componentes atualizados", "o download falhou; veja a aba Console"),
             "portmaster": ("PortMaster instalado; aparece em Ports", "a instalação do PortMaster falhou; veja a aba Console"),
             "mover": ("VM movida", "a mudança falhou; a VM continua onde estava (veja a aba Console)"),
             "sd2": ("2º SD criado e formatado", "a criação do 2º SD falhou; veja a aba Console"),
@@ -1568,6 +1768,8 @@ class Window(Adw.ApplicationWindow):
             self.select_after = key
             self.stack.set_visible_child_name("tela")
         self.refresh()
+        if self.components is not None:
+            self.components.load()        # o que acabou de mudar na pasta
         if self.closing and not any(k == "vm" for k in self.jobs.values()):
             self.close()
 
@@ -1828,6 +2030,15 @@ class Window(Adw.ApplicationWindow):
         portbench(["power", v["id"]], lambda ok, out: self.toast(f"{v['id']}: {last_line(out)}"))
 
     # ------------------------------------------------------------------ pastas das VMs
+    def show_components(self, lib=None):
+        if self.state and self.components is None:
+            self.components = ComponentsDialog(self, lib)
+            self.components.present(self)
+
+    def components_closed(self, dlg):
+        if self.components is dlg:
+            self.components = None
+
     def lib_add(self):
         def chosen(path):
             portbench(["biblioteca", "adicionar", path], lambda ok, out: (self.toast(last_line(out)), self.refresh()))

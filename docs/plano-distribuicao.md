@@ -18,10 +18,10 @@ O portbench deve permitir que um usuário do Fedora instale as dependências da 
 - [x] Criar um workflow manual que reutilize os scripts de `kernel/` e `overlay/`. Executar o kernel, o overlay comum e os extras em jobs separados. Compilar os overlays nos runners ARM64 do GitHub (`ubuntu-24.04-arm`, gratuitos para repositório público), nativos e sem `qemu-user-static`; o kernel pode seguir no x86 com compilador cruzado.
 - [x] Conferir os arquivos esperados, a arquitetura dos binários e os hashes antes de reunir os pacotes, o manifesto e os materiais de licença.
 - [x] Gerar atestados de procedência dos pacotes (`actions/attest-build-provenance`). O SHA-256 do manifesto vem do mesmo lugar que o pacote: protege contra download corrompido, não contra uma release adulterada. Com o atestado, a origem pode ser conferida com `gh attestation verify`.
-- [ ] Publicar uma pré-release de teste e medir tamanho e duração dos builds. Configurar a publicação estável por tag depois da validação de ponta a ponta. Publicar a release somente quando todos os pacotes e o manifesto estiverem disponíveis.
+- [x] Publicar uma pré-release de teste e medir tamanho e duração dos builds. Configurar a publicação estável por tag depois da validação de ponta a ponta. Publicar a release somente quando todos os pacotes e o manifesto estiverem disponíveis.
 - [x] Registrar como executar novamente um build e como publicar uma correção com uma nova versão.
 
-(Feito: `.github/workflows/release.yml`, `dist/conferir-build.sh` e [release.md](release.md). O atestado só roda em repositório público. Falta a pré-release de teste, que precisa do workflow no GitHub.)
+(Feito: `.github/workflows/release.yml`, `dist/conferir-build.sh` e [release.md](release.md). O atestado só roda em repositório público. A pré-release `v0.1.0-teste1` saiu em 28 min: kernel 12–21 min, cada overlay até 4 min no runner ARM64, pacotes 76 MB e fontes ~490 MB; hashes e atestado conferidos. Falta a publicação estável.)
 
 **Aceite.** Uma tag identifica a revisão usada para produzir todos os arquivos publicados, e a falha de um job impede a publicação de uma release incompleta.
 
@@ -53,10 +53,12 @@ Já existe a base: o `provision` grava em `<pasta da VM>/provision.id` a versão
 
 ## Épico 5 — Primeiro uso e configurações na interface GTK
 
-- [ ] Trocar as ações de compilação no primeiro uso e em **Nova VM** por **Baixar componentes**. Quando o perfil exigir um extra, incluí-lo no download antes da criação.
-- [ ] Adicionar **Configurações → Componentes da VM** com seleção da biblioteca, versões instaladas e disponíveis, tamanhos e ações independentes **Atualizar kernel** e **Atualizar overlays**. Permitir escolher os extras por perfil.
-- [ ] Reutilizar os trabalhos em segundo plano e o diálogo de progresso da GUI. Mostrar falhas de rede ou validação e permitir nova tentativa. Quando faltarem dependências para abrir a própria GUI, documentar a entrada pelo `./portbench setup`.
+- [x] Trocar as ações de compilação no primeiro uso e em **Nova VM** por **Baixar componentes**. Quando o perfil exigir um extra, incluí-lo no download antes da criação.
+- [x] Adicionar **Configurações → Componentes da VM** com seleção da biblioteca, versões instaladas e disponíveis, tamanhos e ações independentes **Atualizar kernel** e **Atualizar overlays**. Permitir escolher os extras por perfil.
+- [x] Reutilizar os trabalhos em segundo plano e o diálogo de progresso da GUI. Mostrar falhas de rede ou validação e permitir nova tentativa. Quando faltarem dependências para abrir a própria GUI, documentar a entrada pelo `./portbench setup`.
 - [x] Exibir **Aplicar atualização à VM** quando o provisionamento estiver pendente, usando a ação existente e indicando que a VM precisa estar desligada. (Feito: aviso "Atualizar a VM" no topo e a ação no menu ⋮, com texto próprio quando a causa é o overlay.)
+
+(Feito: janela **Componentes da VM** no menu ☰, download na **Nova VM** e "Tentar de novo" no progresso. Compilar só é oferecido na Nova VM quando não há o que baixar. Testado na interface com a pré-release `v0.1.0-teste1`; falta criar uma VM de ponta a ponta, que pede o sudo.)
 
 **Aceite.** Depois de instalar as dependências do Fedora, o usuário consegue preparar os componentes, criar uma VM e atualizar kernel ou overlays pela GUI, com indicação da biblioteca afetada.
 

@@ -22,6 +22,7 @@ Regras (docs/plano-distribuicao.md, Épico 3):
 """
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -41,6 +42,17 @@ class Erro(Exception):
 
 def say(msg):
     print(f"portbench: {msg}", file=sys.stderr, flush=True)
+
+
+def progress(kind, val):
+    """Uma linha para a janela de progresso da interface (mesmo formato do lib/progress.sh); sem ela, nada."""
+    path = os.environ.get("PORTBENCH_PROGRESS")
+    if path:
+        try:
+            with open(path, "a") as f:
+                f.write(f"{kind}\t{val}\n")
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------- o que o checkout pede
@@ -161,17 +173,23 @@ def fetch(where, comp, dest):
     if not src:
         raise Erro(f"a release não tem o arquivo {comp['file']}")
     h = hashlib.sha256()
-    n = 0
-    with open(dest, "wb") as out:
+    n, last = 0, -1
+    try:
         if os.path.exists(src):
             f = open(src, "rb")
         else:
             f = urllib.request.urlopen(urllib.request.Request(src, headers={"User-Agent": "portbench"}), timeout=60)
-        with f:
-            for b in iter(lambda: f.read(1 << 20), b""):
+        with f, open(dest, "wb") as out:
+            for b in iter(lambda: f.read(1 << 18), b""):
                 out.write(b)
                 h.update(b)
                 n += len(b)
+                pct = min(n * 100 // max(comp["size"], 1), 100)
+                if pct != last:
+                    progress("pct", pct)
+                    last = pct
+    except (OSError, http.client.HTTPException) as e:   # URLError e o tempo esgotado são OSError
+        raise Erro(f"{comp['file']}: o download falhou ({e}); tente de novo")
     if n != comp["size"]:
         raise Erro(f"{comp['file']}: tamanho {n}, o manifesto diz {comp['size']} (download incompleto?)")
     if h.hexdigest() != comp["sha256"]:
@@ -306,8 +324,10 @@ def install(comum, fonte, item, others, newest_ok, only_missing=False):
     stage = tempfile.mkdtemp(prefix=".baixando-", dir=comum)
     try:
         say(f"{name}: baixando {comp['file']} ({comp['size'] >> 20} MB) da release {tag}")
+        progress("stage", f"Baixando {name} ({comp['size'] >> 20} MB, release {tag})")
         pkg = os.path.join(stage, comp["file"])
         fetch(where, comp, pkg)
+        progress("stage", f"Conferindo e instalando {name}")
         root = os.path.join(stage, "x")
         os.mkdir(root)
         extract(pkg, root)
@@ -377,6 +397,8 @@ def main(argv):
             targets.append(a)
         i += 1
     fonte = Fonte(spec)
+    if cmd == "baixar":
+        progress("stage", "Procurando as releases")
     if cmd == "estado":
         st = status(root, comum, fonte, others)
         if js:
