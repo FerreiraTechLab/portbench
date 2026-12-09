@@ -42,7 +42,7 @@ concurrency:
 
 env:
   # o repositório do código; o checkout abaixo usa o daqui quando o workflow roda nele mesmo
-  SRC_REPO: wesleiferreira98/portbench
+  SRC_REPO: FerreiraTechLab/portbench
   # a "pasta das VMs" do CI: a CLI grava kernel e overlay em $PORTBENCH_DATA/comum, como num PC
   PORTBENCH_DATA: ${{ github.workspace }}/../pb-lib
   PORTBENCH_CACHE: ${{ github.workspace }}/../pb-cache
@@ -50,12 +50,19 @@ env:
 jobs:
   checar:
     runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.rev.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: wesleiferreira98/portbench
-          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
-          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          repository: FerreiraTechLab/portbench
+          ref: ${{ github.repository == 'FerreiraTechLab/portbench' && github.sha || inputs.ref }}
+          token: ${{ github.repository == 'FerreiraTechLab/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          persist-credentials: false
+      - name: Fixar a revisão
+        # os outros jobs usam este commit: um push na branch durante o build não mistura revisões
+        id: rev
+        run: echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
       - name: A tag ainda não existe
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,9 +80,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: wesleiferreira98/portbench
-          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
-          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          repository: FerreiraTechLab/portbench
+          ref: ${{ needs.checar.outputs.commit }}
+          token: ${{ github.repository == 'FerreiraTechLab/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          persist-credentials: false
       - name: Dependências (compilador cruzado)
         run: |
           sudo apt-get update -qq
@@ -96,9 +104,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: wesleiferreira98/portbench
-          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
-          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          repository: FerreiraTechLab/portbench
+          ref: ${{ needs.checar.outputs.commit }}
+          token: ${{ github.repository == 'FerreiraTechLab/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          persist-credentials: false
       - name: Emulação ARM64 (só no runner x86)
         if: inputs.overlay_runner == 'ubuntu-24.04'
         uses: docker/setup-qemu-action@v3
@@ -126,9 +135,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: wesleiferreira98/portbench
-          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
-          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          repository: FerreiraTechLab/portbench
+          ref: ${{ needs.checar.outputs.commit }}
+          token: ${{ github.repository == 'FerreiraTechLab/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          persist-credentials: false
       - name: Emulação ARM64 (só no runner x86)
         if: inputs.overlay_runner == 'ubuntu-24.04'
         uses: docker/setup-qemu-action@v3
@@ -146,15 +156,16 @@ jobs:
         with: { name: "extra-${{ matrix.perfil }}", path: "extra-${{ matrix.perfil }}.tar.zst", retention-days: 7 }
 
   empacotar:
-    needs: [kernel, overlay, extras]
+    needs: [checar, kernel, overlay, extras]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: wesleiferreira98/portbench
-          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
-          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          repository: FerreiraTechLab/portbench
+          ref: ${{ needs.checar.outputs.commit }}
+          token: ${{ github.repository == 'FerreiraTechLab/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with: { path: builds }
       - name: Juntar o comum/
@@ -188,11 +199,6 @@ jobs:
       id-token: write        # atestado de procedência
       attestations: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: wesleiferreira98/portbench
-          ref: ${{ github.repository == 'wesleiferreira98/portbench' && github.sha || inputs.ref }}
-          token: ${{ github.repository == 'wesleiferreira98/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
       - uses: actions/download-artifact@v4
         with: { name: release, path: release }
       - name: Atestado de procedência (gh attestation verify)

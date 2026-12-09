@@ -45,16 +45,17 @@ Os builds levam o tempo de sempre: o kernel uns 20 min, o overlay comum e cada e
 
 ## Repositório público só de releases
 
-Enquanto o código for privado, as releases saem num repositório público separado (ex.:
-`wesleiferreira98/portbench-releases`), e o workflow roda **nele**: lá o runner ARM64 é gratuito, o atestado de
+Enquanto o código for privado, as releases saem num repositório público separado,
+[`FerreiraTechLab/portbench-releases`](https://github.com/FerreiraTechLab/portbench-releases), e o workflow roda **nele**: lá o runner ARM64 é gratuito, o atestado de
 procedência funciona e os usuários baixam sem precisar de acesso ao código. O código que vai nas releases já é público
 de qualquer forma (as fontes levam `kernel/` e `overlay/`).
 
 Para montar, uma vez:
 
-1. Criar o repositório público, vazio (só um README dizendo que ali ficam os componentes prontos do portbench).
-2. Criar um token *fine-grained* com acesso **só de leitura** (Contents: read) **só ao repositório do código**
-   (`wesleiferreira98/portbench`), e guardá-lo no repositório de releases como segredo `PORTBENCH_SRC_TOKEN`
+1. Criar o repositório público (feito).
+2. Criar um token *fine-grained*, com a organização `FerreiraTechLab` como dona do recurso (*Resource owner*; ela pode
+   precisar aprovar o token), com acesso **só de leitura** (Contents: read) **só ao repositório do código**
+   (`FerreiraTechLab/portbench`), e guardá-lo no repositório de releases como segredo `PORTBENCH_SRC_TOKEN`
    (Settings → Secrets and variables → Actions).
 3. Copiar `.github/workflows/release.yml` deste repositório para o mesmo caminho no de releases. Ao mudar o workflow
    aqui, copiar de novo.

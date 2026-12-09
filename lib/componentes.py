@@ -9,7 +9,7 @@ conhecidas. Formato dos pacotes e do manifesto: docs/formato-pacotes.md; release
     --so-faltando: só o que não existe (o setup usa: não troca um build local que já funciona)
     alvo: kernel | overlay | <perfil> (o extra dele) | tudo (kernel, overlay e os extras dos perfis)
     FONTE: uma pasta com manifest.json e os pacotes (uma release baixada; serve sem rede) ou owner/repo no GitHub
-           (padrão: PORTBENCH_RELEASES, senão wesleiferreira98/portbench-releases)
+           (padrão: PORTBENCH_RELEASES, senão FerreiraTechLab/portbench-releases)
 
 Regras (docs/plano-distribuicao.md, Épico 3):
   * instala o pacote cuja identidade é a do checkout; sem nenhuma igual, só com --mais-nova (a da release mais nova,
@@ -31,7 +31,7 @@ import tarfile
 import tempfile
 import urllib.request
 
-DEFAULT_REPO = "wesleiferreira98/portbench-releases"
+DEFAULT_REPO = "FerreiraTechLab/portbench-releases"
 UA = {"User-Agent": "portbench", "Accept": "application/vnd.github+json"}
 
 
