@@ -42,6 +42,9 @@
 #                                             ssh, log. Veja AGENTS.md e: portbench agente ajuda
 #   portbench stop <vm> [--forcar]            desliga pelo próprio CFW (ou força, se não responder);
 #                                             --forcar: encerra o QEMU na hora (VM travada)
+#   portbench reiniciar <vm>                  reinicia pelo CFW via SSH e espera o próximo boot
+#   portbench apagar <vm> [--sim]             apaga a pasta de uma VM desligada (discos, snapshots e cópia da imagem);
+#                                             --sim: confirma sem perguntar no terminal
 #   portbench mover <vm> <pasta> [--levar-imagem]
 #                                             muda a VM (desligada) de pasta das VMs; --levar-imagem copia a imagem de
 #                                             origem para dentro dela (quando ela está fora da pasta da VM)
@@ -205,6 +208,15 @@ find_vm() {
 # usa a pasta <lib>: comum/ e chave SSH dela
 use_lib() { LIBDIR=$1; COMUM=$(comum_of "$1"); SSH_KEY="$COMUM/ssh/id_portbench"; mkdir -p "$COMUM"; comum_load; }
 
+# Operações que usam os discos mantêm a trava compartilhada. Apagar precisa de acesso exclusivo à pasta.
+lock_vm() {
+  local key locks="$RUNDIR/travas-$UID"
+  key=$(realpath -zm -- "$VDIR" | sha256sum | cut -c1-64)
+  mkdir -p -m 700 -- "$locks"
+  exec 9>>"$locks/$key"
+  flock -n "$1" 9 || die "a VM $VM está em uso por outro comando"
+}
+
 load_vm() {
   [ -n "${1:-}" ] || die "informe a VM (veja: portbench vms)"
   VM=$1
@@ -218,6 +230,11 @@ load_vm() {
     die "VM '${VMREF:-$VM}' não existe (veja: portbench vms; crie com: portbench create)"
   fi
   VM=$(basename "$VDIR")           # daqui em diante, o nome (pastas, sockets); VMREF para mostrar e para outros comandos
+  case "$cmd" in
+    run|provision|mover|sd2|fsck|restore|snapshot|resolucao|reiniciar|reboot)
+      lock_vm -s
+      [ -f "$VDIR/vm.conf" ] || die "a VM $VM não existe mais" ;;
+  esac
   VMREF=$(vm_ref "$VDIR")
   use_lib "$(dirname "$VDIR")"
   local p
@@ -425,9 +442,15 @@ provision_vm() {
   # trava dos componentes (lib/componentes.py): o provision a segura para o overlay não ser trocado no meio da cópia.
   # Criada aqui, sem root, para continuar sendo do usuário
   : >> "$COMUM/.portbench-componentes.lock"
+  if [ "${PORTBENCH_GUI_AUTH:-}" = 1 ]; then
+    pb_admin "Aguardando autorização no diálogo do sistema"
+    # O shell mantém a trava enquanto a etapa privilegiada, que pode fechar o descritor, roda.
+    pkexec --disable-internal-agent "$ROOT/lib/provision-gui.sh" "$COMUM" "$VDIR" \
+      "${PORTBENCH_PROGRESS:-}" "$PROFILE" "$img" "$size"
+    return
+  fi
   pb_stage "Pedindo permissão de administrador (sudo) para mexer no disco da VM"
-  pb_sudo
-  exec sudo ROOT="$ROOT" COMUM="$COMUM" VDIR="$VDIR" PORTBENCH_PROGRESS="${PORTBENCH_PROGRESS:-}" \
+  sudo ROOT="$ROOT" COMUM="$COMUM" VDIR="$VDIR" PORTBENCH_PROGRESS="${PORTBENCH_PROGRESS:-}" \
     "$ROOT/lib/provision.sh" "$PROFILE" "$img" "$size"
 }
 
@@ -446,7 +469,7 @@ case "$cmd" in
           cpio parted btrfs-progs kmod iproute file tar curl                     # idem: initramfs, partições, dArkOS
           qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer            # run
           qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
-          python3-gobject gtk4 libadwaita vte291-gtk4 libmks qemu-ui-dbus)           # gui
+          python3-gobject gtk4 libadwaita vte291-gtk4 libmks qemu-ui-dbus polkit)           # gui
     case "${1:-}" in
       "") ;;
       --build) PKGS+=(git curl tar gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex perl
@@ -701,6 +724,7 @@ case "$cmd" in
     fi
     use_lib "$TARGET"
     VDIR="$TARGET/$VM"
+    lock_vm -s
     # antes de descompactar gigabytes: o kernel e o overlay desta pasta (copiados de outra, se for preciso)
     pb_stage "Conferindo o kernel e o overlay da pasta das VMs"
     sync_comum Image-virt; sync_overlay
@@ -1113,6 +1137,101 @@ case "$cmd" in
     qmp quit || true
     ;;
 
+  reiniciar|reboot)
+    [ "$#" = 1 ] || die "uso: portbench reiniciar <vm>"
+    load_vm "$1"
+    ! vm_off || die "a VM $VMREF está desligada"
+    [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$SSH_KEY" ] || die "a VM $VMREF precisa de SSH para reiniciar pelo CFW"
+    # Se foi ligada com --no-ssh, a porta do vm.conf pode estar em uso por outro processo.
+    forwarded=0
+    for p in $(qemu_pids); do
+      qemu_disk_is "$p" "$DISK" || continue
+      if tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | grep -Fx -- "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_HOST_PORT-:22" >/dev/null; then
+        forwarded=1; break
+      fi
+    done
+    [ "$forwarded" = 1 ] || die "ligue a VM $VMREF com SSH para poder reiniciá-la pelo CFW"
+    ssh_vm=(timeout 8s ssh -i "$SSH_KEY" -p "$SSH_HOST_PORT" -o IdentitiesOnly=yes -o BatchMode=yes
+            -o UserKnownHostsFile="$KNOWN" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=4 root@127.0.0.1)
+    boot_id='cat /proc/sys/kernel/random/boot_id'
+    pb_stage "Identificando o boot atual de $VMREF"
+    boot=$("${ssh_vm[@]}" "$boot_id") || die "o SSH da VM $VMREF não respondeu; confira se o CFW já iniciou"
+    [[ "$boot" =~ ^[0-9a-f-]{36}$ ]] || die "não consegui identificar o boot atual de $VMREF"
+    pb_stage "Pedindo ao CFW para reiniciar"
+    "${ssh_vm[@]}" 'command -v reboot >/dev/null && ( (sleep 1; reboot) >/dev/null 2>&1 &)' \
+      || die "o CFW não aceitou o pedido de reinício"
+    pb_stage "Aguardando o novo boot"
+    deadline=$((SECONDS + 120))
+    while [ "$SECONDS" -lt "$deadline" ]; do
+      ! vm_off || die "a VM $VMREF desligou durante o reinício"
+      if new=$("${ssh_vm[@]}" "$boot_id" 2>/dev/null) && [[ "$new" =~ ^[0-9a-f-]{36}$ && "$new" != "$boot" ]]; then
+        echo "portbench: VM $VMREF reiniciada"
+        exit 0
+      fi
+      sleep 2
+    done
+    die "não consegui confirmar um novo boot de $VMREF em 120 s; veja o console da VM"
+    ;;
+
+  apagar|delete)
+    [ "$#" = 1 ] || { [ "$#" = 2 ] && [ "$2" = --sim ]; } || die "uso: portbench apagar <vm> [--sim]"
+    VM=${1%%@*}
+    valid_vm_name "$VM"
+    # Resolve o nome sem carregar a configuração da VM. Ela pode estar incompleta.
+    VDIR=$(find_vm "$1") || die "não consegui identificar '$1' (veja: portbench vms)"
+    LIBDIR=$(dirname -- "$VDIR")
+    printf '%s\n' "${LIBS[@]}" | grep -Fx -- "$LIBDIR" >/dev/null || die "a pasta da VM precisa estar na lista de bibliotecas"
+    VMREF=$(vm_ref "$VDIR")
+    QMP_SOCK="$RUNDIR/$VM.qmp"
+    vm_off || die "desligue a VM $VMREF antes de apagar"
+    lock_vm -x
+    [ -d "$VDIR" ] && [ ! -L "$VDIR" ] && [ -f "$VDIR/vm.conf" ] && [ ! -L "$VDIR/vm.conf" ] \
+      || die "a pasta deve ser uma VM com vm.conf próprio e sem link simbólico"
+    for l in "${LIBS[@]}"; do
+      case "$l" in "$VDIR"|"$VDIR"/*) die "a VM contém uma biblioteca de VMs: $l" ;; esac
+    done
+    mounted=$(findmnt --json --list --output TARGET | python3 -I -c '
+import json, sys
+folder = sys.argv[1]
+for fs in json.load(sys.stdin)["filesystems"]:
+    path = fs["target"]
+    if path == folder or path.startswith(folder + "/"):
+        print(path)
+        break
+' "$VDIR") || die "não consegui verificar os pontos de montagem"
+    [ -z "$mounted" ] || die "desmonte $mounted antes de apagar a VM"
+    if [ "${2:-}" != --sim ]; then
+      [ -t 0 ] || die "confirme num terminal ou passe --sim"
+      echo "A pasta $VDIR será apagada de forma permanente, incluindo discos, snapshots e arquivos locais."
+      read -r -p 'Digite APAGAR para confirmar: ' confirmacao || die "exclusão cancelada"
+      [ "$confirmacao" = APAGAR ] || die "exclusão cancelada"
+    fi
+    vm_off || die "desligue a VM $VMREF antes de apagar"
+    for l in "${LIBS[@]}"; do
+      for conf in "$l"/*/vm.conf; do
+        [ -f "$conf" ] && [ "$conf" != "$VDIR/vm.conf" ] || continue
+        # O arquivo da própria VM pode estar incompleto. Só lemos a imagem das outras.
+        image=$(VDIR=$(dirname -- "$conf"); IMAGE=""; . "$conf" && vm_image) \
+          || die "não consegui conferir a imagem de $(dirname -- "$conf")"
+        [ -n "$image" ] || continue
+        for path in "$(realpath -ms -- "$image")" "$(realpath -m -- "$image")"; do
+          case "$path" in "$VDIR"/*) die "a VM $(vm_ref "$(dirname -- "$conf")") usa uma imagem dentro de $VDIR" ;; esac
+        done
+      done
+    done
+    pb_stage "Apagando $VDIR"
+    (
+      # Opera dentro da pasta já resolvida e deixa o vm.conf por último para permitir nova tentativa.
+      cd -P -- "$VDIR"
+      [ "$PWD" = "$VDIR" ] && [ -f vm.conf ] && [ ! -L vm.conf ] || die "a pasta da VM mudou"
+      find . -mindepth 1 -maxdepth 1 ! -name vm.conf -exec rm -rf --one-file-system -- {} + \
+        || die "não consegui apagar todos os arquivos de $VDIR"
+      rm -- vm.conf
+    )
+    rmdir -- "$VDIR"
+    echo "portbench: VM $VMREF apagada"
+    ;;
+
   mover)
     # muda a VM de pasta das VMs (ex.: do pendrive para o PC). Desligada; a original só sai depois da cópia conferida.
     load_vm "${1:-}"
@@ -1237,7 +1356,7 @@ case "$cmd" in
     load_vm "${1:-}"; need_disk
     vm_off || die "desligue a VM $VM antes (portbench stop $VMREF)"
     echo "portbench: checando os sistemas de arquivos de $VM ($DISK)"
-    exec sudo "$ROOT/lib/fsck.sh" "$DISK"
+    sudo "$ROOT/lib/fsck.sh" "$DISK"
     ;;
 
   snapshot)

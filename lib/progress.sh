@@ -3,7 +3,7 @@
 # Com PORTBENCH_PROGRESS=<arquivo>, cada etapa vira uma linha nele, que a interface lê para a janela de progresso:
 #   stage<TAB><texto>     etapa atual (a barra pulsa até chegar um pct)
 #   pct<TAB><0-100>       quanto da etapa atual já foi
-#   sudo                  o próximo comando pede a senha do sudo no terminal (a interface o mostra)
+#   admin<TAB><texto>     pede autorização no diálogo do sistema e inicia a etapa privilegiada
 # Sem a variável (terminal), só imprime a etapa, como antes.
 
 pb_stage() {
@@ -13,10 +13,9 @@ pb_stage() {
 pb_pct() {
   if [ -n "${PORTBENCH_PROGRESS:-}" ]; then printf 'pct\t%s\n' "$1" >> "$PORTBENCH_PROGRESS" 2>/dev/null || true; fi
 }
-pb_sudo() {
-  if [ -n "${PORTBENCH_PROGRESS:-}" ] && ! sudo -n true 2>/dev/null; then
-    printf 'sudo\n' >> "$PORTBENCH_PROGRESS" 2>/dev/null || true
-  fi
+pb_admin() {
+  echo "== $*"
+  if [ -n "${PORTBENCH_PROGRESS:-}" ]; then printf 'admin\t%s\n' "$*" >> "$PORTBENCH_PROGRESS" 2>/dev/null || true; fi
 }
 
 # Filtro para a saída do ninja (Mesa) e afins: repassa tudo e transforma "[n/N]" em pct.

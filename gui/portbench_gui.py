@@ -7,8 +7,8 @@
 * Tela: a VM roda com `portbench run <vm> --display dbus`; o QEMU exporta a tela (org.qemu) num barramento
   D-Bus só dela ($XDG_RUNTIME_DIR/portbench/<vm>.bus) e o libmks a mostra aqui. Várias VMs ao mesmo tempo:
   cada uma tem a sua tela, o seu Console e o seu Shell; as abas mostram a VM selecionada.
-* Console: comandos longos (ligar, criar, compilar, migrar) rodam num terminal (VTE); o console serial do
-  CFW e a senha do sudo aparecem ali.
+* Console: comandos longos (ligar, criar, compilar, migrar) rodam num terminal (VTE), que também mostra o
+  console serial do CFW. A autenticação de administrador aparece no diálogo do sistema.
 * Shell: `portbench ssh <vm>` num terminal por VM (um shell de root na VM ligada).
 """
 import json
@@ -33,7 +33,7 @@ for _ns, _ver in (("Gtk", "4.0"), ("Adw", "1"), ("Mks", "1"), ("Vte", "3.91")):
     except ValueError:
         sys.exit(f"portbench gui: falta a biblioteca {_ns} {_ver} (pacote {_PACOTES[_ns]}).\n"
                  "Instale as dependências com: ./portbench setup")
-from gi.repository import Adw, Gio, GLib, Gtk, Mks, Vte  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Mks, Vte  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORTBENCH = os.path.join(ROOT, "portbench")
@@ -491,7 +491,7 @@ class NewVmDialog(Adw.Dialog):
         if self.steps():
             info.append("Os componentes vêm antes da criação; se uma etapa falhar, a VM não é criada e dá para tentar de novo.")
         info.append("Se a pasta ainda não tiver o kernel e o overlay, eles são copiados de outra (~260 MB, uma vez).")
-        info.append("A criação roda na aba Console e pede a senha do sudo lá.")
+        info.append("O sistema pede autorização de administrador para preparar o disco da VM.")
         self.note.set_label("\n".join(problems + info))
         self.ok.set_sensitive(not problems)
 
@@ -651,7 +651,7 @@ class ComponentsDialog(Adw.Dialog):
 GERAL = "_geral"   # terminal do Console para comandos que não são de uma VM (compilar, migrar)
 JOB_TITLES = {"create": "Criando a VM", "provision": "Atualizando o disco da VM", "migrar": "Migrando as VMs",
               "build": "Compilando", "baixar": "Baixando componentes", "portmaster": "Instalando o PortMaster", "mover": "Movendo a VM",
-              "sd2": "Criando o 2º cartão SD"}
+              "sd2": "Criando o 2º cartão SD", "reboot": "Reiniciando a VM", "delete": "Apagando a VM"}
 RUNDIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/portbench-{os.getuid()}", "portbench")
 
 
@@ -663,13 +663,13 @@ def fmt_elapsed(sec):
 class Job:
     """Um comando longo (criar, compilar, mover...) rodando no Console de uma VM ou no geral. Os scripts escrevem o
     progresso em <RUNDIR>/progresso-<chave> (lib/progress.sh): cmd (começou o comando seguinte da sequência),
-    stage (etapa), pct (quanto da etapa) e sudo (o terminal vai pedir a senha)."""
+    stage (etapa), pct (quanto da etapa) e admin (começou a etapa que pede autorização ao sistema)."""
 
     def __init__(self, kind, key, title, steps):
         self.kind, self.key, self.title = kind, key, title
         self.steps = steps or [title]          # um rótulo por comando da sequência
         self.step = -1                         # comando atual (pelas linhas "cmd")
-        self.stage, self.pct, self.sudo = "Começando…", None, False
+        self.stage, self.pct, self.admin = "Começando…", None, False
         self.start = time.monotonic()
         self.stage_start = self.start
         self.pid = None
@@ -696,14 +696,13 @@ class Job:
             kind, _, val = line.partition("\t")
             if kind == "cmd":
                 self.step = min(self.step + 1, len(self.steps) - 1)
-                self.stage, self.pct, self.sudo = "Começando…", None, False
-            elif kind == "stage":
-                self.stage, self.pct, self.sudo = val, None, False
+                self.stage, self.pct, self.admin = "Começando…", None, False
+            elif kind in ("stage", "admin"):
+                self.stage, self.pct = val, None
+                self.admin = self.admin or kind == "admin"
                 self.stage_start = time.monotonic()
             elif kind == "pct" and val.isdigit():
                 self.pct = min(int(val), 100)
-            elif kind == "sudo":
-                self.sudo = True
             else:
                 continue
             changed = True
@@ -808,6 +807,7 @@ class ProgressDialog(Adw.Dialog):
                 state = "ok" if i < cur else ("run" if i == cur else "wait")
             row.icon.set_visible_child_name(state)
         if j.code is None:
+            self.btn_cancel.set_visible(not j.admin and j.kind not in ("reboot", "delete"))
             self.stage.set_label(j.stage)
             if j.pct is None:
                 self.bar.pulse()
@@ -818,13 +818,6 @@ class ProgressDialog(Adw.Dialog):
             total = f"Tempo: {fmt_elapsed(now - j.start)}"
             if len(j.steps) > 1:
                 total = f"Etapa {cur + 1} de {len(j.steps)} · " + total
-            if j.sudo:
-                total += " · digite a senha do sudo no terminal abaixo"
-                if not self.expander.get_expanded():
-                    self.expander.set_expanded(True)
-                    sw = self.term_box.get_first_child()
-                    if sw is not None:
-                        sw.get_child().grab_focus()
             self.info.set_label(total)
         else:
             self.btn_cancel.set_visible(False)
@@ -873,9 +866,11 @@ class Window(Adw.ApplicationWindow):
         self.snap_rows = []
         self.select_after = None   # VM a selecionar quando aparecer na lista
         self._banner = None        # ação do aviso do topo
+        self.vm_fullscreen = False
+        self.fullscreen_keys = set()    # códigos físicos dos atalhos pressionados, para ignorar a repetição
 
         self.toasts = Adw.ToastOverlay()
-        split = Adw.NavigationSplitView()
+        self.split = split = Adw.NavigationSplitView()
         self.toasts.set_child(split)
         self.set_content(self.toasts)
 
@@ -929,9 +924,17 @@ class Window(Adw.ApplicationWindow):
         vm_menu.append("Adicionar 2º cartão SD…", "win.sd2")
         vm_menu.append("Mover para…", "win.move")
         vm_menu.append("Atualizar os arquivos do portbench no disco", "win.update")
+        lifecycle = Gio.Menu()
+        lifecycle.append("Reiniciar a VM", "win.reboot")
+        lifecycle.append("Apagar a VM…", "win.delete")
+        vm_menu.append_section(None, lifecycle)
         self.btn_vm_menu = Gtk.MenuButton(icon_name="view-more-symbolic", menu_model=vm_menu,
                                           tooltip_text="Mais ações da VM")
         header.pack_end(self.btn_vm_menu)
+        self.btn_fullscreen = Gtk.Button(icon_name="view-fullscreen-symbolic", tooltip_text="Tela cheia (F11)",
+                                         sensitive=False)
+        self.btn_fullscreen.connect("clicked", lambda _b: self.set_vm_fullscreen(True))
+        header.pack_end(self.btn_fullscreen)
         # teclas: o teclado do PC como o controle do aparelho e os atalhos do CFW (sair do jogo...)
         self.keys_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=12, margin_bottom=12,
                                 margin_start=12, margin_end=12)
@@ -954,9 +957,15 @@ class Window(Adw.ApplicationWindow):
         self.act_move = Gio.SimpleAction.new("move", None)
         self.act_move.connect("activate", lambda *_a: self.move_vm())
         self.add_action(self.act_move)
+        self.act_reboot = Gio.SimpleAction.new("reboot", None)
+        self.act_reboot.connect("activate", lambda *_a: self.reboot_vm())
+        self.add_action(self.act_reboot)
+        self.act_delete = Gio.SimpleAction.new("delete", None)
+        self.act_delete.connect("activate", lambda *_a: self.delete_vm())
+        self.add_action(self.act_delete)
         self.banner = Adw.Banner()
         self.banner.connect("button-clicked", lambda _b: self.banner_action())
-        content = Adw.ToolbarView()
+        self.content_toolbar = content = Adw.ToolbarView()
         content.add_top_bar(header)
         content.add_top_bar(self.banner)
         content.set_content(self.stack)
@@ -970,6 +979,13 @@ class Window(Adw.ApplicationWindow):
         self.stack.add_titled_with_icon(self.build_battery(), "bateria", "Bateria", "battery-good-symbolic")
         self.stack.connect("notify::visible-child-name", self.on_tab)
 
+        # Captura antes do libmks. O GTK também consome a soltura das teclas tratadas neste controlador.
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.on_fullscreen_key)
+        keys.connect("key-released", lambda _c, _v, code, _s: self.fullscreen_keys.discard(code))
+        self.add_controller(keys)
+        self.connect("notify::is-active", lambda w, _p: self.fullscreen_keys.clear() if not w.is_active() else None)
+        self.connect("notify::fullscreened", self.on_window_fullscreen)
         self.connect("close-request", self.on_close)
         self.connect("notify::suspended", self.on_suspended)
         GLib.timeout_add_seconds(3, self.tick)
@@ -1002,7 +1018,65 @@ class Window(Adw.ApplicationWindow):
         self.screen_stack.add_named(self.status_page, "status")
         self.display_holder = Gtk.Box(hexpand=True, vexpand=True)
         self.screen_stack.add_named(self.display_holder, "display")
-        return self.screen_stack
+        overlay = Gtk.Overlay(child=self.screen_stack)
+        leave = Gtk.Button(label="Sair da tela cheia (F11 ou F12)", css_classes=["pill"])
+        leave.connect("clicked", lambda _b: self.set_vm_fullscreen(False))
+        self.fullscreen_bar = Gtk.Revealer(child=leave, halign=Gtk.Align.CENTER, valign=Gtk.Align.START,
+                                          margin_top=10, visible=False,
+                                          transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
+        overlay.add_overlay(self.fullscreen_bar)
+        pointer = Gtk.EventControllerMotion()
+        pointer.connect("enter", self.on_screen_pointer)
+        pointer.connect("motion", self.on_screen_pointer)
+        pointer.connect("leave", lambda _c: self.fullscreen_bar.set_reveal_child(False))
+        overlay.add_controller(pointer)
+        return overlay
+
+    def on_screen_pointer(self, _controller, _x, y):
+        if self.vm_fullscreen:
+            self.fullscreen_bar.set_reveal_child(y < 64)
+
+    def set_vm_fullscreen(self, active):
+        if self.vm_fullscreen == active:
+            return False
+        display = self.display_holder.get_first_child()
+        on_screen = self.stack.get_visible_child_name() == "tela"
+        if active and (not on_screen or display is None):
+            return False
+        self.vm_fullscreen = active
+        # Mantém o mesmo display do libmks no contêiner ao mudar a apresentação da janela.
+        if active:
+            self.split.set_show_content(True)
+        self.split.set_collapsed(active)
+        self.content_toolbar.set_reveal_top_bars(not active)
+        self.fullscreen_bar.set_reveal_child(False)
+        self.fullscreen_bar.set_visible(active)
+        if active:
+            self.fullscreen()
+        else:
+            self.unfullscreen()
+        if display is not None and on_screen:
+            display.grab_focus()
+        return True
+
+    def on_fullscreen_key(self, _controller, key, code, modifiers):
+        if code in self.fullscreen_keys:
+            return True
+        if self.get_visible_dialog() or modifiers & Gtk.accelerator_get_default_mod_mask():
+            return False
+        if key == Gdk.KEY_F11:
+            handled = self.set_vm_fullscreen(not self.vm_fullscreen)
+        elif key == Gdk.KEY_F12:
+            handled = self.set_vm_fullscreen(False)
+        else:
+            return False
+        if handled:
+            self.fullscreen_keys.add(code)
+        return handled
+
+    def on_window_fullscreen(self, window, _prop):
+        if self.vm_fullscreen and not window.is_fullscreen():
+            self.set_vm_fullscreen(False)
 
     RES_PRESETS = ["320x240", "480x320", "640x480", "720x480", "720x720", "960x544", "1024x768", "1280x720",
                    "1280x960", "1920x1080"]
@@ -1280,6 +1354,7 @@ class Window(Adw.ApplicationWindow):
                                       css_classes=[] if title.startswith("Controle") else ["monospace"]), 1, i, 1, 1)
             self.keys_box.append(grid)
 
+        table("Atalhos do portbench", [("Alternar tela cheia", "F11"), ("Sair da tela cheia", "F12")])
         cuts = read_shortcuts(profile) if profile else []
         if cuts:
             name = self.prof(profile)["name"].split(" (")[0]
@@ -1295,7 +1370,7 @@ class Window(Adw.ApplicationWindow):
         self.update_shell(v)
         if v is None:
             self.content_page.set_title("portbench")
-            for a in (self.act_portmaster, self.act_sd2, self.act_move, self.act_update):
+            for a in (self.act_portmaster, self.act_sd2, self.act_move, self.act_update, self.act_reboot, self.act_delete):
                 a.set_enabled(False)
             for b in (self.btn_start, self.btn_stop, self.btn_power):
                 b.set_sensitive(False)
@@ -1315,18 +1390,22 @@ class Window(Adw.ApplicationWindow):
         self.fill_keys(v["profile"])
         self.content_page.set_title(v["id"])   # knulli@pc quando o nome se repete em outra pasta
         mine = self.jobs.get(v["id"])
-        can_start = v["disk"] and not v["running"] and not mine and st["kernel_anywhere"]
+        restarting = f"{v['id']}/reboot" in self.jobs
+        can_start = v["disk"] and not v["running"] and not mine and not restarting and st["kernel_anywhere"]
         self.btn_start.set_sensitive(can_start)
-        self.btn_stop.set_sensitive(v["running"])
+        self.btn_stop.set_sensitive(v["running"] and not restarting)
         self.btn_stop.set_tooltip_text("Forçar o desligamento" if v["id"] in self.stopping
                                        else "Desligar pelo próprio CFW")
-        self.btn_power.set_sensitive(v["running"])
-        self.act_portmaster.set_enabled(v["running"] and p.get("portmaster", False) and
+        self.btn_power.set_sensitive(v["running"] and not restarting)
+        self.act_portmaster.set_enabled(v["running"] and not restarting and p.get("portmaster", False) and
                                         f"{v['id']}/portmaster" not in self.jobs)
         idle = not v["running"] and not any(k == v["id"] or k.startswith(v["id"] + "/") for k in self.jobs)
         self.act_sd2.set_enabled(idle and v["disk"] and bool(p.get("sd2_fs")) and not v.get("sd2"))
         self.act_move.set_enabled(idle and v["disk"])
         self.act_update.set_enabled(idle and v["disk"])
+        self.act_reboot.set_enabled(v["running"] and bool(v["ssh_port"]) and v["id"] not in self.stopping and
+                                    not any(k.startswith(v["id"] + "/") for k in self.jobs))
+        self.act_delete.set_enabled(idle and v["id"] not in self.stopping)
         self.btn_new.set_visible(False)
 
         scr = self.screens.get(v["id"])
@@ -1356,7 +1435,7 @@ class Window(Adw.ApplicationWindow):
                                "Para ver a tela aqui, desligue e ligue por esta janela.")
             elif not v["disk"]:
                 title = "Criação incompleta"
-                desc = ("A imagem está pronta, mas o disco não foi criado (a senha do sudo foi cancelada?)."
+                desc = ("A imagem está pronta, mas a preparação do disco ainda não terminou."
                         if v["image_ok"] else
                         f"A imagem de origem não está acessível:\n{GLib.markup_escape_text(v['image'] or '?')}")
             elif not st["kernel_anywhere"]:
@@ -1395,6 +1474,8 @@ class Window(Adw.ApplicationWindow):
     def on_select(self, _list, row):
         if row is None:
             return
+        if self.sel != row.vm:
+            self.set_vm_fullscreen(False)
         self.sel = row.vm
         if self.state:
             self.update_view()
@@ -1513,11 +1594,14 @@ class Window(Adw.ApplicationWindow):
     def show_display(self, name):
         """Mostra a tela da VM <name> (ou a página de status, com None)."""
         entry = self.screens.get(name) if name else None
+        has_screen = entry is not None and entry.get("screen") is not None
+        on_screen = self.stack.get_visible_child_name() == "tela"
+        if not has_screen or not on_screen:
+            self.set_vm_fullscreen(False)
         want = None
         # só cria (e liga ao QEMU) se for aparecer de fato: aba Tela aberta e janela não minimizada. Criada escondida,
         # ela nunca receberia o unmap que a descarta e seguraria a imagem da VM
-        if (entry is not None and entry.get("screen") is not None and not self.props.suspended
-                and self.stack.get_visible_child_name() == "tela"):
+        if has_screen and on_screen and not self.props.suspended:
             want = entry["display"] or self.make_display(entry)
         child = self.display_holder.get_first_child()
         if child is not None and child is not want:
@@ -1530,6 +1614,7 @@ class Window(Adw.ApplicationWindow):
         if want is not None and want.get_parent() is None:
             self.display_holder.append(want)
         self.screen_stack.set_visible_child_name("display" if want is not None else "status")
+        self.btn_fullscreen.set_sensitive(want is not None)
 
     # ------------------------------------------------------------------ Console (serial e comandos longos)
     def term_for(self, key):
@@ -1580,6 +1665,10 @@ class Window(Adw.ApplicationWindow):
         if key in self.jobs:
             self.toast("Já há um comando rodando para esta VM (aba Console)")
             return False
+        admin = kind in ("create", "provision", "sd2")
+        if admin and not GLib.find_program_in_path("pkexec"):
+            self.toast("Para usar o diálogo de autorização, instale o pacote polkit com ./portbench setup.")
+            return False
         argv = args if raw else [PORTBENCH, *args]
         t = self.term_for(key)
         t.reset(True, True)
@@ -1594,6 +1683,8 @@ class Window(Adw.ApplicationWindow):
                 old.close()
             self.job_info[key] = job
             env = [f"PORTBENCH_PROGRESS={job.path}"]
+            if admin:
+                env.append("PORTBENCH_GUI_AUTH=1")
             GLib.timeout_add(400, self.poll_job, job)
         t.spawn_async(Vte.PtyFlags.DEFAULT, ROOT, argv, env, GLib.SpawnFlags.DEFAULT,
                       None, None, -1, None, lambda term, pid, err, *_a, k=key: self.on_spawned(k, pid, err))
@@ -1709,6 +1800,10 @@ class Window(Adw.ApplicationWindow):
         job = self.job_info.get(key)
         if job is None or job.pid is None:
             return
+        # O próprio diálogo do sistema pode cancelar a autorização. Depois dela, o processo é do root.
+        job.poll()
+        if job.admin:
+            return
         dlg = Adw.AlertDialog(heading=f"Cancelar “{job.title}”?",
                               body="Para o comando agora. O que já foi feito fica como está: uma VM no meio da criação "
                                    "fica incompleta (dá para tentar de novo ou apagá-la).")
@@ -1718,11 +1813,14 @@ class Window(Adw.ApplicationWindow):
 
         def chosen(d, res):
             if d.choose_finish(res) == "yes" and job.code is None:
-                job.cancelled = True
+                job.poll()
+                if job.admin:
+                    return
                 try:
                     os.killpg(job.pid, signal.SIGTERM)   # o VTE cria uma sessão própria: o grupo é o comando inteiro
                 except OSError:
-                    pass
+                    return
+                job.cancelled = True
 
         dlg.choose(job.dialog or self, None, chosen)
 
@@ -1737,6 +1835,8 @@ class Window(Adw.ApplicationWindow):
         if job is not None:
             job.poll()
             job.code = code
+            if job.admin and code == 126:   # o usuário fechou o diálogo do polkit
+                job.cancelled = True
             if job.dialog is not None:
                 job.dialog.update()
             else:
@@ -1754,8 +1854,12 @@ class Window(Adw.ApplicationWindow):
             "portmaster": ("PortMaster instalado; aparece em Ports", "a instalação do PortMaster falhou; veja a aba Console"),
             "mover": ("VM movida", "a mudança falhou; a VM continua onde estava (veja a aba Console)"),
             "sd2": ("2º SD criado e formatado", "a criação do 2º SD falhou; veja a aba Console"),
+            "reboot": ("VM reiniciada", "o reinício falhou; veja a aba Console"),
+            "delete": ("VM apagada", "não consegui apagar a VM; veja a aba Console"),
         }
         good, bad = msgs.get(kind, ("pronto", "falhou"))
+        if job is not None and job.admin and job.cancelled:
+            bad = "autorização cancelada"
         if kind == "vm" and code == 134:
             # SIGABRT do QEMU: visto no modo de tela embutida (ui/dbus-listener.c, "dbus_scanout_texture: Assertion
             # `tex_id' failed"), de vez em quando, ao abrir o menu do CFW. É do QEMU; ligar de novo costuma bastar.
@@ -1846,6 +1950,9 @@ class Window(Adw.ApplicationWindow):
             return
         tab = self.stack.get_visible_child_name()
         v = self.vm()
+        if tab != "tela":
+            self.btn_fullscreen.set_sensitive(False)
+            self.set_vm_fullscreen(False)
         if tab == "tela" and v and v["running"]:
             self.show_display(v["id"])     # a tela da VM se liga de novo ao voltar para a aba
         if tab == "shell" and v:
@@ -1901,7 +2008,7 @@ class Window(Adw.ApplicationWindow):
         box.append(size)
         dlg = Adw.AlertDialog(heading=f"2º cartão SD para {v['id']}",
                               body=f"Um disco à parte, formatado em {FS_NAMES.get(p['sd2_fs'], p['sd2_fs'])}, que o CFW "
-                                   "monta como o 2º cartão. A formatação pede a senha do sudo na aba Console.",
+                                   "monta como o 2º cartão. O sistema pede autorização para formatar.",
                               extra_child=box)
         dlg.add_response("cancel", "Cancelar")
         dlg.add_response("add", "Criar")
@@ -1965,7 +2072,7 @@ class Window(Adw.ApplicationWindow):
         dlg = Adw.AlertDialog(heading=f"Atualizar {v['id']}?",
                               body="Copia de novo para o disco da VM os arquivos do portbench (gráfico, gamepad, "
                                    "scripts), com o que mudou no repositório ou no overlay. Jogos, configurações e o "
-                                   "resto do CFW ficam como estão. Pede a senha do sudo.")
+                                   "resto do CFW ficam como estão. O sistema pede autorização para aplicar.")
         dlg.add_response("cancel", "Cancelar")
         dlg.add_response("go", "Atualizar")
         dlg.set_response_appearance("go", Adw.ResponseAppearance.SUGGESTED)
@@ -1986,6 +2093,36 @@ class Window(Adw.ApplicationWindow):
     def new_vm(self):
         if self.state:
             NewVmDialog(self).present(self)
+
+    def reboot_vm(self):
+        v = self.vm()
+        if v is None or not self.act_reboot.get_enabled():
+            return
+        ref = f"{v['name']}@{v['lib']}"
+        self.run_job("reboot", f"{v['id']}/reboot", ["reiniciar", ref], title=f"Reiniciando {v['id']}",
+                     steps=["Reiniciar pelo CFW e aguardar o próximo boot"])
+
+    def delete_vm(self):
+        v = self.vm()
+        if v is None or not self.act_delete.get_enabled():
+            return
+        path = os.path.join(v["lib"], v["name"])
+        dlg = Adw.AlertDialog(heading=f"Apagar {v['id']}?",
+                              body=f"A pasta {path} será apagada permanentemente. "
+                                   "Isso inclui os discos, os snapshots e os arquivos guardados nela.")
+        dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("delete", "Apagar VM")
+        dlg.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_default_response("cancel")
+        dlg.set_close_response("cancel")
+
+        def chosen(d, res):
+            if d.choose_finish(res) == "delete":
+                ref = f"{v['name']}@{v['lib']}"
+                self.run_job("delete", v["id"], ["apagar", ref, "--sim"], title=f"Apagando {v['id']}",
+                             steps=["Apagar os arquivos da VM"])
+
+        dlg.choose(self, None, chosen)
 
     def stop(self, name=None):
         v = self.vm(name)

@@ -15,7 +15,8 @@ Num Fedora, do zero até um CFW ligado, **sem compilar nada**:
 ```
 
 Na interface: **+ Nova VM**, escolha a imagem oficial do CFW (baixada do site dele), o CFW e onde salvar. Ela baixa o
-que faltar para aquele CFW, cria a VM (pede o sudo) e oferece **Ligar a VM**. Pelo terminal é o mesmo:
+que faltar para aquele CFW e pede autorização no diálogo do sistema para preparar o disco. Depois, oferece
+**Ligar a VM**. Pelo terminal, a preparação pede autorização via `sudo`:
 
 ```bash
 ./portbench baixar knulli                          # só nos perfis com uma parte própria (tabela abaixo)
@@ -119,6 +120,9 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 * `create` também aceita `--ram <MB>` (padrão: a do aparelho, 1 GB) e `--sd2 <tamanho>` (2º cartão SD, nos CFWs que o
   montam na VM: hoje o muOS, em exFAT). Para uma VM que já existe: `./portbench sd2 <vm> 8G`.
 * `run` aceita `--serial` (sem janela), `--display dbus` (tela para a interface), `--no-audio` e `--no-ssh`.
+* **Tela cheia**: na aba **Tela**, use o botão de tela cheia ou pressione **F11** para entrar e sair. **F12**
+  sai do modo. Também dá para sair pelo botão que aparece ao mover o ponteiro até o topo. Esses atalhos são
+  tratados pelo portbench quando o modo pode ser acionado, antes do teclado da VM.
 * **Tamanho da tela**: a VM sobe com a resolução do aparelho (`RES` do perfil, 640x480 nos perfis de hoje).
   `./portbench resolucao <vm> 1280x720` muda a dela a partir do próximo boot (grava no `vm.conf`; `perfil` volta à do
   aparelho), e `run --res 1280x720` muda só aquela vez. Na interface: "Tamanho da tela", com a VM desligada. Serve para
@@ -131,6 +135,11 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
   `127.0.0.1`: a padrão do perfil (muOS 2222, dArkOS 2223, ROCKNIX 2224, AmberELEC 2225, KNULLI 2226, Arch R 2227) se estiver livre, senão uma de 2230
   a 2299. VMs criadas antes disso ganham a delas na próxima vez que forem usadas desligadas.
 * Desligar: `./portbench stop muos` desliga pelo próprio muOS (como no menu); só força se ele não responder.
+* Reiniciar: `./portbench reiniciar muos` ou **⋮ → Reiniciar a VM**. O CFW recebe o pedido por SSH, e o portbench
+  espera o novo boot. A VM usa a mesma janela e os mesmos ajustes de execução.
+* Apagar: `./portbench apagar muos` ou **⋮ → Apagar a VM…**, com a VM desligada. A confirmação vale para a pasta
+  indicada, com discos, snapshots e arquivos locais. Imagens mantidas fora dessa pasta e o `comum/` da biblioteca
+  ficam disponíveis. Na CLI, digite `APAGAR` quando solicitado ou use `--sim` para confirmar de antemão.
 * **Agentes de código** (Claude Code, Codex, Copilot...): leiam o [AGENTS.md](AGENTS.md). `./portbench agente ...` faz
   o mesmo que os comandos abaixo, com respostas em JSON e nada destrutivo (estado, ligar, desligar, tela,
   espera-tela, tecla, botoes, ssh, log).
@@ -189,7 +198,8 @@ disco de cada VM.
 | Aplicar a uma VM desligada | **Atualizar a VM** (aviso no topo ou menu ⋮) | `./portbench provision <vm>` |
 
 * O kernel não fica no disco da VM: vale no próximo boot. O overlay (SDL, Mesa, gamepad) só vale depois de aplicar.
-* Aplicar refaz os arquivos do portbench no disco, sem mexer nos jogos nem no resto do CFW. Pede o sudo. O que foi
+* Aplicar refaz os arquivos do portbench no disco, sem mexer nos jogos nem no resto do CFW. A interface pede
+  autorização no diálogo do sistema e a CLI usa `sudo`. O que foi
   aplicado fica em `<pasta da VM>/provision.id`; se algo falhar no meio, a VM aparece como pendente e é só repetir.
 * Um download que cai, é cancelado ou não confere com o SHA-256 não troca nada.
 * Sem rede: `--de <pasta>` usa uma release já baixada, e um componente igual em outra pasta das VMs é copiado de lá.
