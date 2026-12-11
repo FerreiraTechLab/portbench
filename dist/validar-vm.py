@@ -58,11 +58,18 @@ def install(vm, profile):
     volta a ser o que era (o de quem usa a VM, ou nenhum)."""
     auto = subprocess.run(["bash", "-c", 'AUTORUN=""; . "$1"; echo "$AUTORUN"', "_",
                            os.path.join(ROOT, "profiles", profile, "profile.conf")], capture_output=True, text=True).stdout.strip()
-    keep = f"A={auto}; [ -z \"$A\" ] || rm -f \"$A.antes\"; [ -e \"$A\" ] && mv \"$A\" \"$A.antes\"; "
-    back = " ; c=$?; [ -z \"$A\" ] || { rm -f \"$A\"; [ ! -e \"$A.antes\" ] || mv \"$A.antes\" \"$A\"; }; exit $c"
-    tar = subprocess.Popen(["tar", "-C", os.path.join(ROOT, "examples"), "-cf", "-", "love-teste"], stdout=subprocess.PIPE)
-    p = subprocess.run([PB, "ssh", vm, keep + "tar -xf - -C /tmp && sh /tmp/love-teste/install.sh" + back],
-                       stdin=tar.stdout, capture_output=True, text=True, errors="replace")
+    # o install.sh grava em /roms/portbench-autorun.sh fora do muOS, qualquer que seja o AUTORUN do perfil
+    files = " ".join(dict.fromkeys(x for x in (auto, "/roms/portbench-autorun.sh") if x))
+    keep = f'for A in {files}; do [ -e "$A.antes" ] || [ ! -e "$A" ] || mv "$A" "$A.antes"; done; '
+    back = f' ; c=$?; for A in {files}; do rm -f "$A"; [ ! -e "$A.antes" ] || mv "$A.antes" "$A"; done; exit $c'
+    # alguns CFWs reiniciam o SSH durante o boot (o ROCKNIX, uns 40 s depois de ligar): conexão que cai, tenta de novo
+    for n in range(4):
+        tar = subprocess.Popen(["tar", "-C", os.path.join(ROOT, "examples"), "-cf", "-", "love-teste"], stdout=subprocess.PIPE)
+        p = subprocess.run([PB, "ssh", vm, keep + "tar -xf - -C /tmp && sh /tmp/love-teste/install.sh" + back],
+                           stdin=tar.stdout, capture_output=True, text=True, errors="replace")
+        if p.returncode != 255:          # 255: o ssh caiu; outro código é do comando
+            break
+        time.sleep(8)
     out = [x for x in (p.stdout + p.stderr).strip().splitlines() if "known hosts" not in x]
     return p.returncode == 0, out[-1] if out else ""
 

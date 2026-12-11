@@ -55,8 +55,9 @@ Os builds levam o tempo de sempre: o kernel uns 20 min, o overlay comum e cada e
    dist/validar-vm.py <vm>... --foto /tmp/fotos
    ```
    O `validar-vm.py` liga, espera o SSH, abre o `love-teste`, confere a GPU (virgl) e o controle, fecha e desliga. Ele
-   mostra com quais versões a VM rodou. A VM precisa ter o PortMaster (`./portbench portmaster <vm>` nos CFWs que
-   não o trazem).
+   mostra com quais versões a VM rodou. A VM precisa ter o PortMaster: `./portbench portmaster <vm>` no AmberELEC e no
+   KNULLI; no dArkOS, o instalador dele (`docs/darkos.md`); no ROCKNIX, abrir o PortMaster uma vez (`docs/rocknix.md`).
+   O muOS e o Arch R já o trazem pronto.
 3. **Fedora limpo**: `./portbench setup` num Fedora sem compiladores, e uma VM criada do zero.
 
 ## Repositório público só de releases

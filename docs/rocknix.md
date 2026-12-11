@@ -78,6 +78,10 @@ não é travamento.
   `/storage/.config/PortMaster` e extrai o zip em **`/storage/roms/ports/PortMaster`** na primeira vez.
 * Por isso o `portbench bench` (7-Zip em `/storage/roms/ports/PortMaster/7zzs.aarch64`, `BENCH_7Z`) só funciona
   depois de abrir o PortMaster pelo menu uma vez.
+* O zip não marca os binários como executáveis: quem faz isso é o próprio `PortMaster.sh` (`chmod -R +x .`), na
+  primeira vez que a interface dele abre. Sem isso, os ports em Love param com `love.aarch64: Permission denied`.
+  Sem abrir a interface (pelo SSH): rode o `start_portmaster.sh` sem as duas últimas linhas e depois
+  `chmod -R +x /storage/roms/ports/PortMaster`.
 
 ## Estado
 
@@ -88,7 +92,21 @@ não é travamento.
 | Rede / SSH | ✅ SSH (porta própria de cada VM; `portbench ssh`, aba Shell da interface) |
 | Bateria | ✅ carga e carregador vistos pelo ROCKNIX |
 | Controle | ⏳ `r36s_Gamepad` criado pelo `studio-pad`; falta testar ports |
-| PortMaster | ⏳ instalado pelo menu na primeira vez; ports ainda não testados |
+| PortMaster | ✅ preparado pelo `start_portmaster.sh` do sistema; love-teste aberto e fechado pelo agente (2026-12-11) |
+
+## Atualização pelo menu (Updates & Downloads)
+
+Testada em 2026-12-11, da 20261101 para a 20261201: o ROCKNIX baixa o `.tar` (1,4 GB) em `/storage/.update` e, no
+boot seguinte, o init dele confere os md5, o espaço da partição de boot e troca o `KERNEL` e o `SYSTEM`, como no
+aparelho. A VM voltou em ~3,5 min, com sway, EmulationStation e o love-teste funcionando.
+
+* O `KERNEL` novo é gravado, mas a VM segue com o kernel do portbench (e com o initramfs extraído no último
+  provision; o próximo provision extrai o novo).
+* **O ponto frágil é o Mesa:** o `rocknix-mesa` do portbench é feito para a versão do Mesa do ROCKNIX (26.2.4, em
+  `OVERLAY_EXTRA`) e entra por cima do `/usr/lib`. A 20261201 manteve o 26.2.4. Uma atualização que troque o Mesa pede
+  um `rocknix-mesa` novo (versão nova no `OVERLAY_EXTRA`, release e provision); até lá, o sway e o EmulationStation
+  podem não subir (o SSH continua).
+* O nome do perfil continua dizendo 20261101: é a imagem com que o perfil foi validado.
 
 ## Abrir e fechar ports sem o menu (portbench agente)
 
