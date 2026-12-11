@@ -343,7 +343,7 @@ docs/                   achados por CFW e limites de fidelidade
 
 ## Licença
 
-Copyright (C) 2026 Weslei Ferreira Santos.
+Copyright (C) 2026 FerreiraTechLab.
 
 O portbench é software livre, sob a **GNU General Public License versão 2** (`GPL-2.0-only`), a mesma do kernel Linux:
 pode usar, estudar, mudar e distribuir; quem distribuir uma versão modificada precisa oferecer o código dela sob a
