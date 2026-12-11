@@ -136,3 +136,7 @@ tem o mesmo efeito de confirmar "Instalar"**, e é o que `profiles/muos/autoinst
   mata pelo `foreground_process`, que para ports é só a palavra `external`.
 * Testado (01/12/2026) com o love-teste: abre pelo `launch.sh` do muOS, roda com o `muOS-Keys` como gamepad, e o
   menu volta depois de `fechar`. O log.txt dos ports fica em `/mnt/mmc/ports/<port>/` (`PORTS_DATA_DIR`).
+
+Logo depois do boot o menu ainda está subindo. O `port.sh abrir` espera por ele (até 60 s) antes de gravar o pedido:
+lançar direto nesse momento fazia o menu subir por cima do port e, às vezes, abrir o port uma segunda vez (fechar um
+deixava o outro). Ele também confere que o menu saiu, porque recém-iniciado ele pode perder o sinal.

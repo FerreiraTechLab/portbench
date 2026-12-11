@@ -26,6 +26,7 @@ import http.client
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -33,6 +34,7 @@ import tempfile
 import urllib.request
 
 DEFAULT_REPO = "FerreiraTechLab/portbench-releases"
+API = "https://api.github.com"
 UA = {"User-Agent": "portbench", "Accept": "application/vnd.github+json"}
 
 
@@ -92,14 +94,19 @@ def present(comum, typ, name):
         typ, os.path.isdir(os.path.join(comum, "overlay", name)))
 
 
+def read_id(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def installed_id(comum, typ, name):
     """Identidade gravada; "" = presente sem registro (build local antigo); None = ausente."""
     if not present(comum, typ, name):
         return None
-    try:
-        return open(id_file(comum, typ, name)).read().strip()
-    except OSError:
-        return ""
+    return read_id(id_file(comum, typ, name))
 
 
 # ---------------------------------------------------------------- de onde baixar
@@ -121,11 +128,14 @@ class Fonte:
             return self._rel
         s = self.spec
         if os.path.isdir(s):
-            man = json.load(open(os.path.join(s, "manifest.json")))
+            with open(os.path.join(s, "manifest.json")) as f:
+                man = json.load(f)
             self._rel = [(man.get("tag", "local"), man, lambda f, d=s: os.path.join(d, f))]
             return self._rel
+        if s.startswith(("/", ".", "~")):
+            raise Erro(f"a pasta {s} não existe (--de: uma pasta com o manifest.json de uma release, ou dono/repositório)")
         try:
-            rels = http_json(f"https://api.github.com/repos/{s}/releases?per_page=30")
+            rels = http_json(f"{API}/repos/{s}/releases?per_page=30")
         except Exception as e:  # sem rede, repositório inexistente, limite da API...
             raise Erro(f"não consegui listar as releases de {s}: {e}")
         out = []
@@ -230,8 +240,7 @@ def check_structure(stage, typ, name, cid):
                 bad.append(p)
     if bad:
         raise Erro(f"o pacote de {name} traz caminhos de fora do componente: {sorted(bad)[:5]}")
-    f = id_file(stage, typ, name)
-    got = open(f).read().strip() if os.path.isfile(f) else ""
+    got = read_id(id_file(stage, typ, name))
     if got != cid:
         raise Erro(f"o pacote de {name} diz identidade {got or '(nenhuma)'}, o manifesto diz {cid}")
 
@@ -244,30 +253,71 @@ def remove(path):
 
 
 def activate(comum, stage, typ, name):
-    """Troca o componente: o antigo vai para comum/.antigo-*, o novo entra; se algo falhar, o antigo volta."""
+    """Troca o componente: o antigo vai para comum/.antigo-*, o novo entra; se algo falhar, o antigo volta. Se o
+    processo morrer no meio (cancelado, sem energia), o recover() da próxima operação desfaz a troca."""
     old = tempfile.mkdtemp(prefix=".antigo-", dir=comum)
-    moved, placed = [], []
+    with open(os.path.join(old, "marca"), "w") as f:
+        json.dump([typ, name], f)
+    os.rename(os.path.join(old, "marca"), os.path.join(old, MARK))      # inteira ou ausente
     try:
         for rel in layout(typ, name):
             cur = os.path.join(comum, rel)
             if os.path.lexists(cur):
                 os.makedirs(os.path.dirname(os.path.join(old, rel)), exist_ok=True)
                 os.rename(cur, os.path.join(old, rel))
-                moved.append(rel)
+        open(os.path.join(old, MARK + ".saiu"), "w").close()
         for rel in layout(typ, name):
             new = os.path.join(stage, rel)
             if os.path.lexists(new):
                 os.makedirs(os.path.dirname(os.path.join(comum, rel)), exist_ok=True)
                 os.rename(new, os.path.join(comum, rel))
-                placed.append(rel)
-    except OSError as e:
-        for rel in placed:
+    except BaseException as e:
+        roll_back(comum, old)
+        if isinstance(e, OSError):
+            raise Erro(f"não consegui pôr {name} no lugar ({e}); o anterior foi mantido")
+        raise
+    discard(comum, old)
+
+
+MARK = ".componente"      # dentro de .antigo-*: de que componente é aquela troca
+
+
+def roll_back(comum, old):
+    """Desfaz uma troca: tira o que já tinha entrado e devolve o antigo (se não havia antigo, fica ausente)."""
+    with open(os.path.join(old, MARK)) as f:
+        typ, name = json.load(f)
+    # .saiu: todo o antigo já tinha saído, então o que está no lugar é do novo. Sai primeiro o novo, depois a marca, e
+    # só então volta o antigo: interrompida em qualquer ponto, esta volta atrás pode ser repetida
+    gone = os.path.join(old, MARK + ".saiu")
+    if os.path.exists(gone):
+        for rel in layout(typ, name):
             remove(os.path.join(comum, rel))
-        for rel in moved:
+        os.remove(gone)
+    for rel in layout(typ, name):
+        if os.path.lexists(os.path.join(old, rel)):
             os.rename(os.path.join(old, rel), os.path.join(comum, rel))
-        shutil.rmtree(old, ignore_errors=True)
-        raise Erro(f"não consegui pôr {name} no lugar ({e}); o anterior foi mantido")
-    shutil.rmtree(old, ignore_errors=True)
+    discard(comum, old)
+
+
+def discard(comum, old):
+    """Apaga o antigo. Muda de nome antes: um .antigo-* sempre está inteiro, e dá para voltar a ele."""
+    trash = tempfile.mkdtemp(prefix=".lixo-", dir=comum)
+    os.rename(old, os.path.join(trash, "x"))
+    shutil.rmtree(trash, ignore_errors=True)
+
+
+def recover(comum):
+    """Limpa o que uma operação interrompida deixou (chamado com a trava: ninguém mais está mexendo)."""
+    for n in sorted(os.listdir(comum)):
+        p = os.path.join(comum, n)
+        if n.startswith(".antigo-"):
+            if os.path.isfile(os.path.join(p, MARK)):
+                say("uma troca de componente foi interrompida; voltando ao anterior")
+                roll_back(comum, p)
+            else:
+                shutil.rmtree(p, ignore_errors=True)      # parou antes de mover qualquer coisa
+        elif n.startswith((".baixando-", ".copiando-", ".lixo-")):
+            shutil.rmtree(p, ignore_errors=True)
 
 
 def copy_from_other(others, comum, typ, name, cid):
@@ -431,6 +481,7 @@ def main(argv):
             sel += [x for x in byname[t] if x not in sel]
         lk = lock(comum)
         try:
+            recover(comum)
             for it in sel:
                 install(comum, fonte, it, others, newest, only_missing)
         finally:
@@ -439,9 +490,18 @@ def main(argv):
     raise Erro(f"comando desconhecido: {cmd}")
 
 
+def on_term(_sig, _frame):
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
+    # o "Cancelar" da interface manda SIGTERM: sai pelo mesmo caminho do Ctrl-C, desfazendo e limpando
+    signal.signal(signal.SIGTERM, on_term)
     try:
         sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        print("portbench: cancelado; os componentes instalados ficaram como estavam", file=sys.stderr)
+        sys.exit(130)
     except Erro as e:
         print(f"portbench: {e}", file=sys.stderr)
         sys.exit(1)

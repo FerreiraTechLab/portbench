@@ -107,8 +107,9 @@ CACHE=${PORTBENCH_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/portbench}
 # overlay tem os dois, e o ssh recusa uma chave privada aberta a todos. Nelas, o comum/ fica num cache no PC
 # (comum_of) e a pasta leva um comum.tar (que guarda links e permissões), desempacotado em outro PC quando faltar
 # algo. FAT32 nem isso: arquivos de mais de 4 GB não cabem (o create recusa).
-fs_type() { stat -f -c %T "$1" 2>/dev/null; }
-lib_posix() { case "$(fs_type "$1")" in msdos|vfat|fat|exfat|fuseblk|ntfs|ntfs3) return 1 ;; esac; return 0; }
+# findmnt e não stat -f: para o NTFS (ntfs-3g) o stat diz só "fuse"
+fs_type() { findmnt -n -o FSTYPE -T "$1" 2>/dev/null | tail -n 1 | grep . || stat -f -c %T "$1" 2>/dev/null; }
+lib_posix() { case "$(fs_type "$1")" in msdos|vfat|fat|exfat|fuseblk|ntfs|ntfs3|fuse.exfat) return 1 ;; esac; return 0; }
 comum_of() {
   if lib_posix "$1"; then echo "$1/comum"; return; fi
   echo "$CACHE/comum-$( { findmnt -no UUID -T "$1" 2>/dev/null; realpath "$1"; } | md5sum | cut -c1-12)"
@@ -403,6 +404,7 @@ halt_ssh() {
 }
 
 need_disk() {
+  [ ! -e "$VDIR/criacao-incompleta" ] || die "a criação da VM $VMREF não terminou; rode: portbench provision $VMREF"
   [ -f "$DISK" ] || die "a VM $VM não tem disco ($DISK); rode: portbench provision $VMREF"
   # o disco é copy-on-write sobre a imagem original: sem ela, nada liga
   local b
@@ -441,6 +443,7 @@ case "$cmd" in
     # Para cada PC novo. O kernel e o overlay compilados (comum/) servem em qualquer PC: só quem compila
     # precisa do --build.
     PKGS=(qemu-img gdisk lzop e2fsprogs dosfstools exfatprogs util-linux python3 openssh-clients xz gzip zstd  # provision/create/fsck
+          cpio parted btrfs-progs kmod iproute file tar curl                     # idem: initramfs, partições, dArkOS
           qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer            # run
           qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
           python3-gobject gtk4 libadwaita vte291-gtk4 libmks qemu-ui-dbus)           # gui
@@ -649,7 +652,7 @@ case "$cmd" in
           qemu_disk_is "$pid" "$(dirname "$v")/disco.qcow2" && st=ligada
         done
         n=$(vm_ref "$(dirname "$v")")
-        [ -f "$(dirname "$v")/disco.qcow2" ] || st="sem disco"
+        [ -f "$(dirname "$v")/disco.qcow2" ] && [ ! -e "$(dirname "$v")/criacao-incompleta" ] || st="sem disco"
         port=$(sed -n 's/^SSH_HOST_PORT=\([0-9]*\).*/\1/p' "$v" | tail -n 1)
         [ -n "$port" ] || port="$( . "$ROOT/profiles/$p/profile.conf" 2>/dev/null; echo "${SSH_HOST_PORT:--}")*"
         printf '%-16s %-10s %-10s %-6s %s\n' "$n" "$p" "$st" "$port" "$l"

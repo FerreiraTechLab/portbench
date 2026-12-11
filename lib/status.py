@@ -168,7 +168,9 @@ def main():
                   "ram": int(f[6]) if len(f) > 6 and f[6].isdigit() else None,
                   "sd2": len(f) > 7 and f[7] == "1",
                   "image_ok": bool(image) and os.path.exists(image),
-                  "disk": os.path.exists(disk),
+                  # uma criação que parou no meio deixa o disco pela metade: conta como sem disco (a interface oferece
+                  # "Tentar de novo", e o provision o refaz)
+                  "disk": os.path.exists(disk) and not os.path.exists(os.path.join(lib, name, "criacao-incompleta")),
                   "running": on,
                   # barramento D-Bus da tela (portbench run --display dbus); só existe com a VM ligada assim
                   "bus": bus if on and os.path.exists(bus) else "",

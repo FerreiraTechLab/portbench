@@ -35,12 +35,26 @@ case "${1:-}" in
       /mnt/sdcard/*) R1=/mnt/sdcard; R2=${DIR#/mnt/sdcard} ;;
       *) R1=$DIR; R2= ;;
     esac
+    # logo depois do boot, o menu ainda está subindo: espera por ele. Lançar direto aqui faria o menu subir por cima do
+    # port e, se achasse o pedido ainda gravado (o launch.sh só o apaga pouco antes de lançar), abrir o port de novo
+    if grep -w 'portbench.frontend=native' /proc/cmdline >/dev/null; then
+      i=0
+      while ! pgrep -f /opt/muos/frontend/muxfrontend >/dev/null; do
+        [ "$i" -lt 60 ] || { echo "port.sh: o menu do muOS não subiu em 60 s" >&2; exit 4; }
+        sleep 1; i=$((i + 1))
+      done
+      sleep 1
+    fi
     # NAME, CORE, ASSIGN, (vazio), (vazio), LAUNCH, R_DIR1, R_DIR2, ROM_NAME (ver o launch.sh do muOS)
     printf '%s\n%s\n%s\n\n\n%s\n%s\n%s\n%s\n' "$NAME" external "External - Ports" ext-external \
       "$R1" "$R2" "$(basename "$ROM")" > "$ROM_GO"
     # o menu roda como /opt/muos/frontend/muxfrontend (o nome do processo muda conforme a tela: muxlaunch...)
     if pgrep -f /opt/muos/frontend/muxfrontend >/dev/null; then
       pkill -f /opt/muos/frontend/muxfrontend
+      # recém-iniciado, ele pode perder o sinal e ficar na tela junto com o port
+      i=0
+      while pgrep -f /opt/muos/frontend/muxfrontend >/dev/null && [ "$i" -lt 15 ]; do sleep 0.2; i=$((i + 1)); done
+      if pgrep -f /opt/muos/frontend/muxfrontend >/dev/null; then pkill -KILL -f /opt/muos/frontend/muxfrontend; fi
     else
       setsid sh -c '/opt/muos/script/mux/launch.sh; echo $? > /run/portbench/port-exit' \
         </dev/null >/dev/null 2>&1 &

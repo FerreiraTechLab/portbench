@@ -5,12 +5,33 @@ verdade**, numa VM ARM64 no PC. Escolha um perfil (CFW + aparelho), aponte a ima
 firmware e ligue: o userland original do CFW sobe no QEMU, faz o próprio primeiro boot e instala o
 próprio PortMaster.
 
-```
-portbench create muos muos MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
-portbench run muos
+## Primeiro uso
+
+Num Fedora, do zero até um CFW ligado, **sem compilar nada**:
+
+```bash
+./portbench setup      # instala as dependências (pede o sudo) e baixa o kernel e o gráfico prontos (~60 MB)
+./portbench gui        # a interface
 ```
 
-Ou pela interface gráfica (`./portbench gui`): **+ Nova VM**, escolha a imagem, o CFW e onde salvar, e ligue.
+Na interface: **+ Nova VM**, escolha a imagem oficial do CFW (baixada do site dele), o CFW e onde salvar. Ela baixa o
+que faltar para aquele CFW, cria a VM (pede o sudo) e oferece **Ligar a VM**. Pelo terminal é o mesmo:
+
+```bash
+./portbench baixar knulli                          # só nos perfis com uma parte própria (tabela abaixo)
+./portbench create muos muos ~/Downloads/MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
+./portbench run muos --frontend native
+```
+
+| Perfil | Imagem usada na validação | `baixar` além do `setup` |
+|---|---|---|
+| `muos` | muOS 2606, RG40XX-H | nada |
+| `darkos` | dArkOS trixie 11182026, RG351MP | nada |
+| `rocknix` | ROCKNIX RK3326 20261101-a | `rocknix` |
+| `archr` | Arch R 3.1.2 20261127, R36S | `archr` |
+| `amberelec` | AmberELEC 20230203, RG351MP | `amberelec` |
+| `knulli` | KNULLI Scarab 20260511, H700 | `knulli` |
+
 A tela da VM aparece dentro da janela; a aba **Shell** abre um shell de root nela (SSH) e a aba **Console**
 mostra o console serial (boot do CFW).
 
@@ -33,19 +54,9 @@ mas kernel, GPU e desempenho **não** são os do aparelho.
 
 ## Requisitos (Fedora)
 
-```bash
-# kernel da VM
-sudo dnf install gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex perl openssl-devel elfutils-libelf-devel
-# overlay (compila em container arm64)
-sudo dnf install podman qemu-user-static
-# provisionamento (lzop/zstd: o ROCKNIX e o Arch R guardam o initramfs compactado dentro do KERNEL)
-sudo dnf install qemu-img gdisk lzop zstd exfatprogs
-# rodar a VM com GPU virgl
-sudo dnf install qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer \
-  qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
-```
-
-Ou, num Fedora: `./portbench setup` (rodar e provisionar) ou `./portbench setup --build` (também compilar).
+`./portbench setup` instala tudo o que é preciso para criar e ligar VMs e para a interface, e baixa os componentes
+prontos. Foi validado num Fedora 45 limpo. Só quem vai **compilar** o kernel ou os overlays precisa de
+`./portbench setup --build` (compilador cruzado, podman e qemu-user); veja [Compilar](#compilar-no-pc).
 
 ### Pasta das VMs (num pendrive, o "cartucho", para usar em vários PCs)
 
@@ -77,8 +88,7 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 ./portbench data                       # confere a pasta, o espaço e as VMs
 ```
 
-* Compile `kernel` e `overlay` uma vez, no PC mais forte (`./portbench setup --build`); vão para `comum/`.
-  Nos outros PCs basta `./portbench setup`.
+* Em cada PC novo, `./portbench setup` uma vez. O kernel e o overlay vão junto na pasta das VMs (`comum/`).
 * A fonte do kernel (~2–3 GB) fica em `~/.cache/portbench` no PC, não na pasta das VMs; pode apagar depois.
 * A imagem dentro da pasta das VMs é referenciada por caminho **relativo**: funciona com o pendrive montado em
   qualquer lugar. Uma imagem "usada onde está" fora dela só funciona naquele PC.
@@ -95,9 +105,6 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 ## Uso
 
 ```bash
-./portbench kernel                 # uma vez (~10–20 min, usa todos os núcleos)
-./portbench overlay                # uma vez (~20–40 min, compila emulado)
-
 # VM "muos" com o perfil muos; a .img.gz é descompactada na pasta da VM
 ./portbench create muos muos ~/Downloads/MustardOS_RG40XX-H_2606.0_ANDROMEDA.img.gz
 ./portbench run muos               # janela 640x480; logs e shell ficam no terminal
@@ -112,21 +119,6 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 * `create` também aceita `--ram <MB>` (padrão: a do aparelho, 1 GB) e `--sd2 <tamanho>` (2º cartão SD, nos CFWs que o
   montam na VM: hoje o muOS, em exFAT). Para uma VM que já existe: `./portbench sd2 <vm> 8G`.
 * `run` aceita `--serial` (sem janela), `--display dbus` (tela para a interface), `--no-audio` e `--no-ssh`.
-* **Componentes prontos** (kernel, overlay comum e o extra de cada perfil), sem compilar:
-  `./portbench componentes` mostra o instalado, o que o checkout pede e o que há para baixar;
-  `./portbench baixar kernel overlay` (ou `knulli`, `tudo`) baixa da release com a identidade do checkout, confere o
-  SHA-256 e troca o componente sem deixar nada pela metade. `--de <pasta>` usa uma release já baixada (sem rede);
-  `--mais-nova` aceita a release mais nova quando nenhuma tem a identidade do checkout; `--pasta` escolhe a pasta das
-  VMs. O `./portbench setup` já baixa o kernel e o overlay comum que faltarem; compilar (`setup --build`, `kernel`,
-  `overlay`) continua valendo. Releases e formato: [docs/release.md](docs/release.md),
-  [docs/formato-pacotes.md](docs/formato-pacotes.md).
-  Na interface: menu ☰ → **Componentes da VM…**, e a **Nova VM** baixa sozinha o que faltar. Se a interface nem abrir
-  por falta de dependências, rode antes `./portbench setup`.
-* **Atualizar uma VM** depois de mudanças no repositório: `./portbench provision <vm>` (pede o sudo, com a VM
-  desligada) refaz os arquivos do portbench no disco dela, sem mexer nos jogos nem no CFW. Ele grava a versão em
-  `<pasta da VM>/provision.id` (a dos arquivos do repositório, `lib/provision-id.sh`, e a de cada overlay aplicado).
-  Um overlay baixado só vale para uma VM depois disso; o kernel não fica no disco e vale no próximo boot. A interface avisa no topo quando o repositório mudou depois
-  ("Atualizar a VM"); a mesma ação fica no menu ⋮ da VM.
 * **Tamanho da tela**: a VM sobe com a resolução do aparelho (`RES` do perfil, 640x480 nos perfis de hoje).
   `./portbench resolucao <vm> 1280x720` muda a dela a partir do próximo boot (grava no `vm.conf`; `perfil` volta à do
   aparelho), e `run --res 1280x720` muda só aquela vez. Na interface: "Tamanho da tela", com a VM desligada. Serve para
@@ -184,6 +176,41 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 * `./portbench provision <vm>` sobre um disco existente só atualiza os arquivos do portbench nele.
 * Para recomeçar do zero: apague `<vm>/disco.qcow2` e rode `./portbench provision <vm>`.
 
+### Atualizar os componentes e as VMs
+
+São duas coisas separadas. **Baixar** troca o que está na pasta das VMs (`comum/`); **aplicar** leva o gráfico novo ao
+disco de cada VM.
+
+| | Interface | Terminal |
+|---|---|---|
+| Ver o que há de novo | ☰ → **Componentes da VM…** | `./portbench componentes` |
+| Atualizar o kernel | **Atualizar kernel** | `./portbench baixar kernel` |
+| Atualizar os overlays | marcar e **Atualizar overlays** | `./portbench baixar overlay knulli` (ou `tudo`) |
+| Aplicar a uma VM desligada | **Atualizar a VM** (aviso no topo ou menu ⋮) | `./portbench provision <vm>` |
+
+* O kernel não fica no disco da VM: vale no próximo boot. O overlay (SDL, Mesa, gamepad) só vale depois de aplicar.
+* Aplicar refaz os arquivos do portbench no disco, sem mexer nos jogos nem no resto do CFW. Pede o sudo. O que foi
+  aplicado fica em `<pasta da VM>/provision.id`; se algo falhar no meio, a VM aparece como pendente e é só repetir.
+* Um download que cai, é cancelado ou não confere com o SHA-256 não troca nada.
+* Sem rede: `--de <pasta>` usa uma release já baixada, e um componente igual em outra pasta das VMs é copiado de lá.
+* O portbench baixa a versão feita para o código que você tem. Se nenhuma release tiver essa versão, ele avisa;
+  `--mais-nova` aceita a mais recente mesmo assim.
+* Disco marcado com erros depois de uma queda: `./portbench fsck <vm>`.
+
+### Compilar no PC
+
+Para mexer no kernel ou nos overlays, ou quando não há release para o seu código:
+
+```bash
+./portbench setup --build          # uma vez: compiladores, podman, qemu-user
+./portbench kernel                 # ~10–20 min, usa todos os núcleos
+./portbench overlay                # ~20–40 min, emulado
+./portbench overlay knulli         # a parte só de um CFW (rocknix, archr, amberelec, knulli)
+```
+
+O resultado vai para o mesmo lugar dos baixados. Como as releases são feitas: [docs/release.md](docs/release.md);
+formato dos pacotes: [docs/formato-pacotes.md](docs/formato-pacotes.md).
+
 ### dArkOS (RG351MP / R36S / R36H)
 
 ```bash
@@ -200,7 +227,7 @@ Detalhes e limitações: [docs/darkos.md](docs/darkos.md).
 ### ROCKNIX (R36S / RG351M/V / Odroid Go2/Go3)
 
 ```bash
-./portbench overlay rocknix                 # uma vez: o Mesa virgl da mesma versão do ROCKNIX (~20–40 min)
+./portbench baixar rocknix                 # o Mesa só deste CFW (uma vez)
 ./portbench create rocknix rocknix ROCKNIX-RK3326.aarch64-20261101-a.img.gz
 ./portbench run rocknix                     # Sway + EmulationStation do próprio ROCKNIX
 ```
@@ -211,7 +238,7 @@ O sistema (squashfs) nunca é alterado: o portbench mora na STORAGE. Detalhes: [
 ### Arch R (R36S)
 
 ```bash
-./portbench overlay archr                   # uma vez: o Mesa virgl da mesma versão do Arch R (26.2.7)
+./portbench baixar archr                   # o Mesa só deste CFW (uma vez)
 ./portbench create archr archr ArchR-R36S.aarch64-20261127-original.img.gz
 ./portbench run archr                       # Sway + archr-launcher do próprio Arch R
 ```
@@ -222,7 +249,7 @@ Arch R não é alterada: o portbench mora na STORAGE. Detalhes: [docs/archr.md](
 ### AmberELEC (RG351MP)
 
 ```bash
-./portbench overlay amberelec               # uma vez: Mesa virgl compilado no Debian 12 (a glibc do AmberELEC é 2.36)
+./portbench baixar amberelec               # o Mesa só deste CFW (uma vez)
 ./portbench create amberelec amberelec AmberELEC-RG351MP.aarch64-20230203.img.gz
 ./portbench run amberelec                   # EmulationStation do próprio AmberELEC
 ./portbench portmaster amberelec            # com a VM ligada: o AmberELEC não traz o PortMaster
@@ -235,8 +262,7 @@ Sem `/opt` no AmberELEC: o portbench mora em `/storage/.portbench`. Detalhes: [d
 ### KNULLI (H700: RG28XX, RG35XX Plus/H/SP, RG40XX...)
 
 ```bash
-./portbench kernel                          # o kernel precisa do SQUASHFS_ZLIB (o sistema do KNULLI é squashfs gzip)
-./portbench overlay knulli                  # uma vez: Mesa virgl (Debian 12) + o SDL do KNULLI com KMSDRM
+./portbench baixar knulli                  # o Mesa só deste CFW (uma vez)
 ./portbench create knulli knulli knulli-h700-rg28xx-scarab-20260511.img
 ./portbench run knulli                      # EmulationStation do próprio KNULLI
 ./portbench portmaster knulli               # com a VM ligada

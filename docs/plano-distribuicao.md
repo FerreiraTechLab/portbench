@@ -65,9 +65,11 @@ Já existe a base: o `provision` grava em `<pasta da VM>/provision.id` a versão
 ## Épico 6 Validação e documentação da primeira release
 
 - [ ] Começar com muOS para validar o overlay comum e KNULLI para validar um extra. Conferir boot e abertura e fechamento do `love-teste` pelo agente. Validar os demais perfis antes da publicação estável.
-- [ ] Exercitar instalação limpa sem compiladores, biblioteca já existente, cartucho exFAT ou NTFS, uso sem rede com componentes locais compatíveis e atualização independente de kernel e overlays.
-- [ ] Simular interrupção do download, hash incorreto, versão incompatível e falha no provisionamento. Conferir a versão efetivamente instalada ou aplicada depois de cada falha e nova tentativa.
-- [ ] Atualizar o README com primeiro uso, escolha de perfil, atualização pela CLI e pela GUI, aplicação de overlays e opção de build local.
+- [x] Exercitar instalação limpa sem compiladores, biblioteca já existente, cartucho exFAT ou NTFS, uso sem rede com componentes locais compatíveis e atualização independente de kernel e overlays.
+- [x] Simular interrupção do download, hash incorreto, versão incompatível e falha no provisionamento. Conferir a versão efetivamente instalada ou aplicada depois de cada falha e nova tentativa.
+- [x] Atualizar o README com primeiro uso, escolha de perfil, atualização pela CLI e pela GUI, aplicação de overlays e opção de build local.
+
+(Feito: `setup` num Fedora 45 limpo em container, 36 s e sem compiladores; discos exFAT e NTFS; `tests/test_componentes.py`; `provision` que falha na criação e na atualização. Para as VMs: `dist/validar-vm.py`. muOS, KNULLI e Arch R passam no roteiro com os componentes da `v0.1.0-teste1` aplicados ao disco (2026-12-11). Faltam dArkOS, ROCKNIX e AmberELEC, que estão no pendrive, e criar uma VM do zero com a release.)
 
 **Aceite.** A release estável tem pacotes para os seis perfis e o fluxo foi validado desde o download em um Fedora limpo até a execução de um port.
 

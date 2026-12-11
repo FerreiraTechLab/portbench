@@ -43,6 +43,22 @@ Os builds levam o tempo de sempre: o kernel uns 20 min, o overlay comum e cada e
 * **Medir e testar o fluxo:** publique primeiro uma pré-release (`v0.1.0-teste1`) e confira tamanho e duração dos
   jobs na aba Actions.
 
+## Validar antes da versão estável
+
+1. **Testes de falha** (sem rede, root ou VM): `python3 tests/test_componentes.py`. Cobre download interrompido,
+   cancelado e morto em cada passo da troca, hash errado, versão e formato incompatíveis, pacote malicioso, falta de
+   espaço, atualização independente e uso sem rede.
+2. **Cada perfil numa VM de verdade**, com os pacotes da pré-release:
+   ```bash
+   ./portbench baixar tudo                  # da release
+   ./portbench provision <vm>               # pede o sudo
+   dist/validar-vm.py <vm>... --foto /tmp/fotos
+   ```
+   O `validar-vm.py` liga, espera o SSH, abre o `love-teste`, confere a GPU (virgl) e o controle, fecha e desliga. Ele
+   mostra com quais versões a VM rodou. A VM precisa ter o PortMaster (`./portbench portmaster <vm>` nos CFWs que
+   não o trazem).
+3. **Fedora limpo**: `./portbench setup` num Fedora sem compiladores, e uma VM criada do zero.
+
 ## Repositório público só de releases
 
 Enquanto o código for privado, as releases saem num repositório público separado,

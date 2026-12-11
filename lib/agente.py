@@ -53,9 +53,10 @@ def responder(obj, code=0):
 
 
 def pb(*args, timeout=120, check=False):
-    """Roda um comando do portbench; devolve (código, saída padrão, saída de erro)."""
+    """Roda um comando do portbench; devolve (código, saída padrão, saída de erro). errors="replace": um log pode ter
+    bytes que não são UTF-8, ou um caractere acentuado cortado ao meio pelo limite da leitura."""
     try:
-        p = subprocess.run([PORTBENCH, *args], capture_output=True, text=True, timeout=timeout,
+        p = subprocess.run([PORTBENCH, *args], capture_output=True, text=True, errors="replace", timeout=timeout,
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         raise Falha(f"portbench {args[0]} demorou mais de {timeout} s")
@@ -366,7 +367,7 @@ def prof_vars(profile, *names):
     """Variáveis do profile.conf do perfil (o mesmo bash que o portbench usa para lê-lo)."""
     conf = os.path.join(ROOT, "profiles", profile, "profile.conf")
     script = '. "$1"; shift; for n in "$@"; do printf "%s\\0" "${!n:-}"; done'
-    p = subprocess.run(["bash", "-c", script, "prof", conf, *names], capture_output=True, text=True)
+    p = subprocess.run(["bash", "-c", script, "prof", conf, *names], capture_output=True, text=True, errors="replace")
     if p.returncode != 0:
         raise Falha(f"não consegui ler {conf}")
     vals = p.stdout.split("\0")

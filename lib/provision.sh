@@ -42,12 +42,20 @@ case "$(realpath "$IMG")" in
   "$(realpath "$(dirname "$VDIR")")"/*) BACKING=$(realpath --relative-to="$VDIR" "$IMG") ;;
   *) BACKING=$(realpath "$IMG") ;;
 esac
+# criação que parou no meio: o disco existe, mas sem as partições e os arquivos do 1º preparo. Ele nunca foi ligado (o
+# run recusa com esta marca), então não há nada do usuário a perder: começa de novo
+PART="$VDIR/criacao-incompleta"
+if [ -e "$PART" ] && [ -e "$DISK" ]; then
+  echo "== a criação anterior não terminou: refazendo o disco"
+  rm -f "$DISK"
+fi
 if [ -e "$DISK" ]; then
   NEW=0; pb_stage "Atualizando os arquivos do portbench no disco da VM"
   # grava o caminho atual da imagem; -u só reescreve o cabeçalho (rápido, sem copiar dados)
   qemu-img rebase -u -F raw -b "$BACKING" "$DISK"
 else
   NEW=1; pb_stage "Criando o disco virtual ($SIZE, copy-on-write sobre $(basename "$IMG"))"
+  : > "$PART"
   qemu-img create -q -f qcow2 -b "$BACKING" -F raw "$DISK"
   qemu-img resize -q "$DISK" "$SIZE"
 fi
@@ -56,6 +64,9 @@ pb_stage "Conectando o disco da VM"
 modprobe nbd max_part=8
 qemu-nbd -c "$NBD" "$DISK"
 trap 'umount "$MNT" 2>/dev/null || true; qemu-nbd -d "$NBD" >/dev/null' EXIT
+# daqui em diante o disco muda: sem registro até terminar. Se parar no meio, a VM aparece com versão desconhecida e a
+# interface pede para atualizar, em vez de dizer "em dia" sobre um disco misturado
+rm -f "$VDIR/provision.id"
 sleep 1
 if [ "$NEW" -eq 1 ]; then
   # GPT: cabeçalho de backup no novo fim do disco. Só em GPT: num disco MBR o sgdisk converteria a tabela.
@@ -69,6 +80,19 @@ if [ "$NEW" -eq 1 ]; then
   fi
 fi
 partprobe "$NBD" 2>/dev/null || true; sleep 1
+
+# um ext4 marcado com erros (desligamento que não fechou o disco) é reparado antes de gravar nele: o mesmo e2fsck -p que
+# um Linux roda no boot, que só corrige o que é seguro. Se não bastar, para aqui, sem mexer em mais nada
+ext4_ready() {   # <partição>
+  local rc=0
+  [ "$(blkid -p -o value -s TYPE "$1" 2>/dev/null)" = ext4 ] || return 0
+  tune2fs -l "$1" 2>/dev/null | grep '^Filesystem state:.*errors' >/dev/null || return 0
+  pb_stage "O disco da VM está marcado com erros: conferindo (e2fsck)"
+  e2fsck -f -p "$1" || rc=$?
+  # 0 e 1: limpo ou corrigido; 2: corrigido (pediria reiniciar, se fosse o disco em uso); 4 em diante: não deu
+  [ "$rc" -le 2 ] || { echo "ERRO: o reparo automático não bastou (código $rc). Rode: portbench fsck $VM"; exit 1; }
+}
+if [ "$NEW" -eq 0 ]; then ext4_ready "${NBD}p$ROOT_PART"; fi
 
 mkdir -p "$MNT"
 mount "${NBD}p$ROOT_PART" "$MNT"
@@ -211,7 +235,7 @@ fi
 
 pb_stage "Gravando tudo no disco"
 sync
-# o que foi instalado, gravado só no fim (um provision que falha não muda o registro): 1ª linha, a versão dos arquivos
+# o que foi instalado, gravado só no fim (o registro antigo saiu no começo): 1ª linha, a versão dos arquivos
 # do repositório (lib/provision-id.sh); depois, uma linha por overlay aplicado. O portbench json compara com o
 # repositório e com o comum/ da pasta, e a interface avisa quando a VM ficou para trás
 if PID=$("$ROOT/lib/provision-id.sh" "$PROFILE"); then
@@ -221,4 +245,5 @@ else
 fi
 # exFAT/NTFS não têm dono por arquivo: lá o chown falha, e tudo bem
 [ -n "${SUDO_USER:-}" ] && { chown "$SUDO_USER:" "$DISK" "$VDIR" "$VDIR/provision.id" 2>/dev/null || true; }
+rm -f "$PART"
 echo "OK: $DISK pronto. Ligue com: portbench run $VM"
