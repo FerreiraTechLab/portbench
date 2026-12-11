@@ -104,8 +104,10 @@ if want kernel && [ -f "$COMUM/Image-virt" ]; then
   cat > "$root/Image-virt.licenca.txt" <<EOF
 Image-virt: kernel Linux $KVER (kernel.org), licença GPL-2.0, com a configuração e os patches do portbench
 (kernel/virt.config, kernel/patches/). O código-fonte correspondente está em portbench-fontes-kernel-$id.tar, na
-mesma release (dist/fontes.sh).
+mesma release (dist/fontes.sh). O texto da licença vem a seguir.
+
 EOF
+  cat "$ROOT/kernel/GPL-2.0.txt" >> "$root/Image-virt.licenca.txt"
   pack kernel kernel "$id" "{\"kernel_version\": \"$KVER\"}" "$t" "$root" Image-virt Image-virt.id Image-virt.licenca.txt
 fi
 

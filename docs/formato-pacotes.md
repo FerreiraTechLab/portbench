@@ -159,6 +159,11 @@ dist/empacotar.sh <comum> <saída> --teste                           # aceita bu
 * `fontes-debian.tsv`: os pacotes-fonte do Debian, uma vez cada, e `snapshot-debian.txt`, a data do snapshot;
 * `debian/<pacote>`: o `copyright` de cada pacote do Debian usado; `locais/`: as licenças do Mesa e do SDL.
 
+O `studio-pad` é estático (precisa rodar em CFWs de glibc mais antiga) e leva a glibc (LGPL-2.1) dentro dele. Por isso
+tem linhas a mais em `arquivos.tsv`, marcadas "ligado estaticamente", e a glibc entra em `fontes-debian.tsv`. Quem diz
+o que entrou é o linker; uma biblioteca nova para o build até ser tratada. O `dist/conferir-build.sh` recusa um
+executável estático sem essa declaração.
+
 Um arquivo sem origem conhecida (nem no dpkg, nem na lista do que é compilado aqui) para o build. Os pacotes levam
 essa pasta, e o do kernel leva `Image-virt.licenca.txt`. O `dist/empacotar.sh` recusa um overlay sem `licencas/`
 (build de antes deste registro), menos com `--teste`.

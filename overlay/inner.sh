@@ -74,7 +74,8 @@ for t in testgles2 testgamecontroller; do
 done
 cp "/tmp/SDL2-$SDL_VERSION"/test/*.bmp "$B/" 2>/dev/null || true   # imagens do testgamecontroller
 # estático: só usa a libc, e assim roda em qualquer CFW, com glibc mais velha que a do Debian (AmberELEC: 2.36)
-gcc -O2 -Wall -static -o "$B/studio-pad" /work/studio-pad.c
+# -t: o linker lista os arquivos que entraram, para o registro de licenças lá embaixo
+gcc -O2 -Wall -static -Wl,-t -o "$B/studio-pad" /work/studio-pad.c > /tmp/studio-pad.link
 
 # ---------- dependências (fecho do ldd) ----------
 # Fica de fora o que o CFW já tem e precisa ser o dele: glibc, udev, áudio, dbus.
@@ -110,6 +111,27 @@ LIC_FILES="SDL:/tmp/SDL2-$SDL_VERSION/LICENSE.txt" bash /work/licencas.sh "$O" "
   "libSDL2*=SDL $SDL_VERSION (libsdl.org)" "testgles2=SDL $SDL_VERSION (teste)" "testgamecontroller=SDL $SDL_VERSION (teste)" \
   "*.bmp=SDL $SDL_VERSION (imagens dos testes)" "studio-pad=portbench (overlay/src/studio-pad.c)" \
   "libz3.so.4=portbench (stub gerado no build)" "50_mesa.json=portbench (gerado no build)"
+
+# O studio-pad é estático: leva pedaços da glibc (LGPL-2.1) dentro dele. Vai uma linha a mais no registro, a licença e
+# a glibc na lista de fontes; com a fonte dela e o studio-pad.c dá para refazê-lo com outra glibc, como a LGPL pede.
+# A libgcc também entra, mas a exceção de runtime do GCC dispensa as fontes. Qualquer outra biblioteca para o build.
+grep -oE '/[^ ()]+\.(a|o)' /tmp/studio-pad.link | grep -v '^/tmp/' | sort -u | xargs -r readlink -f | sort -u |
+  while read -r f; do dpkg -S "$f" | head -n 1 | cut -d: -f1; done | sort -u > /tmp/studio-pad.pacotes
+grep -x libc6-dev /tmp/studio-pad.pacotes >/dev/null || { echo "ERRO: não achei a glibc no link do studio-pad"; exit 1; }
+if grep -vxE 'libc6-dev|libgcc-[0-9]+-dev' /tmp/studio-pad.pacotes; then
+  echo "ERRO: o studio-pad leva a biblioteca acima, sem licença registrada; trate-a como a glibc"; exit 1
+fi
+while read -r p; do
+  read -r ver src srcver < <(dpkg-query -W -f '${Version} ${source:Package} ${source:Version}\n' "$p")
+  cp "/usr/share/doc/$p/copyright" "$O/licencas/debian/$p"
+  [ "$p" = libc6-dev ] || { src=""; srcver=""; }
+  printf 'opt/studio/bin/studio-pad\t%s (ligado estaticamente)\t%s\t%s\t%s\n' "$p" "$ver" "$src" "$srcver" >> "$O/licencas/arquivos.tsv"
+  [ -z "$src" ] || printf '%s\t%s\n' "$src" "$srcver" >> "$O/licencas/fontes-debian.tsv"
+done < /tmp/studio-pad.pacotes
+LC_ALL=C sort -u -o "$O/licencas/fontes-debian.tsv" "$O/licencas/fontes-debian.tsv"
+# o copyright dos pacotes do Debian só aponta para estes textos (LGPL-2.1, GPL-2, Apache-2.0...): vão junto
+cp -a /usr/share/common-licenses "$O/licencas/common-licenses"
+echo "== studio-pad (estático) leva: $(paste -sd' ' /tmp/studio-pad.pacotes)"
 
 echo "== overlay: $(du -sh "$O" | cut -f1), $(ls "$L" | wc -l) bibliotecas"
 echo "== GLIBC máxima exigida: $( (find "$L" "$B" -type f -exec objdump -T {} \; 2>/dev/null || true) | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -n 1)"

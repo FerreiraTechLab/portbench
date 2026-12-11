@@ -26,11 +26,22 @@ check_elf() {   # <pasta>
         | awk -F'\t' '$2 ~ /ELF/ && $2 !~ /ARM aarch64/ {print $1 ": " $2}' | head -n 5)
   [ -z "$bad" ] || die "binários que não são aarch64:"$'\n'"$bad"
 }
+# um executável estático leva bibliotecas dentro dele: precisa dizer quais (a licença e as fontes delas vão na release)
+check_static() {   # <raiz do overlay> <arquivos.tsv>
+  local f rel
+  while IFS= read -r f; do
+    rel=${f#"$1"/}
+    grep -F "$rel"$'\t' "$2" | grep 'ligado estaticamente' >/dev/null \
+      || die "$rel é estático e $2 não diz que bibliotecas ele leva"
+  done < <(find "$1" -type f -print0 | xargs -0 file -N -F $'\t' 2>/dev/null | awk -F'\t' '$2 ~ /ELF.*statically linked/ && $2 !~ /shared object/ {print $1}')
+}
 
 if [ -d "$C/overlay/usr" ]; then
   same_id "overlay comum" "$C/overlay/.id" "$("$ROOT/overlay/id.sh")"
   [ -s "$C/overlay/licencas/arquivos.tsv" ] || die "overlay comum sem licencas/arquivos.tsv"
   check_elf "$C/overlay/opt"; check_elf "$C/overlay/usr"
+  check_static "$C/overlay" "$C/overlay/licencas/arquivos.tsv"
+  grep '^glibc'$'\t' "$C/overlay/licencas/fontes-debian.tsv" >/dev/null || die "a glibc do studio-pad não está nas fontes"
   ok "overlay comum $(cat "$C/overlay/.id") ($(wc -l < "$C/overlay/licencas/arquivos.tsv") arquivos com origem)"
 fi
 
@@ -43,5 +54,6 @@ for conf in "$ROOT"/profiles/*/profile.conf; do
   same_id "extra ${X%%:*}" "$d/.id" "$("$ROOT/overlay/id.sh" "$prof")"
   [ -s "$d/licencas/arquivos.tsv" ] || die "extra ${X%%:*} sem licencas/arquivos.tsv"
   check_elf "$d"
+  check_static "$d" "$d/licencas/arquivos.tsv"
   ok "extra ${X%%:*} $(cat "$d/.id")"
 done

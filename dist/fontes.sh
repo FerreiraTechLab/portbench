@@ -113,6 +113,12 @@ Fontes do componente $name do portbench (identidade $id).
   licencas/  de onde veio cada arquivo (arquivos.tsv) e as licenças (copyright do Debian, Mesa, SDL)
   receita/   os scripts de overlay/ que montam o componente; o Mesa e o SDL compilados aqui são baixados pela
              versão e conferidos pelo SHA-256 de receita/fontes.sha256
+$([ "$type" != overlay ] || cat <<'GLIBC'
+
+O studio-pad é ligado estaticamente com a glibc (LGPL-2.1). Para refazê-lo com outra glibc, compile-a (fontes em
+debian/) e ligue receita/src/studio-pad.c com ela: gcc -O2 -static -o studio-pad studio-pad.c
+GLIBC
+)
 EOF
   mktar "$name" "$id" "$r"
   rm -rf "$r"
