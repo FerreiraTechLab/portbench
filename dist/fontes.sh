@@ -62,7 +62,7 @@ if [ -n "$KID" ] && want kernel; then
   want_sum=$(curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v${VER%%.*}.x/sha256sums.asc" | awk -v f="linux-$VER.tar.xz" '$2==f{print $1}')
   [ -n "$want_sum" ] && [ "$(sha256sum "$r/linux-$VER.tar.xz" | cut -d' ' -f1)" = "$want_sum" ] \
     || die "o SHA-256 de linux-$VER.tar.xz não confere com o sha256sums.asc do kernel.org"
-  mkdir -p "$r/portbench"; cp -a "$ROOT/kernel/." "$r/portbench/"
+  mkdir -p "$r/portbench"; cp -a "$ROOT/kernel/." "$ROOT/LICENSE" "$r/portbench/"
   cat > "$r/LEIA-ME.txt" <<EOF
 Fontes do Image-virt do portbench (identidade $KID): Linux $VER de kernel.org (linux-$VER.tar.xz, conferido pelo
 sha256sums.asc) com a configuração e os patches de portbench/ (virt.config, patches/). portbench/build.sh refaz o
@@ -106,12 +106,12 @@ while read -r type name id profs; do
   else
     echo "fontes: $name: sem arquivos do Debian, só o que é compilado aqui"
   fi
-  cp -a "$ROOT/overlay/." "$r/receita/"
+  cp -a "$ROOT/overlay/." "$ROOT/LICENSE" "$r/receita/"
   cat > "$r/LEIA-ME.txt" <<EOF
 Fontes do componente $name do portbench (identidade $id).
   debian/    $deb
   licencas/  de onde veio cada arquivo (arquivos.tsv) e as licenças (copyright do Debian, Mesa, SDL)
-  receita/   os scripts de overlay/ que montam o componente; o Mesa e o SDL compilados aqui são baixados pela
+  receita/   os scripts de overlay/ que montam o componente (portbench, GPL-2.0-only, LICENSE); o Mesa e o SDL compilados aqui são baixados pela
              versão e conferidos pelo SHA-256 de receita/fontes.sha256
 $([ "$type" != overlay ] || cat <<'GLIBC'
 

@@ -179,11 +179,6 @@ essa pasta, e o do kernel leva `Image-virt.licenca.txt`. O `dist/empacotar.sh` r
 
 São fontes grandes (as do LLVM sozinhas passam de 100 MB): o `fontes.sh` roda só ao preparar uma release.
 
-> **Falta decidir:** o repositório não tem licença própria (`LICENSE`). O que é do portbench e vai nos pacotes (o
-> `studio-pad`, o stub da libz3, os patches do kernel) aparece em `arquivos.tsv` como "portbench" sem licença
-> declarada. Os patches do kernel são GPL-2.0 de qualquer jeito, por serem obra derivada do Linux.
-
-## Próximos passos (Épico 1)
-
-* Escolher a licença do portbench (`LICENSE` na raiz) e citá-la nos componentes "portbench" de `arquivos.tsv`.
-* Recompilar o kernel e os overlays com o registro novo (identidade, licenças) e gerar a primeira pré-release.
+O portbench é `GPL-2.0-only` (`LICENSE` na raiz). O que é dele e vai nos pacotes (o `studio-pad`, o stub da libz3, o
+`50_mesa.json`) aparece assim em `arquivos.tsv`, e o texto da licença vai junto: em `common-licenses/` no overlay, no fim
+de `Image-virt.licenca.txt` no kernel e em `LICENSE` nos pacotes de fontes.

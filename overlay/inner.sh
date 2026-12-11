@@ -109,8 +109,9 @@ done
 # o que não é compilado aqui sai dos pacotes do Debian (do snapshot fixado); sem origem conhecida, o build para
 LIC_FILES="SDL:/tmp/SDL2-$SDL_VERSION/LICENSE.txt" bash /work/licencas.sh "$O" "$O/licencas" \
   "libSDL2*=SDL $SDL_VERSION (libsdl.org)" "testgles2=SDL $SDL_VERSION (teste)" "testgamecontroller=SDL $SDL_VERSION (teste)" \
-  "*.bmp=SDL $SDL_VERSION (imagens dos testes)" "studio-pad=portbench (overlay/src/studio-pad.c)" \
-  "libz3.so.4=portbench (stub gerado no build)" "50_mesa.json=portbench (gerado no build)"
+  "*.bmp=SDL $SDL_VERSION (imagens dos testes)" "studio-pad=portbench, GPL-2.0-only (overlay/src/studio-pad.c)" \
+  "libz3.so.4=portbench, GPL-2.0-only (stub gerado no build)" \
+  "50_mesa.json=portbench, GPL-2.0-only (gerado no build)"
 
 # O studio-pad é estático: leva pedaços da glibc (LGPL-2.1) dentro dele. Vai uma linha a mais no registro, a licença e
 # a glibc na lista de fontes; com a fonte dela e o studio-pad.c dá para refazê-lo com outra glibc, como a LGPL pede.

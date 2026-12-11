@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * studio-pad — gamepad virtual para a VM do kmp-studio.
  *

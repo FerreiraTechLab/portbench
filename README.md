@@ -341,8 +341,21 @@ docs/                   achados por CFW e limites de fidelidade
 3. Reescreva `profile_provision` em `provision.sh`: fazer o CFW montar os discos `vdaN`, achar o ponto
    onde ele abre a interface e colocar `/opt/studio/launch.sh` ali, e garantir um shell no serial.
 
+## Licença
+
+Copyright (C) 2026 Weslei Ferreira Santos.
+
+O portbench é software livre, sob a **GNU General Public License versão 2** (`GPL-2.0-only`), a mesma do kernel Linux:
+pode usar, estudar, mudar e distribuir; quem distribuir uma versão modificada precisa oferecer o código dela sob a
+mesma licença. Vem sem garantia. Texto completo: [LICENSE](LICENSE).
+
+Os componentes prontos das releases reúnem programas de outros projetos, cada um com a própria licença: Linux (GPL-2.0),
+Mesa (MIT), SDL (zlib), glibc (LGPL-2.1), LLVM (Apache-2.0) e outros pacotes do Debian. Cada pacote traz a lista do que
+veio de onde e as licenças, e a release traz o código-fonte correspondente; veja
+[docs/formato-pacotes.md](docs/formato-pacotes.md).
+
 ## Aviso legal
 
-O repositório contém só scripts. Imagens de firmware, discos das VMs e o overlay compilado (binários
-de terceiros) **não** são distribuídos. Baixe as imagens dos sites oficiais de cada CFW.
-O portbench não é afiliado ao muOS, ao PortMaster nem a nenhum outro projeto citado.
+As imagens de firmware dos CFWs e os discos das VMs **não** são distribuídos, nem aqui nem nas releases: baixe as
+imagens dos sites oficiais de cada CFW. O portbench não é afiliado ao muOS, ao PortMaster nem a nenhum outro projeto
+citado.
