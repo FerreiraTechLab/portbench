@@ -10,9 +10,13 @@ próprio PortMaster.
 Num Fedora, do zero até um CFW ligado, **sem compilar nada**:
 
 ```bash
-./portbench setup      # instala as dependências (pede o sudo) e baixa o kernel e o gráfico prontos (~60 MB)
-./portbench gui        # a interface
+./portbench setup --gui    # assistente de instalação GTK4
 ```
+
+Se o assistente ainda não abrir por falta de GTK4 ou PyGObject, use `./portbench setup` pelo terminal.
+
+Ao abrir o assistente ou a interface, a bancada aparece no menu de aplicativos com o ícone do projeto. Abra o
+assistente pelo menu do próprio portbench ou pelo comando acima. No GNOME, as duas janelas usam o ícone no dock.
 
 Na interface: **+ Nova VM**, escolha a imagem oficial do CFW (baixada do site dele), o CFW e onde salvar. Ela baixa o
 que faltar para aquele CFW e pede autorização no diálogo do sistema para preparar o disco. Depois, oferece
@@ -53,11 +57,27 @@ tentar emular o hardware de cada aparelho.
 Leia [docs/fidelidade.md](docs/fidelidade.md) antes de confiar num resultado: o userland é o original,
 mas kernel, GPU e desempenho **não** são os do aparelho.
 
-## Requisitos (Fedora)
+## Instalação e sistemas hospedeiros
 
-`./portbench setup` instala tudo o que é preciso para criar e ligar VMs e para a interface, e baixa os componentes
-prontos. Foi validado num Fedora 45 limpo. Só quem vai **compilar** o kernel ou os overlays precisa de
-`./portbench setup --build` (compilador cruzado, podman e qemu-user); veja [Compilar](#compilar-no-pc).
+No Fedora, abra **☰ → Preparar o portbench…** ou rode `./portbench setup --gui`. O assistente mostra os pacotes que
+faltam e a biblioteca que vai receber o kernel e o overlay. O sistema pede autorização para instalar pacotes. O
+download dos componentes ocorre com seu usuário. Para abrir só o assistente em um Fedora sem as bibliotecas da
+interface, instale `python3-gobject`, `gtk4` e `polkit` com o DNF.
+
+`./portbench setup` usa o mesmo fluxo pelo terminal. A instalação das dependências já foi validada num Fedora 45
+limpo. `./portbench setup --estado` permite consultar a preparação em JSON. Só quem vai **compilar** o kernel ou
+os overlays precisa de `./portbench setup --build`; veja [Compilar](#compilar-no-pc).
+
+| Sistema | Instalação e trabalho de portabilidade |
+|---|---|
+| Fedora | Instalação pelo assistente ou pela CLI com DNF. |
+| Ubuntu | Validar primeiro no 26.04 LTS. Mapear pacotes do APT e conferir `libmks`, QEMU com D-Bus, virgl, PipeWire e o módulo `nbd` em uma instalação limpa. [Pacotes do Ubuntu](https://packages.ubuntu.com/resolute-updates/arm64/qemu-system-gui/filelist) |
+| Arch Linux | Mapear pacotes do Pacman e testar junto com o QEMU e seus módulos. Definir como distribuir `libmks` caso seja necessário empacotá-lo à parte. [Pacotes QEMU no Arch](https://archlinux.org/packages/extra/x86_64/qemu/) |
+| Windows | Investigar WSL 2 com WSLg. Validar `nbd`, montagem, autorização e tela virgl por D-Bus antes de disponibilizar. [Aplicativos gráficos no WSL](https://learn.microsoft.com/windows/wsl/tutorials/gui-apps) |
+| macOS | Investigar um hospedeiro Linux em VM. Um porte nativo precisaria substituir o provisionamento que usa `/dev/nbd` e adaptar a integração gráfica. [QEMU NBD](https://www.qemu.org/docs/master/tools/qemu-nbd.html) |
+
+Para anunciar suporte a um sistema, validar numa instalação limpa o setup sem compiladores, a criação de uma VM,
+o boot com tela, som e gamepad e a abertura de `love-teste`.
 
 ### Pasta das VMs (num pendrive, o "cartucho", para usar em vários PCs)
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # portbench — bancada para testar ports do PortMaster em CFWs reais, numa VM ARM64 (QEMU).
 #
-#   portbench setup [--build]                 instala as dependências do Fedora (--build: também as de compilar)
+#   portbench setup [--gui|--estado|--build]  prepara o Fedora; --gui abre o assistente GTK; --estado consulta em JSON
 #   portbench gui                             interface gráfica (VMs, tela, console, snapshots, bateria)
 #   portbench bibliotecas                     lista as pastas das VMs (PC, pendrive PORTBENCH, adicionadas)
 #   portbench biblioteca adicionar|padrao|remover <pasta>
@@ -463,34 +463,15 @@ fi
 export PORTBENCH_NESTED=1
 case "$cmd" in
   setup)
-    # Para cada PC novo. O kernel e o overlay compilados (comum/) servem em qualquer PC: só quem compila
-    # precisa do --build.
-    PKGS=(qemu-img gdisk lzop e2fsprogs dosfstools exfatprogs util-linux python3 openssh-clients xz gzip zstd  # provision/create/fsck
-          cpio parted btrfs-progs kmod iproute file tar curl                     # idem: initramfs, partições, dArkOS
-          qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl virglrenderer            # run
-          qemu-device-display-virtio-gpu-gl qemu-device-display-virtio-gpu-pci-gl qemu-audio-pipewire
-          python3-gobject gtk4 libadwaita vte291-gtk4 libmks qemu-ui-dbus polkit)           # gui
+    [ "$#" -le 1 ] || die "uso: portbench setup [--gui|--estado|--build]"
     case "${1:-}" in
-      "") ;;
-      --build) PKGS+=(git curl tar gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex perl
-                      openssl-devel elfutils-libelf-devel podman qemu-user-static) ;;
-      *) die "uso: portbench setup [--build]" ;;
+      --gui) exec /usr/bin/python3 "$ROOT/gui/setup_gui.py" ;;
+      ""|--estado|--build)
+        # shellcheck source=lib/setup.sh
+        . "$ROOT/lib/setup.sh"
+        setup_host "${1:-}" ;;
+      *) die "uso: portbench setup [--gui|--estado|--build]" ;;
     esac
-    command -v dnf >/dev/null || die "o setup é para Fedora (dnf); veja os pacotes no README"
-    sudo dnf install -y "${PKGS[@]}"
-    if [ "${1:-}" = --build ]; then
-      # podman --platform linux/arm64 precisa do binfmt do qemu-user registrado
-      sudo systemctl restart systemd-binfmt || true
-    fi
-    echo "OK: dependências instaladas"
-    if [ "${1:-}" != --build ]; then
-      # o kernel e o overlay comum prontos, sem compilar (os extras vêm com o perfil, no create ou: portbench baixar <perfil>)
-      "$0" baixar kernel overlay --so-faltando || echo "portbench: não deu para baixar os componentes prontos; tente de novo" \
-        "(portbench baixar kernel overlay) ou compile (portbench setup --build && portbench kernel && portbench overlay)"
-    else
-      [ -e "$COMUM/Image-virt" ] || echo "falta o kernel em $COMUM: rode portbench kernel"
-      [ -e "$COMUM/overlay" ] || echo "falta o overlay em $COMUM: rode portbench overlay"
-    fi
     ;;
 
   componentes|baixar)
@@ -557,7 +538,7 @@ case "$cmd" in
 
   gui)
     # interface gráfica (GTK 4 + libadwaita): gui/portbench_gui.py
-    exec python3 "$ROOT/gui/portbench_gui.py" "$@"
+    exec /usr/bin/python3 "$ROOT/gui/portbench_gui.py" "$@"
     ;;
 
   biblioteca|bibliotecas)

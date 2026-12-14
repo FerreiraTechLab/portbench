@@ -1,0 +1,77 @@
+"""Ícone e atalhos da bancada e do assistente no menu de aplicativos."""
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile
+
+import gi
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+
+BANCADA_ID = "games.portbench.Bancada"
+SETUP_ID = "games.portbench.Setup"
+ICON = "games.portbench"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def save(path, data, *, generated=False):
+    try:
+        previous = path.read_bytes()
+    except FileNotFoundError:
+        previous = None
+    if previous == data:
+        return
+    if generated and previous is not None and not previous.startswith(b"# Gerado pelo portbench\n"):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        staged = Path(tmp.name)
+        try:
+            tmp.write(data)
+            tmp.close()
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def register(root, data_home):
+    icon = data_home / "icons" / f"{ICON}.png"
+    save(icon, (root / "image" / "icon.png").read_bytes())
+    # O Exec tem escape próprio, além do escape que o KeyFile aplica ao gravar o valor.
+    quoted = str(root / "portbench").replace("%", "%%").translate(str.maketrans({c: "\\" + c for c in '\\"`$'}))
+    group = "Desktop Entry"
+    for app_id, name, command in ((BANCADA_ID, "portbench", "gui"), (SETUP_ID, "Preparar o portbench", "setup --gui")):
+        entry = GLib.KeyFile()
+        entry.set_string(group, "Type", "Application")
+        entry.set_string(group, "Name", name)
+        entry.set_string(group, "Exec", f'/bin/bash "{quoted}" {command}')
+        entry.set_string(group, "Icon", str(icon))
+        entry.set_string(group, "StartupWMClass", app_id)
+        entry.set_string(group, "Categories", "Utility;")
+        entry.set_boolean(group, "StartupNotify", True)
+        entry.set_boolean(group, "Terminal", False)
+        if app_id == SETUP_ID:
+            # Mantém a associação da janela ao ícone, sem uma entrada na grade de aplicativos.
+            entry.set_boolean(group, "NoDisplay", True)
+        text, _length = entry.to_data()
+        save(data_home / "applications" / f"{app_id}.desktop", ("# Gerado pelo portbench\n" + text).encode(),
+             generated=True)
+    return icon.parent
+
+
+def configure(app):
+    try:
+        icons = register(ROOT, Path(GLib.get_user_data_dir()))
+    except OSError as error:
+        print(f"portbench: não consegui registrar o ícone e os atalhos: {error}", file=sys.stderr)
+        return
+
+    def startup(_app):
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.IconTheme.get_for_display(display).add_search_path(str(icons))
+            Gtk.Window.set_default_icon_name(ICON)
+
+    app.connect("startup", startup)

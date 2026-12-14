@@ -19,24 +19,23 @@ import signal
 import sys
 import time
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORTBENCH = os.path.join(ROOT, "portbench")
+
 # O libmks importa a tela da VM (dmabuf) com EGL; o GTK 4 recente desenha com Vulkan por padrão e aí não
 # há contexto EGL ("No provider of eglCreateImageKHR"). Tem que ser definido antes de carregar o GTK.
 os.environ.setdefault("GSK_RENDERER", "gl")
 
-import gi  # noqa: E402
-
-# sem uma das bibliotecas, uma mensagem com o pacote do Fedora em vez de um traceback
-_PACOTES = {"Gtk": "gtk4", "Adw": "libadwaita", "Mks": "libmks", "Vte": "vte291-gtk4"}
-for _ns, _ver in (("Gtk", "4.0"), ("Adw", "1"), ("Mks", "1"), ("Vte", "3.91")):
-    try:
+try:
+    import gi
+    for _ns, _ver in (("Gtk", "4.0"), ("Adw", "1"), ("Mks", "1"), ("Vte", "3.91")):
         gi.require_version(_ns, _ver)
-    except ValueError:
-        sys.exit(f"portbench gui: falta a biblioteca {_ns} {_ver} (pacote {_PACOTES[_ns]}).\n"
-                 "Instale as dependências com: ./portbench setup")
+except (ImportError, ValueError):
+    os.execv(PORTBENCH, [PORTBENCH, "setup", "--gui"])
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Mks, Vte  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORTBENCH = os.path.join(ROOT, "portbench")
+import desktop  # noqa: E402
+
 VM_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 RESERVED = {"comum", "build", "imagens"}
 # palavras no nome do arquivo da imagem que indicam o perfil (para sugerir o CFW)
@@ -889,10 +888,14 @@ class Window(Adw.ApplicationWindow):
         self.btn_jobs.connect("clicked", lambda _b: self.show_progress())
         side_header.pack_start(self.btn_jobs)
         menu = Gio.Menu()
+        menu.append("Preparar o portbench…", "win.setup")
         menu.append("Componentes da VM…", "win.components")
         menu.append("Adicionar pasta de VMs…", "win.lib-add")
         side_header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
         self.components = None     # a janela Componentes da VM, se aberta
+        act = Gio.SimpleAction.new("setup", None)
+        act.connect("activate", lambda *_a: self.show_setup())
+        self.add_action(act)
         act = Gio.SimpleAction.new("components", None)
         act.connect("activate", lambda *_a: self.show_components())
         self.add_action(act)
@@ -1284,8 +1287,8 @@ class Window(Adw.ApplicationWindow):
             title, button, self._banner = "Há VMs no formato antigo (pasta build/).", "Migrar", "migrar"
         elif not st["kernel_anywhere"] or not has_overlay:
             falta = " e ".join(n for n, ok in (("o kernel", st["kernel_anywhere"]), ("o overlay", has_overlay)) if not ok)
-            title = f"Falta {falta} para ligar as VMs: baixe os componentes prontos (só na primeira vez)."
-            button, self._banner = "Baixar componentes", "components"
+            title = f"Falta {falta} para ligar as VMs. Prepare a bancada para começar."
+            button, self._banner = "Preparar", "setup"
         elif not st.get("kernel_current_anywhere", True):
             title = "O kernel é de antes de mudanças que alguns CFWs precisam."
             button, self._banner = "Atualizar o kernel", "components"
@@ -1327,6 +1330,8 @@ class Window(Adw.ApplicationWindow):
             self.run_job("migrar", GERAL, ["migrar"], title="Migrando as VMs do formato antigo")
         elif self._banner == "components":
             self.show_components(v["lib"] if v else None)
+        elif self._banner == "setup":
+            self.show_setup()
         elif self._banner == "provision" and v:
             self.run_job("provision", v["id"], ["provision", v["id"]], title=f"Atualizando {v['id']}",
                          steps=["Copiar o que falta para o disco da VM"])
@@ -2167,6 +2172,14 @@ class Window(Adw.ApplicationWindow):
         portbench(["power", v["id"]], lambda ok, out: self.toast(f"{v['id']}: {last_line(out)}"))
 
     # ------------------------------------------------------------------ pastas das VMs
+    def show_setup(self):
+        def closed(ok, out):
+            if not ok:
+                self.toast(last_line(out) or "Não consegui abrir o assistente de instalação")
+            self.refresh()
+
+        portbench(["setup", "--gui"], closed)
+
     def show_components(self, lib=None):
         if self.state and self.components is None:
             self.components = ComponentsDialog(self, lib)
@@ -2267,7 +2280,8 @@ class Window(Adw.ApplicationWindow):
 
 
 def main():
-    app = Adw.Application(application_id="games.portbench.Bancada")
+    app = Adw.Application(application_id=desktop.BANCADA_ID)
+    desktop.configure(app)
     app.connect("activate", lambda a: (a.get_active_window() or Window(a)).present())
     return app.run(sys.argv[:1])
 
