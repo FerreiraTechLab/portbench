@@ -194,7 +194,7 @@ class SetupWindow(ApplicationWindow):
                 return
             if not state["disponivel"]:
                 self.heading("Preparação indisponível", f"Sistema detectado: {state['sistema']}. "
-                             "A instalação automática está disponível no Fedora.", "dialog-warning-symbolic")
+                             "Use o setup no Fedora ou instale o DEB no Debian/Ubuntu.", "dialog-warning-symbolic")
                 return
             packages = state["pacotes"]
             components = state["componentes"]
@@ -212,6 +212,14 @@ class SetupWindow(ApplicationWindow):
 
     def on_action(self, _button):
         if self.ready:
+            try:
+                for namespace, version in (("Adw", "1"), ("Mks", "1"), ("Vte", "3.91")):
+                    gi.require_version(namespace, version)
+            except ValueError:
+                self.heading("A interface principal requer mais dependências",
+                             f"Falta a biblioteca {namespace} {version}. A CLI está disponível com portbench help.",
+                             "dialog-warning-symbolic")
+                return
             try:
                 Gio.Subprocess.new([PORTBENCH, "gui"], Gio.SubprocessFlags.NONE)
             except GLib.Error as e:

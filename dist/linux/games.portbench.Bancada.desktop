@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=portbench
+Comment=Bancada de testes do PortMaster
+Exec=portbench gui
+Icon=games.portbench
+StartupWMClass=games.portbench.Bancada
+Terminal=false
+Categories=Utility;

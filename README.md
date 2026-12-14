@@ -59,6 +59,8 @@ mas kernel, GPU e desempenho **não** são os do aparelho.
 
 ## Instalação e sistemas hospedeiros
 
+Para instalar por RPM ou DEB, ou abrir o assistente pela AppImage, veja [Pacotes Linux](docs/pacotes-linux.md).
+
 No Fedora, abra **☰ → Preparar o portbench…** ou rode `./portbench setup --gui`. O assistente mostra os pacotes que
 faltam e a biblioteca que vai receber o kernel e o overlay. O sistema pede autorização para instalar pacotes. O
 download dos componentes ocorre com seu usuário. Para abrir só o assistente em um Fedora sem as bibliotecas da

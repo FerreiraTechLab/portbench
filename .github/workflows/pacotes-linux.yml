@@ -1,0 +1,55 @@
+name: Pacotes Linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: "Versão dos pacotes (ex.: 0.1.0 ou 0.1.0~teste1)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  empacotar:
+    runs-on: ubuntu-24.04
+    env:
+      PORTBENCH_VERSAO: ${{ inputs.versao }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gerar e conferir DEB
+        run: |
+          dist/linux/empacotar.sh deb "$PORTBENCH_VERSAO"
+          dpkg-deb --info build/pacotes-linux/*.deb
+          dpkg-deb --extract build/pacotes-linux/*.deb "$RUNNER_TEMP/portbench-deb"
+          PORTBENCH_DATA="$RUNNER_TEMP/vms-deb" "$RUNNER_TEMP/portbench-deb/usr/bin/portbench" profiles
+      - name: Gerar e conferir RPM no Fedora
+        run: |
+          docker run --rm -e PORTBENCH_VERSAO -v "$PWD:/src:ro" -v "$PWD/build/pacotes-linux:/out" fedora:45 \
+            bash -c 'dnf -qy install --setopt=install_weak_deps=False rpm-build &&
+                     /src/dist/linux/empacotar.sh rpm "$PORTBENCH_VERSAO" /out &&
+                     rpm -qp /out/*.rpm &&
+                     mkdir /tmp/pb-rpm && cd /tmp/pb-rpm &&
+                     set -o pipefail && rpm2cpio /out/*.rpm | cpio -idm --quiet &&
+                     test "$(usr/lib/portbench/overlay/id.sh)" = "$(/src/overlay/id.sh)"'
+      - name: Preparar ferramentas da AppImage
+        run: |
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
+          curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$RUNNER_TEMP/runtime-x86_64"
+          printf '%s  %s\n' ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 "$RUNNER_TEMP/appimagetool" \
+            617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46 "$RUNNER_TEMP/runtime-x86_64" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/appimagetool"
+      - name: Gerar e conferir a AppImage do setup
+        run: |
+          APPIMAGETOOL="$RUNNER_TEMP/appimagetool" APPIMAGETOOL_RUNTIME_FILE="$RUNNER_TEMP/runtime-x86_64" \
+            dist/linux/empacotar.sh appimage "$PORTBENCH_VERSAO"
+          APPIMAGE_EXTRACT_AND_RUN=1 XDG_DATA_HOME="$RUNNER_TEMP/dados-appimage" \
+            PORTBENCH_DATA="$RUNNER_TEMP/vms-appimage" build/pacotes-linux/*.AppImage profiles
+          cd build/pacotes-linux
+          sha256sum *.deb *.rpm *.AppImage > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portbench-linux
+          path: build/pacotes-linux/
+          if-no-files-found: error

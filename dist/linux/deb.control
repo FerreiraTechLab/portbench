@@ -1,0 +1,11 @@
+Package: portbench
+Section: otherosfs
+Priority: optional
+Architecture: all
+Maintainer: FerreiraTechLab
+Homepage: https://github.com/FerreiraTechLab/portbench-releases
+Depends: bash, python3, qemu-system-arm, qemu-utils, gdisk, lzop, e2fsprogs, dosfstools, exfatprogs, util-linux, openssh-client, xz-utils, gzip, zstd, cpio, parted, btrfs-progs, kmod, iproute2, file, tar, curl, procps, dbus-daemon, sudo
+Recommends: qemu-system-gui, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-vte-3.91, pkexec
+Description: Bancada de testes do PortMaster em VMs ARM64
+ Interface e CLI para operar firmwares de portáteis no QEMU.
+ A tela embutida requer libmks com integração GObject no host.

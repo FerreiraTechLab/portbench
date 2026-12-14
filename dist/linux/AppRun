@@ -1,0 +1,32 @@
+#!/bin/bash
+# Põe o código numa pasta persistente. O polkit e o atalho não podem depender da montagem da AppImage.
+set -euo pipefail
+APPDIR=$(cd "$(dirname "$0")" && pwd)
+if [ "$EUID" = 0 ]; then
+  echo "Abra a AppImage como seu usuário. O sistema pede autorização quando precisar instalar pacotes." >&2
+  exit 1
+fi
+
+if [ "$#" = 0 ]; then set -- setup --gui; fi
+if [ "$#" = 2 ] && [ "$1" = setup ] && [ "$2" = --gui ] &&
+    ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' 2>/dev/null; then
+  system=$( . /etc/os-release; printf '%s' "${ID:-}" )
+  if [ "$system" != fedora ] || ! command -v pkexec >/dev/null || ! command -v dnf >/dev/null; then
+    echo "Para abrir o assistente, instale Python 3, PyGObject e GTK4 pelo gerenciador de pacotes do sistema." >&2
+    exit 1
+  fi
+  pkexec --disable-internal-agent "$(command -v dnf)" install -y python3-gobject gtk4
+fi
+
+base="${XDG_DATA_HOME:-$HOME/.local/share}/portbench-app"
+dest="$base/$(cat "$APPDIR/versao")"
+if [ ! -x "$dest/portbench" ]; then
+  mkdir -p -- "$base"
+  stage=$(mktemp -d "$base/.instalando-XXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  cp -a --no-preserve=ownership -- "$APPDIR/usr/lib/portbench/." "$stage/"
+  mv -nT -- "$stage" "$dest" || [ -x "$dest/portbench" ]
+  rm -rf -- "$stage"
+  trap - EXIT
+fi
+exec "$dest/portbench" "$@"

@@ -14,6 +14,7 @@ BANCADA_ID = "games.portbench.Bancada"
 SETUP_ID = "games.portbench.Setup"
 ICON = "games.portbench"
 ROOT = Path(__file__).resolve().parents[1]
+GENERATED = b"# Gerado pelo portbench\n"
 
 
 def save(path, data, *, generated=False):
@@ -23,7 +24,7 @@ def save(path, data, *, generated=False):
         previous = None
     if previous == data:
         return
-    if generated and previous is not None and not previous.startswith(b"# Gerado pelo portbench\n"):
+    if generated and previous is not None and not previous.startswith(GENERATED):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
@@ -56,14 +57,24 @@ def register(root, data_home):
             # Mantém a associação da janela ao ícone, sem uma entrada na grade de aplicativos.
             entry.set_boolean(group, "NoDisplay", True)
         text, _length = entry.to_data()
-        save(data_home / "applications" / f"{app_id}.desktop", ("# Gerado pelo portbench\n" + text).encode(),
+        save(data_home / "applications" / f"{app_id}.desktop", GENERATED + text.encode(),
              generated=True)
     return icon.parent
 
 
 def configure(app):
+    data_home = Path(GLib.get_user_data_dir())
     try:
-        icons = register(ROOT, Path(GLib.get_user_data_dir()))
+        if (ROOT / ".pacote-sistema").is_file():
+            # O pacote já fornece os atalhos. Retira só os que uma execução anterior gerou no perfil.
+            share = ROOT.parent.parent / "share"
+            icons = share / "pixmaps"
+            for app_id in (BANCADA_ID, SETUP_ID):
+                path = data_home / "applications" / f"{app_id}.desktop"
+                if (share / "applications" / path.name).is_file() and path.is_file() and path.read_bytes().startswith(GENERATED):
+                    path.unlink(missing_ok=True)
+        else:
+            icons = register(ROOT, data_home)
     except OSError as error:
         print(f"portbench: não consegui registrar o ícone e os atalhos: {error}", file=sys.stderr)
         return
@@ -71,7 +82,8 @@ def configure(app):
     def startup(_app):
         display = Gdk.Display.get_default()
         if display is not None:
-            Gtk.IconTheme.get_for_display(display).add_search_path(str(icons))
+            theme = Gtk.IconTheme.get_for_display(display)
+            theme.set_search_path([str(icons), *theme.get_search_path()])
             Gtk.Window.set_default_icon_name(ICON)
 
     app.connect("startup", startup)

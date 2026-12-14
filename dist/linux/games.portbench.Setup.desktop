@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Preparar o portbench
+Exec=portbench setup --gui
+Icon=games.portbench
+StartupWMClass=games.portbench.Setup
+NoDisplay=true
+Terminal=false
+Categories=Utility;
