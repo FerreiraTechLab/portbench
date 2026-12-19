@@ -27,6 +27,22 @@ A saída padrão é `build/pacotes-linux/`. O DEB usa `dpkg-deb`, o RPM usa `rpm
 `appimagetool`. Para conferir o conteúdo antes de empacotar, use o formato `appdir`. O build da AppImage também
 aceita `ARCH=aarch64` e o runtime correspondente. [Formato AppDir](https://docs.appimage.org/reference/appdir.html)
 
+## Publicar uma versão
+
+As versões do app saem no repositório público
+[`FerreiraTechLab/portbench-user`](https://github.com/FerreiraTechLab/portbench-user/releases), pelo workflow
+`app-release` (`.github/workflows/app-release.yml`, copiado para o mesmo caminho no `portbench-user`). Ele busca o
+código deste repositório com o segredo `PORTBENCH_SRC_TOKEN` (token só de leitura, como o do `portbench-releases`),
+gera o RPM, o DEB e a AppImage, confere os hashes e publica a release com o `SHA256SUMS`, primeiro como rascunho:
+
+```bash
+gh workflow run app-release -R FerreiraTechLab/portbench-user -f tag=v0.1.0 -f prerelease=true
+```
+
+A tag vira a versão dos pacotes (`v0.1.0` → `0.1.0`, `v0.1.0-beta1` → `0.1.0~beta1`). O pacote sai da revisão do
+campo `ref` (padrão: `main`): envie as mudanças antes. O site (`portbench-web`) lê as releases desse repositório no
+navegador, então uma versão publicada aparece na página de downloads sem deploy do site.
+
 O workflow manual **Pacotes Linux** gera os três arquivos e `SHA256SUMS` como artefatos do GitHub Actions. Antes
 de publicar uma versão estável, valide a instalação do RPM e a AppImage num Fedora limpo. Para o DEB, valide as
 dependências e o ciclo de criação e boot numa instalação Debian ou Ubuntu, incluindo a tela da VM.

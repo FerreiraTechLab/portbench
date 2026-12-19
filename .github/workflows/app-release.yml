@@ -1,0 +1,165 @@
+# Release do app (RPM, DEB e AppImage do setup) no repositório público FerreiraTechLab/portbench-user.
+# Manual: Actions > app-release > Run workflow. O site (portbench-web) lê a release mais nova pela API do GitHub e
+# mostra os arquivos dela sozinho: publicar uma versão aqui já atualiza a página de downloads, sem deploy do site.
+#
+# Roda no portbench-user (o código é privado): busca o código em SRC_REPO, na revisão "ref", com o segredo
+# PORTBENCH_SRC_TOKEN (token só de leitura do repositório do código, como o do portbench-releases). A release é
+# criada como rascunho, recebe todos os arquivos e só então é publicada: se um job falhar, nada aparece. Ao mudar
+# este arquivo, copie-o de novo para .github/workflows/ no portbench-user. Detalhes: docs/pacotes-linux.md.
+name: app-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release (ex.: v0.1.0 ou v0.1.0-beta1); não pode existir ainda"
+        required: true
+      prerelease:
+        description: "Marcar como pré-release (o site mostra um selo e prefere uma estável, se houver)"
+        type: boolean
+        default: true
+      ref:
+        description: "Revisão do código a empacotar (branch, tag ou commit); só vale fora do repositório do código"
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-release
+  cancel-in-progress: false
+
+env:
+  SRC_REPO: FerreiraTechLab/portbench
+
+jobs:
+  checar:
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.rev.outputs.commit }}
+      versao: ${{ steps.versao.outputs.versao }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FerreiraTechLab/portbench
+          ref: ${{ github.repository == 'FerreiraTechLab/portbench' && github.sha || inputs.ref }}
+          token: ${{ github.repository == 'FerreiraTechLab/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          persist-credentials: false
+      - name: Fixar a revisão
+        id: rev
+        run: echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
+      - name: Tag válida e ainda livre
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?$ ]] \
+            || { echo "tag inválida: $TAG (ex.: v0.1.0 ou v0.1.0-beta1)"; exit 1; }
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "a tag $TAG já existe: uma correção sai com uma tag nova"; exit 1
+          fi
+      - name: Versão dos pacotes
+        # v0.1.0 -> 0.1.0; v0.1.0-beta1 -> 0.1.0~beta1 (o "~" ordena antes da 0.1.0 no RPM e no DEB)
+        id: versao
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          v=${TAG#v}; v=${v/-/\~}
+          echo "versao=$v" | tee -a "$GITHUB_OUTPUT"
+
+  empacotar:
+    needs: checar
+    runs-on: ubuntu-24.04
+    env:
+      VERSAO: ${{ needs.checar.outputs.versao }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FerreiraTechLab/portbench
+          ref: ${{ needs.checar.outputs.commit }}
+          token: ${{ github.repository == 'FerreiraTechLab/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          persist-credentials: false
+      - name: DEB
+        run: |
+          dist/linux/empacotar.sh deb "$VERSAO"
+          dpkg-deb --info build/pacotes-linux/*.deb
+          dpkg-deb --extract build/pacotes-linux/*.deb "$RUNNER_TEMP/portbench-deb"
+          PORTBENCH_DATA="$RUNNER_TEMP/vms-deb" "$RUNNER_TEMP/portbench-deb/usr/bin/portbench" profiles
+      - name: RPM (no Fedora)
+        run: |
+          docker run --rm -e VERSAO -v "$PWD:/src:ro" -v "$PWD/build/pacotes-linux:/out" fedora:45 \
+            bash -c 'dnf -qy install --setopt=install_weak_deps=False rpm-build &&
+                     /src/dist/linux/empacotar.sh rpm "$VERSAO" /out &&
+                     rpm -qp /out/*.rpm &&
+                     mkdir /tmp/pb-rpm && cd /tmp/pb-rpm &&
+                     set -o pipefail && rpm2cpio /out/*.rpm | cpio -idm --quiet &&
+                     test "$(usr/lib/portbench/overlay/id.sh)" = "$(/src/overlay/id.sh)"'
+      - name: Ferramentas da AppImage (versões e hashes fixos)
+        run: |
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
+          curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$RUNNER_TEMP/runtime-x86_64"
+          printf '%s  %s\n' ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 "$RUNNER_TEMP/appimagetool" \
+            617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46 "$RUNNER_TEMP/runtime-x86_64" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/appimagetool"
+      - name: AppImage do setup
+        run: |
+          APPIMAGETOOL="$RUNNER_TEMP/appimagetool" APPIMAGETOOL_RUNTIME_FILE="$RUNNER_TEMP/runtime-x86_64" \
+            dist/linux/empacotar.sh appimage "$VERSAO"
+          APPIMAGE_EXTRACT_AND_RUN=1 XDG_DATA_HOME="$RUNNER_TEMP/dados-appimage" \
+            PORTBENCH_DATA="$RUNNER_TEMP/vms-appimage" build/pacotes-linux/*.AppImage profiles
+      - name: Conferir e somar
+        run: |
+          cd build/pacotes-linux
+          ls -la
+          n=$(ls *.deb *.rpm *.AppImage | wc -l)
+          [ "$n" = 3 ] || { echo "esperava 3 pacotes (DEB, RPM, AppImage), achei $n"; exit 1; }
+          sha256sum *.deb *.rpm *.AppImage > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacotes
+          path: build/pacotes-linux/
+          if-no-files-found: error
+          retention-days: 7
+
+  publicar:
+    needs: [checar, empacotar]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: pacotes, path: pacotes }
+      - name: Conferir os hashes de novo
+        run: cd pacotes && sha256sum --check SHA256SUMS
+      - name: Notas da release
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSAO: ${{ needs.checar.outputs.versao }}
+          COMMIT: ${{ needs.checar.outputs.commit }}
+        run: |
+          cat > notas.md <<EOF
+          portbench $VERSAO para Linux (revisão \`${COMMIT:0:12}\` do código).
+
+          | Arquivo | Para quem |
+          |---|---|
+          | \`.rpm\` | Fedora: \`sudo dnf install ./portbench-*.noarch.rpm\` e abra **portbench** no menu |
+          | \`.deb\` | Debian e Ubuntu (experimental): \`sudo apt install ./portbench_*_all.deb\` |
+          | \`.AppImage\` | Assistente de primeiro uso no Fedora (x86_64): dê permissão de execução e abra |
+
+          O kernel e os overlays da VM são baixados pelo assistente (\`portbench setup --gui\`), das releases de
+          [portbench-releases](https://github.com/FerreiraTechLab/portbench-releases). Confira os arquivos com
+          \`sha256sum --check SHA256SUMS\`. Windows e macOS ainda estão em planejamento.
+          EOF
+      - name: Publicar (rascunho, arquivos, publicação)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PRE: ${{ inputs.prerelease }}
+        run: |
+          flags=(--draft --title "portbench ${TAG#v}" --notes-file notas.md --repo "$GITHUB_REPOSITORY")
+          [ "$PRE" = true ] && flags+=(--prerelease)
+          # a tag nasce neste repositório (o do código é outro): marca o commit atual daqui
+          gh release create "$TAG" "${flags[@]}" --target "$GITHUB_SHA" pacotes/*.deb pacotes/*.rpm pacotes/*.AppImage pacotes/SHA256SUMS
+          gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY"
