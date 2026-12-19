@@ -25,6 +25,7 @@ cp -a "%{portbench_payload}/." "%{buildroot}/"
 %dir /usr/lib/portbench
 /usr/lib/portbench/.pacote-sistema
 /usr/lib/portbench/README.md
+/usr/lib/portbench/AGENTS.md
 /usr/lib/portbench/portbench
 /usr/lib/portbench/docs
 /usr/lib/portbench/examples

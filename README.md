@@ -18,6 +18,13 @@ Se o assistente ainda não abrir por falta de GTK4 ou PyGObject, use `./portbenc
 Ao abrir o assistente ou a interface, a bancada aparece no menu de aplicativos com o ícone do projeto. Abra o
 assistente pelo menu do próprio portbench ou pelo comando acima. No GNOME, as duas janelas usam o ícone no dock.
 
+No fim, o setup **instala o portbench para o seu usuário**: uma cópia em `~/.local/share/portbench-app`, a CLI
+`portbench` em `~/.local/bin` (no PATH do Fedora) e o atalho no menu apontando para essa cópia. Depois disso o clone
+e a AppImage não são mais necessários: `portbench help`, `portbench gui` e `portbench agente ...` funcionam de
+qualquer pasta. Para atualizar, rode `portbench setup` (ou `portbench instalar`) a partir da versão nova; ficam a
+versão em uso e a anterior. `portbench desinstalar` tira a cópia, a CLI e os atalhos, sem tocar nas VMs nem nos
+componentes. Com o RPM ou o DEB, o próprio pacote já instala a CLI e o atalho, e esse passo é pulado.
+
 Na interface: **+ Nova VM**, escolha a imagem oficial do CFW (baixada do site dele), o CFW e onde salvar. Ela baixa o
 que faltar para aquele CFW e pede autorização no diálogo do sistema para preparar o disco. Depois, oferece
 **Ligar a VM**. Pelo terminal, a preparação pede autorização via `sudo`:

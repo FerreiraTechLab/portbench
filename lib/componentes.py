@@ -420,6 +420,7 @@ def lock(comum):
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
+        f.close()   # a trava é da outra operação: este arquivo só seria fechado pelo coletor de lixo
         raise Erro(f"outra operação de componentes está em andamento em {comum}")
     return f
 

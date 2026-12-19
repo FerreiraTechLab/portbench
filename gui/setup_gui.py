@@ -137,6 +137,12 @@ class SetupWindow(ApplicationWindow):
             names = {"kernel": "Kernel", "overlay": "overlay comum"}
             text = " e ".join(names[c] for c in state["componentes"])
             rows.append(("folder-download-symbolic", "Componentes da VM", text[0].upper() + text[1:]))
+        app = {"falta": "A CLI (portbench no terminal) e o atalho no menu serão instalados para o seu usuário, "
+                        "sem depender do clone ou da AppImage.",
+               "antiga": "A instalação para o seu usuário (CLI e atalho no menu) será atualizada para esta versão.",
+               "ok": "A CLI (portbench no terminal) e o atalho no menu estão instalados."}.get(state.get("aplicativo"))
+        if app:
+            rows.append(("utilities-terminal-symbolic", "portbench para o seu usuário", app))
         for icon, title, text in rows:
             row = Gtk.ListBoxRow(activatable=False, selectable=False, focusable=False)
             inner = Gtk.Box(spacing=12, css_classes=["setup-row"])
@@ -198,7 +204,9 @@ class SetupWindow(ApplicationWindow):
                 return
             packages = state["pacotes"]
             components = state["componentes"]
-            self.ready = not packages and not components
+            # a instalação para o usuário (CLI e menu) também precisa estar em dia: sem isso, um computador que já
+            # tinha tudo nunca rodaria o setup e a CLI não seria instalada
+            self.ready = not packages and not components and state.get("aplicativo") in ("ok", "pacote")
             self.show_summary(state)
             if self.ready:
                 self.heading("O portbench está pronto", "Abra a bancada para começar.", "object-select-symbolic")

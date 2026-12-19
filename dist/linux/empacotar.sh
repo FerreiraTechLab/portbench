@@ -17,9 +17,11 @@ tree="$work/raiz"
 payload="$tree/usr/lib/portbench"
 mkdir -p -- "$payload" "$tree/usr/bin" "$tree/usr/share/applications" "$tree/usr/share/pixmaps"
 
-# Seleciona o código da aplicação sem build local, ajustes de perfis ou caches.
-tar -C "$ROOT" --exclude=__pycache__ --exclude='*.pyc' --exclude='local.conf' -cf - \
-  portbench LICENSE README.md gui lib profiles guest examples kernel overlay docs image/icon.png \
+# Seleciona o código da aplicação sem build local, ajustes de perfis ou caches. A lista é a mesma da instalação para
+# o usuário (lib/instalar.sh), para os pacotes e o "portbench instalar" não divergirem.
+# shellcheck source=lib/instalar.sh
+. "$ROOT/lib/instalar.sh"
+tar -C "$ROOT" --exclude=__pycache__ --exclude='*.pyc' --exclude='local.conf' -cf - "${PORTBENCH_ARQUIVOS[@]}" \
   | tar -C "$payload" -xf -
 ln -s ../lib/portbench/portbench "$tree/usr/bin/portbench"
 ln -s ../../lib/portbench/image/icon.png "$tree/usr/share/pixmaps/games.portbench.png"

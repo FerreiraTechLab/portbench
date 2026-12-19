@@ -115,6 +115,10 @@ Estes comandos ficam com o humano: pedem sudo, demoram muito ou apagam e forçam
 - `kernel`, `overlay`: compilam por 10–60 min.
 - `stop --forcar`: é como tirar a bateria.
 - `restore`, `mover`: apagam ou movem o estado de uma VM.
+- `apagar <vm>`: apaga a VM inteira (disco, snapshots, imagem copiada), sem volta. Com `--sim` não pergunta nada;
+  nunca o use por conta própria.
+- `reiniciar <vm>`: reinicia o CFW pelo SSH e derruba o que estiver aberto (um port no meio de um teste do usuário).
+  Para trocar de port, use `agente fechar` e `agente abrir`.
 - Apagar arquivos nas pastas das VMs (`disco.qcow2`, `imagem.img`, snapshots).
 - **Commits**: quem faz é o usuário.
 

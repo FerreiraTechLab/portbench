@@ -1,7 +1,11 @@
 #!/bin/bash
 # portbench — bancada para testar ports do PortMaster em CFWs reais, numa VM ARM64 (QEMU).
 #
-#   portbench setup [--gui|--estado|--build]  prepara o Fedora; --gui abre o assistente GTK; --estado consulta em JSON
+#   portbench setup [--gui|--estado|--build]  prepara o Fedora; --gui abre o assistente GTK; --estado consulta em JSON.
+#                                             No fim, instala o portbench para o usuário (como o instalar abaixo)
+#   portbench instalar                        copia o portbench para ~/.local/share/portbench-app, põe a CLI em
+#                                             ~/.local/bin e os atalhos no menu: dispensa o clone e a AppImage
+#   portbench desinstalar                     tira a cópia, a CLI e os atalhos (VMs e componentes ficam)
 #   portbench gui                             interface gráfica (VMs, tela, console, snapshots, bateria)
 #   portbench bibliotecas                     lista as pastas das VMs (PC, pendrive PORTBENCH, adicionadas)
 #   portbench biblioteca adicionar|padrao|remover <pasta>
@@ -462,6 +466,13 @@ if [ -n "${PORTBENCH_PROGRESS:-}" ] && [ -z "${PORTBENCH_NESTED:-}" ]; then
 fi
 export PORTBENCH_NESTED=1
 case "$cmd" in
+  instalar|desinstalar)
+    [ "$#" = 0 ] || die "uso: portbench $cmd"
+    # shellcheck source=lib/instalar.sh
+    . "$ROOT/lib/instalar.sh"
+    if [ "$cmd" = instalar ]; then instalar_app; else desinstalar_app; fi
+    ;;
+
   setup)
     [ "$#" -le 1 ] || die "uso: portbench setup [--gui|--estado|--build]"
     case "${1:-}" in

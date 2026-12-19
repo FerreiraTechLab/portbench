@@ -34,12 +34,14 @@ setup_host() {
   if [ "$mode" = --estado ]; then
     [ -f "$COMUM/Image-virt" ] || components+=(kernel)
     [ -d "$COMUM/overlay/opt/studio" ] || components+=(overlay)
+    # shellcheck source=lib/instalar.sh
+    . "$ROOT/lib/instalar.sh"
     python3 -I -c 'import json, sys
-system, supported, library, count, *items = sys.argv[1:]
+system, supported, library, app, count, *items = sys.argv[1:]
 n = int(count)
-print(json.dumps(dict(sistema=system, disponivel=supported == "1", biblioteca=library,
+print(json.dumps(dict(sistema=system, disponivel=supported == "1", biblioteca=library, aplicativo=app,
                       pacotes=items[:n], componentes=items[n:]), ensure_ascii=False))' \
-      "$system" "$support" "$LIB" "${#missing[@]}" "${missing[@]}" "${components[@]}"
+      "$system" "$support" "$LIB" "$(app_estado)" "${#missing[@]}" "${missing[@]}" "${components[@]}"
     return
   fi
 
@@ -63,4 +65,10 @@ print(json.dumps(dict(sistema=system, disponivel=supported == "1", biblioteca=li
     pb_stage "Preparando o kernel e o overlay comum"
     "$0" baixar kernel overlay --so-faltando
   fi
+  # A CLI e a interface ficam instaladas para o usuário (~/.local/bin, menu): a próxima vez não depende do clone nem
+  # da AppImage. Com um pacote do sistema (RPM/DEB), o instalar_app só avisa que o pacote já cuida disso.
+  pb_stage "Instalando o portbench para o seu usuário (CLI e atalhos do menu)"
+  # shellcheck source=lib/instalar.sh
+  . "$ROOT/lib/instalar.sh"
+  instalar_app
 }
