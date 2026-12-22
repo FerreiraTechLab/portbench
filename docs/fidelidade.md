@@ -26,7 +26,7 @@ Isso define o que um teste nele prova e o que não prova.
 | Áudio | placa do aparelho | virtio-snd | dArkOS: o `dmix` não toca no virtio-snd; na VM a saída vai direto para a placa e dois programas não tocam ao mesmo tempo |
 | CPU | ARM real | ARM emulado (TCG) num PC x86 | **desempenho não representa o aparelho** |
 | Controle | gpio/adc do aparelho | teclado do PC via uinput | só os códigos de evento mudam; quem lê evdev cru (ex.: `muinput`) não reconhece |
-| Rede | Wi-Fi | NAT do QEMU (SLIRP) | conexões de entrada não chegam; NAT diferente de roteador real |
+| Rede | Wi-Fi | NAT individual ou LAN compartilhada com SLIRP | IPv4 virtual, sem rádio, roaming ou medição do CGNAT da operadora |
 | Interface | muX e outros frontends | não roda | testa-se o port, não o menu do CFW |
 | Bateria | PMIC do aparelho (axp2202 no H700, rk817 no RK3326) | `test_power` do kernel, guiado por `guest/battery.sh` | carga, tensão (pela curva do perfil) e carregador são simulados; consumo real não |
 | Botão de energia | tecla do PMIC | `gpio-keys` do QEMU, ligado ao nó que o CFW lê | suspender na VM não economiza nada: só exercita o caminho de suspender e voltar do CFW |
@@ -37,3 +37,12 @@ Isso define o que um teste nele prova e o que não prova.
 * código de rede sensível a socket e kernel
 * qualquer coisa que dependa do driver Mali
 * hotkeys e integrações com o frontend do CFW
+
+## Rede virtual
+
+A LAN compartilhada reproduz DHCP, descoberta local e sessões IPv4 entre consoles. Em `domestica` a saída usa
+o host. Em `lan-offline` a saída começa bloqueada. O corte preserva a LAN e o SSH administrativo. A simulação
+não mede sinal, latência de Wi-Fi, roaming EasyMesh ou o comportamento do firewall de um roteador físico.
+Uma falha na leitura das rotas fecha a saída. Consulte `portbench setup --estado` e o estado da rede.
+Para recuperar o NAT individual, desligue os consoles e retire o vínculo em Redes nos detalhes da VM.
+Veja a [matriz de validação](matriz-redes.md).

@@ -35,6 +35,7 @@ except (ImportError, ValueError):
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Mks, Vte  # noqa: E402
 
 import desktop  # noqa: E402
+import redes_gui  # noqa: E402
 
 VM_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 RESERVED = {"comum", "build", "imagens"}
@@ -280,6 +281,9 @@ class NewVmDialog(Adw.Dialog):
         self.note = Gtk.Label(wrap=True, xalign=0, css_classes=["dim-label"], margin_top=6)
         g3 = Adw.PreferencesGroup()
         g3.add(self.note)
+        self.network = redes_gui.Selecao()
+        self.network.atualizar(st)
+        g4.add(self.network)
         for g in (g1, g2, g4, self.how, self.prep, g3):
             page.add(g)
 
@@ -508,6 +512,9 @@ class NewVmDialog(Adw.Dialog):
         # baixar (ou compilar) o que falta e criar, em sequência (para no primeiro erro)
         plan = [(t, a) for a, t, _s in self.steps()]
         plan.append((f"Criar a VM {args[1]} e preparar o disco", args))
+        rede = self.network.escolha()
+        if rede:
+            plan.append((f"Conectar a {rede}", ["rede", "conectar", rede, f"{args[1]}@{args[5]}"]))
         self.win.run_steps("create", args[1], f"Criando a VM {args[1]}", plan)
 
 
@@ -667,6 +674,7 @@ class Job:
     def __init__(self, kind, key, title, steps):
         self.kind, self.key, self.title = kind, key, title
         self.steps = steps or [title]          # um rótulo por comando da sequência
+        self.criacao_iniciada = False
         self.step = -1                         # comando atual (pelas linhas "cmd")
         self.stage, self.pct, self.admin = "Começando…", None, False
         self.start = time.monotonic()
@@ -694,6 +702,8 @@ class Job:
         for line in data.splitlines():
             kind, _, val = line.partition("\t")
             if kind == "cmd":
+                if val == "create":
+                    self.criacao_iniciada = True
                 self.step = min(self.step + 1, len(self.steps) - 1)
                 self.stage, self.pct, self.admin = "Começando…", None, False
             elif kind in ("stage", "admin"):
@@ -713,7 +723,7 @@ class Job:
         """Falhou num ponto que dá para repetir: um download, ou a preparação antes de criar a VM (o create em si
         pode ter parado com a pasta da VM já criada; para ele há o "Tentar de novo" da própria VM)."""
         return bool(self.again) and self.code not in (None, 0) and (
-            self.kind == "baixar" or (self.kind == "create" and max(self.step, 0) < len(self.steps) - 1))
+            self.kind == "baixar" or (self.kind == "create" and not self.criacao_iniciada and max(self.step, 0) < len(self.steps) - 1))
 
     def close(self):
         try:
@@ -904,6 +914,11 @@ class Window(Adw.ApplicationWindow):
         self.add_action(act)
         side = Adw.ToolbarView()
         side.add_top_bar(side_header)
+        self.networks = None
+        redes = Gtk.Button(child=Adw.ButtonContent(icon_name="network-wired-symbolic", label="Redes"),
+                           css_classes=["flat"], margin_start=6, margin_end=6, margin_bottom=6)
+        redes.connect("clicked", self.show_networks)
+        side.add_bottom_bar(redes)
         side.set_content(Gtk.ScrolledWindow(child=self.list, vexpand=True))
         split.set_sidebar(Adw.NavigationPage(title="portbench", child=side))
 
@@ -1010,6 +1025,8 @@ class Window(Adw.ApplicationWindow):
         self.res_choices, self._res_key, self._res_guard = [], None, False
         self.res_row.connect("notify::selected", self.on_res)
         self.res_group.add(self.res_row)
+        self.network = redes_gui.Selecao()
+        self.res_group.add(self.network)
         box.append(self.res_group)
         self.big_start = self.pill("Ligar", self.start)
         self.btn_retry = self.pill("Tentar de novo", self.retry)
@@ -1182,6 +1199,11 @@ class Window(Adw.ApplicationWindow):
         self.refresh()
         return GLib.SOURCE_CONTINUE
 
+    def show_networks(self, *_):
+        self.networks = redes_gui.Painel(self, portbench)
+        self.networks.connect("closed", lambda *_: setattr(self, "networks", None))
+        self.networks.present(self)
+
     def refresh(self):
         if self.refreshing:
             return
@@ -1195,11 +1217,13 @@ class Window(Adw.ApplicationWindow):
                 self.state = json.loads(out)
             except ValueError:
                 return
+            if self.networks:
+                self.networks.atualizar(self.state)
             self.update_list()
             self.sync_screens()
             self.update_view()
 
-        portbench(["json"], done, merge=False)   # só stdout: avisos vão para o stderr
+        portbench(["json", "--redes"], done, merge=False)   # só stdout: avisos vão para o stderr
 
     def vm(self, name=None):
         name = name or self.sel
@@ -1402,13 +1426,13 @@ class Window(Adw.ApplicationWindow):
         self.btn_stop.set_tooltip_text("Forçar o desligamento" if v["id"] in self.stopping
                                        else "Desligar pelo próprio CFW")
         self.btn_power.set_sensitive(v["running"] and not restarting)
-        self.act_portmaster.set_enabled(v["running"] and not restarting and p.get("portmaster", False) and
+        self.act_portmaster.set_enabled(v.get("ssh_ativo", False) and not restarting and p.get("portmaster", False) and
                                         f"{v['id']}/portmaster" not in self.jobs)
         idle = not v["running"] and not any(k == v["id"] or k.startswith(v["id"] + "/") for k in self.jobs)
         self.act_sd2.set_enabled(idle and v["disk"] and bool(p.get("sd2_fs")) and not v.get("sd2"))
         self.act_move.set_enabled(idle and v["disk"])
         self.act_update.set_enabled(idle and v["disk"])
-        self.act_reboot.set_enabled(v["running"] and bool(v["ssh_port"]) and v["id"] not in self.stopping and
+        self.act_reboot.set_enabled(v["running"] and v.get("ssh_ativo", False) and v["id"] not in self.stopping and
                                     not any(k.startswith(v["id"] + "/") for k in self.jobs))
         self.act_delete.set_enabled(idle and v["id"] not in self.stopping)
         self.btn_new.set_visible(False)
@@ -1421,6 +1445,7 @@ class Window(Adw.ApplicationWindow):
             off = v["disk"] and not v["running"]
             self.native_group.set_visible(off and p["native"] and not mine)
             self.res_group.set_visible(off and not mine)
+            self.network.atualizar(self.state, v, self)
             self.fill_res(v, p)
             self.big_start.set_visible(off and not mine)
             self.big_start.set_sensitive(can_start)
@@ -1474,7 +1499,7 @@ class Window(Adw.ApplicationWindow):
             self.snap_rows.append(empty)
         self.snap_page.set_sensitive(v["disk"])
         self.snap_entry.set_sensitive(off)
-        self.bat_page.set_sensitive(v["running"] and p["battery"] and p["ssh"])
+        self.bat_page.set_sensitive(v.get("ssh_ativo", False) and p["battery"])
 
     def on_select(self, _list, row):
         if row is None:
@@ -1678,6 +1703,8 @@ class Window(Adw.ApplicationWindow):
         t = self.term_for(key)
         t.reset(True, True)
         t.feed(f"$ {' '.join(argv)}\r\n\r\n".encode())
+        if kind == "vm":
+            argv = [sys.executable, "-I", os.path.join(ROOT, "lib", "console_vm.py"), *argv]
         self.jobs[key] = kind
         env = None
         if kind != "vm":
@@ -1859,6 +1886,7 @@ class Window(Adw.ApplicationWindow):
             "portmaster": ("PortMaster instalado; aparece em Ports", "a instalação do PortMaster falhou; veja a aba Console"),
             "mover": ("VM movida", "a mudança falhou; a VM continua onde estava (veja a aba Console)"),
             "sd2": ("2º SD criado e formatado", "a criação do 2º SD falhou; veja a aba Console"),
+            "rede": ("rede alterada", "falha ao alterar a rede, veja a aba Console"),
             "reboot": ("VM reiniciada", "o reinício falhou; veja a aba Console"),
             "delete": ("VM apagada", "não consegui apagar a VM; veja a aba Console"),
         }
@@ -1897,12 +1925,12 @@ class Window(Adw.ApplicationWindow):
             self.shell_stack.set_visible_child_name(v["id"])
             return
         self.shell_stack.set_visible_child_name("status")
-        ssh = v is not None and self.prof(v["profile"])["ssh"]
+        ssh = v is not None and v.get("ssh_ativo", False)
         if v is None or not v["running"]:
             self.shell_status.set_description("Ligue a VM para abrir um shell de root nela (por SSH).")
             self.btn_shell.set_visible(False)
         elif not ssh:
-            self.shell_status.set_description("Este perfil não tem SSH.")
+            self.shell_status.set_description("Esta VM está sem encaminhamento SSH ativo.")
             self.btn_shell.set_visible(False)
         else:
             end = self.shell_end.get(v["id"])
@@ -1964,7 +1992,7 @@ class Window(Adw.ApplicationWindow):
             # entrar na aba Shell com a VM ligada já abre o shell (uma vez; depois, pelo botão)
             if v["id"] in self.shell_live:
                 self.shells[v["id"]].grab_focus()
-            elif v["running"] and v["id"] not in self.shell_end and self.prof(v["profile"])["ssh"]:
+            elif v["running"] and v["id"] not in self.shell_end and v.get("ssh_ativo", False):
                 self.open_shell()
         elif tab == "console":
             key = self.console_key(v)
@@ -2262,15 +2290,19 @@ class Window(Adw.ApplicationWindow):
         if not vms:
             return False
         names = ", ".join(vms)
-        dlg = Adw.AlertDialog(heading=f"Desligar {'a VM' if len(vms) == 1 else f'as {len(vms)} VMs'} antes de sair?",
-                              body=f"{names} {'roda' if len(vms) == 1 else 'rodam'} dentro desta janela. "
-                                   "Fechar sem desligar seria como tirar a bateria.")
+        dlg = Adw.AlertDialog(heading="Sair do portbench?",
+                              body=f"Em execução: {names}. Se mantiver as VMs ligadas, poderá voltar à tela "
+                                   "e ao SSH ao reabrir o portbench. O console serial atual ficará indisponível.")
         dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("keep", "Manter ligadas e sair")
         dlg.add_response("stop", "Desligar e sair")
         dlg.set_response_appearance("stop", Adw.ResponseAppearance.SUGGESTED)
 
         def chosen(d, res):
-            if d.choose_finish(res) == "stop":
+            resposta = d.choose_finish(res)
+            if resposta == "keep":
+                self.destroy()
+            elif resposta == "stop":
                 self.closing = True
                 for name in vms:
                     self.stop(name)

@@ -22,6 +22,10 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rede_vm
 
 
 def running_qmp_sockets():
@@ -176,6 +180,11 @@ def main():
                   "bus": bus if on and os.path.exists(bus) else "",
                   "overlay_ok": overlay_ok(f[14] if len(f) > 14 else os.path.join(lib, "comum"),
                                            extras.get(profile, ""))}
+            if on:
+                try:
+                    vm["ssh_ativo"] = rede_vm.ssh_ativo(Path(lib) / name, vm["ssh_port"], qemu)
+                except (OSError, rede_vm.redes.ErroRede):
+                    vm["ssh_ativo"] = False
             vm["overlays"] = overlay_state(pairs(f[11]), pairs(f[12])) if len(f) > 12 else []
             vm["overlay_pending"] = [o["name"] for o in vm["overlays"] if o["current"] is False] if vm["disk"] else []
             # kernel trocado com a VM ligada: ela segue com o antigo até o próximo boot
@@ -194,6 +203,14 @@ def main():
     # o kernel que o repositório pede existe em alguma pasta? (senão: recompilar; o run copia de lá)
     out["kernel_current_anywhere"] = any(lib["kernel_current"] for lib in out["libs"])
     out["legacy"] = any(lib["legacy"] for lib in out["libs"])
+    if "--redes" in sys.argv[2:]:
+        import rede_cli
+        try:
+            out.update(rede_cli.executar(["listar"], inventario_atual=out))
+            out.update(rede_cli.executar(["cenarios"]))
+        except (OSError, ValueError, rede_cli.redes.ErroRede) as exc:
+            # Um cadastro ilegível não deve esconder as VMs.
+            out["erro_redes"] = str(exc)
     json.dump(out, sys.stdout, ensure_ascii=False)
     print()
 

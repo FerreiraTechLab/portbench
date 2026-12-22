@@ -45,7 +45,9 @@ que faltar para aquele CFW e pede autorização no diálogo do sistema para prep
 | `knulli` | KNULLI Scarab 20260511, H700 | `knulli` |
 
 A tela da VM aparece dentro da janela; a aba **Shell** abre um shell de root nela (SSH) e a aba **Console**
-mostra o console serial (boot do CFW).
+mostra o console serial (boot do CFW). Ao fechar a janela, **Manter ligadas e sair** preserva as VMs iniciadas
+pela interface. Ao reabrir, a tela e o SSH voltam a ficar disponíveis. A aba Console não recupera a sessão
+serial anterior.
 
 A ideia é a do AVD do Android Studio: **um kernel genérico + perfis declarativos por CFW**, em vez de
 tentar emular o hardware de cada aparelho.
@@ -132,6 +134,28 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 * Do formato antigo (`<dados>/build`): `./portbench migrar`.
 * Espaço: o dArkOS sozinho passa de 16 GB (imagem de 7,8 GB, rootfs até ~11 GB). Com 16 GB, um CFW por vez.
 
+## Redes virtuais
+
+O cenário `domestica` usa a saída do host e `lan-offline` inicia sem internet. Consulte
+`./portbench setup --estado` para conferir os recursos do QEMU. Se a LAN falhar, desligue os
+consoles e volte ao NAT individual nos detalhes da VM. Consulte a [matriz do MVP](docs/matriz-redes.md)
+para ver os perfis testados e os limites do ensaio IPv4.
+
+Na interface, abra **Redes → Nova rede**. Escolha a rede ao criar uma VM ou nos detalhes da VM desligada.
+Abra a rede para ver os consoles conectados e simular uma queda de internet.
+
+Para testar multiplayer entre VMs, crie uma LAN e associe os consoles desligados. Sem vínculo, cada VM conserva o NAT individual.
+
+```bash
+./portbench rede criar casa --cenario domestica
+./portbench rede conectar casa muos
+./portbench rede conectar casa darkos
+./portbench rede estado casa
+```
+
+Com as VMs ligadas, `./portbench rede internet casa off` corta a saída da LAN e mantém o SSH.
+Use `on` para restaurar. Veja [redes na interface, CLI e agente](docs/redes.md) para o ciclo completo, comandos JSON e retorno ao NAT individual.
+
 ## Uso
 
 ```bash
@@ -163,7 +187,7 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 * **Cada VM tem a sua porta SSH** no PC (`SSH_HOST_PORT` no `vm.conf`; `./portbench vms` mostra), só em
   `127.0.0.1`: a padrão do perfil (muOS 2222, dArkOS 2223, ROCKNIX 2224, AmberELEC 2225, KNULLI 2226, Arch R 2227) se estiver livre, senão uma de 2230
   a 2299. VMs criadas antes disso ganham a delas na próxima vez que forem usadas desligadas.
-* Desligar: `./portbench stop muos` desliga pelo próprio muOS (como no menu); só força se ele não responder.
+* Desligar: `./portbench stop muos` pede o desligamento pelo próprio muOS. Se o sistema não responder, o comando avisa e preserva a VM ligada. O encerramento forçado exige `--forcar`.
 * Reiniciar: `./portbench reiniciar muos` ou **⋮ → Reiniciar a VM**. O CFW recebe o pedido por SSH, e o portbench
   espera o novo boot. A VM usa a mesma janela e os mesmos ajustes de execução.
 * Apagar: `./portbench apagar muos` ou **⋮ → Apagar a VM…**, com a VM desligada. A confirmação vale para a pasta

@@ -3,6 +3,7 @@ from concurrent.futures import ProcessPoolExecutor
 import importlib.util
 import json
 import multiprocessing
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ class Cadastro(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
+        self.enterContext(patch.dict(os.environ, XDG_RUNTIME_DIR=tmp.name))
         self.c = R.Cadastro(self.base / "config")
         self.inv = {"libs": [], "vms": []}
         self.pc = self.vm("pc", 2222)

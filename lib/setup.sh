@@ -37,11 +37,13 @@ setup_host() {
     # shellcheck source=lib/instalar.sh
     . "$ROOT/lib/instalar.sh"
     python3 -I -c 'import json, sys
-system, supported, library, app, count, *items = sys.argv[1:]
+sys.path.insert(0, sys.argv[1])
+from diagnostico_rede import diagnostico
+system, supported, library, app, count, *items = sys.argv[2:]
 n = int(count)
 print(json.dumps(dict(sistema=system, disponivel=supported == "1", biblioteca=library, aplicativo=app,
-                      pacotes=items[:n], componentes=items[n:]), ensure_ascii=False))' \
-      "$system" "$support" "$LIB" "$(app_estado)" "${#missing[@]}" "${missing[@]}" "${components[@]}"
+                      redes=diagnostico(), pacotes=items[:n], componentes=items[n:]), ensure_ascii=False))' \
+      "$ROOT/lib" "$system" "$support" "$LIB" "$(app_estado)" "${#missing[@]}" "${missing[@]}" "${components[@]}"
     return
   fi
 
@@ -57,6 +59,7 @@ print(json.dumps(dict(sistema=system, disponivel=supported == "1", biblioteca=li
     fi
   fi
   echo "OK: dependências instaladas"
+  python3 -I "$ROOT/lib/diagnostico_rede.py"
   if [ "$mode" = --build ]; then
     sudo systemctl restart systemd-binfmt || true
     [ -f "$COMUM/Image-virt" ] || echo "falta o kernel em $COMUM: rode portbench kernel"

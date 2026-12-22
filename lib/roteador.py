@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import socket
 import struct
 import subprocess
@@ -45,6 +46,8 @@ class Gerente:
         self.controle = self.pasta / "ctl"
 
     def _pedido(self, acao, vm=None, valor=None):
+        if not self.controle.is_socket():
+            return None
         with socket.socket(socket.AF_UNIX) as canal:
             canal.settimeout(5)
             try:
@@ -69,11 +72,11 @@ class Gerente:
 
     def _comando(self, acao, vm, valor):
         with (self.pasta / "trava").open("a") as trava:
-            fcntl.flock(trava, fcntl.LOCK_EX)
+            redes.aguardar_trava(trava)
             if acao == "iniciar":
                 redes.validar({"versao": 1, "redes": [self.rede]})
                 redes.exigir(any(v["id"] == vm for v in self.rede["vinculos"]), "VM sem vínculo")
-                valor = self.rede
+                valor = {"rede": self.rede, "ssh": valor is not False}
             resposta = self._pedido(acao, vm, valor)
             if resposta is not None and acao != "encerrar":
                 return resposta
@@ -91,9 +94,11 @@ class Gerente:
             if acao in ("estado", "encerrar"):
                 return dict(ok=True, **redes.Execucao(self.rede["cenario"]).resumo(), clientes=[])
             redes.exigir(acao == "iniciar", "roteador desligado", "rede_inativa")
+            for programa in ("qemu-system-aarch64", "ip"):
+                redes.exigir(shutil.which(programa), f"programa ausente: {programa}", "dependencia_ausente")
             # Não herdar o terminal, a trava ou os descritores de uma VM.
             with tempfile.TemporaryFile() as config, (self.pasta / "log").open("w") as log:
-                config.write(linha(dict(rede=self.rede, vm=vm)))
+                config.write(linha(dict(rede=self.rede, vm=vm, ssh=valor["ssh"])))
                 config.seek(0)
                 proc = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()), str(self.pasta)],
                                         stdin=config, stdout=log, stderr=log, start_new_session=True)
@@ -144,6 +149,51 @@ class Roteador:
         self.fim = asyncio.Event()
         self.servidores = []
         self.qemu = self.wan = None
+        self.ssh = set()
+
+    def encaminhar(self, chave, habilitar):
+        porta = self.vms[chave]["ssh_porta"]
+        if not porta or habilitar == (chave in self.ssh):
+            return
+        regra = f"tcp:127.0.0.1:{porta}"
+        if habilitar:
+            comando = f"hostfwd_add nat {regra}-{self.vms[chave]['ipv4']}:22"
+        else:
+            comando = f"hostfwd_remove nat {regra}"
+        # O monitor é privado do VR. Não bloquear indefinidamente o comutador.
+        try:
+            with socket.socket(socket.AF_UNIX) as canal:
+                canal.settimeout(2)
+                canal.connect(str(self.pasta / "qmp"))
+                with canal.makefile("rb") as f:
+                    json.loads(f.readline())
+                    for pedido in ({"execute": "qmp_capabilities"},
+                                   {"execute": "human-monitor-command",
+                                    "arguments": {"command-line": comando}}):
+                        canal.sendall(linha(pedido))
+                        while True:
+                            resposta = json.loads(f.readline())
+                            if "event" not in resposta:
+                                break
+                        if "error" in resposta:
+                            raise ValueError(resposta["error"]["desc"])
+            msg = resposta["return"].strip()
+            if msg and not (not habilitar and "removed" in msg):
+                raise ValueError(msg)
+        except (OSError, ValueError) as erro:
+            raise redes.ErroRede("erro_ssh", f"porta SSH {porta}: {erro}") from erro
+        (self.ssh.add if habilitar else self.ssh.discard)(chave)
+
+    def liberar(self, chave):
+        self.pendentes.pop(chave, None)
+        reservado = ip.endereco(self.vms[chave]["ipv4"])
+        self.filtro.ssh = {fluxo for fluxo in self.filtro.ssh if fluxo[0] != reservado}
+        try:
+            self.encaminhar(chave, False)
+        except redes.ErroRede as erro:
+            print(erro, file=sys.stderr, flush=True)
+            self.fim.set()
+
 
     def socket_vm(self, chave):
         return self.pasta / ("v" + self.vms[chave]["mac"].replace(":", ""))
@@ -163,11 +213,13 @@ class Roteador:
         if acao in ("iniciar", "pausa", "cancelar"):
             redes.exigir(vm in self.vms, "VM sem vínculo")
         if acao == "iniciar":
-            redes.exigir(valor == self.rede, "cadastro mudou com o VR ativo", "conflito")
+            redes.exigir(valor["rede"] == self.rede, "cadastro mudou com o VR ativo", "conflito")
             if vm not in self.clientes:
+                self.encaminhar(vm, valor["ssh"])
                 self.pendentes[vm] = time.monotonic() + 60
         elif acao == "cancelar":
-            self.pendentes.pop(vm, None)
+            if vm not in self.clientes:
+                self.liberar(vm)
         elif acao == "internet":
             self.estado.internet(valor)
         elif acao == "pausa":
@@ -181,7 +233,8 @@ class Roteador:
         return dict(ok=True, **self.estado.resumo(), pid=os.getpid(), qemu=self.qemu.pid,
                     rotas_disponiveis=self.filtro.locais is not None,
                     socket=str(self.socket_vm(vm)) if acao == "iniciar" else None,
-                    clientes=[dict(id=k, mac=self.vms[k]["mac"], suspensa=k in self.pausas,
+                    clientes=[dict(id=k, ssh_porta=self.vms[k]["ssh_porta"] if k in self.ssh else None,
+                                    mac=self.vms[k]["mac"], suspensa=k in self.pausas,
                                     ipv4=self.vms[k]["ipv4"] if k in self.concessoes else None)
                               for k in self.clientes])
 
@@ -236,6 +289,7 @@ class Roteador:
             pass
         finally:
             self.clientes.pop(chave)
+            self.liberar(chave)
             self.concessoes.discard(chave)
             self.pausas.discard(chave)
             escritor.close()
@@ -259,12 +313,10 @@ class Roteador:
     async def abrir_qemu(self):
         caminho = self.pasta / "wan"
         net = f"user,id=nat,ipv6=off,net={self.rede['subrede']}"
-        for v in self.vms.values():
-            if v["ssh_porta"]:
-                net += f",hostfwd=tcp:127.0.0.1:{v['ssh_porta']}-{v['ipv4']}:22"
         pid = os.getpid()
         self.qemu = await asyncio.create_subprocess_exec(
             "qemu-system-aarch64", "-M", "none", "-nodefaults", "-display", "none",
+            "-qmp", "unix:qmp,server=on,wait=off",
             "-netdev", net, "-netdev", "hubport,id=h0,hubid=0,netdev=nat",
             "-netdev", "stream,id=lan,server=on,addr.type=unix,addr.path=wan",
             "-netdev", "hubport,id=h1,hubid=0,netdev=lan", cwd=self.pasta,
@@ -279,17 +331,17 @@ class Roteador:
                 await asyncio.sleep(.04)
         raise RuntimeError("QEMU não abriu o canal de rede")
 
-    async def servir(self, vm):
+    async def servir(self, vm, ssh):
         self.estado.transitar("iniciando")
         loop = asyncio.get_running_loop()
         for sinal in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sinal, self.fim.set)
-        arquivos = [self.pasta / "wan"]
+        arquivos = [self.pasta / "wan", self.pasta / "qmp"]
         tarefas = []
         try:
             leitor = await self.abrir_qemu()
             self.estado.transitar("ativa")
-            self.pedido("iniciar", vm, self.rede)
+            self.pedido("iniciar", vm, {"rede": self.rede, "ssh": ssh})
             for chave in self.vms:
                 caminho = self.socket_vm(chave)
                 arquivos.append(caminho)
@@ -304,7 +356,9 @@ class Roteador:
                         tarefa.result()
                         raise RuntimeError("serviço do roteador encerrou inesperadamente")
                 agora = time.monotonic()
-                self.pendentes = {k: t for k, t in self.pendentes.items() if t > agora}
+                for k, t in list(self.pendentes.items()):
+                    if t <= agora:
+                        self.liberar(k)
                 if not self.clientes and not self.pendentes:
                     break
                 await asyncio.sleep(.1)
@@ -341,7 +395,7 @@ if __name__ == "__main__":
         fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
         # Apenas o detentor da trava pode limpar sockets de uma execução interrompida.
         for caminho in pasta.iterdir():
-            if caminho.is_socket() and (caminho.name in ("ctl", "wan") or
+            if caminho.is_socket() and (caminho.name in ("ctl", "wan", "qmp") or
                                         (caminho.name.startswith("v") and len(caminho.name) == 13)):
                 caminho.unlink()
-        asyncio.run(Roteador(pasta, entrada["rede"]).servir(entrada["vm"]))
+        asyncio.run(Roteador(pasta, entrada["rede"]).servir(entrada["vm"], entrada["ssh"]))

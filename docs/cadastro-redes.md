@@ -1,6 +1,6 @@
 # Cadastro de redes virtuais
 
-O E02 entrega a biblioteca interna [lib/redes.py](../lib/redes.py). O fluxo de boot ainda usa o NAT individual ou o ensaio explícito do E01. A integração com o roteador, os comandos públicos e a GUI pertencem aos próximos épicos.
+O E02 entrega a biblioteca interna [lib/redes.py](../lib/redes.py). O [boot integrado](roteador-virtual.md#boot-e-administração-e04) consulta o cadastro. A [CLI e o agente](redes.md) compartilham os contratos do E05. A tela Redes do E06 usa esses contratos em `portbench json --redes`.
 
 ## Arquivos e identidade
 
@@ -11,7 +11,7 @@ O inventário vem de `portbench json`. A seleção aceita nome, nome@pc, nome@ca
 - Uma biblioteca ausente deixa o vínculo indisponível. A reserva permanece até a reconexão ou exclusão confirmada.
 - Uma VM nova com o mesmo caminho não herda a identidade anterior. Duas cópias visíveis com o mesmo UUID geram erro para evitar uso da reserva errada.
 - Ao desconectar, a identidade permanece na pasta. O vínculo, o IP e a MAC reservados são liberados. Uma troca direta entre redes preserva a MAC e aloca outro IP.
-- Em E04, o fluxo de apagar deve guardar a identidade antes da exclusão e chamar confirmar_exclusao somente após o sucesso. Até lá, a biblioteca não altera o comportamento de apagar ou mover.
+- O fluxo de apagar guarda a identidade antes da exclusão e chama confirmar_exclusao somente após o sucesso. Se uma pasta cadastrada perder o marcador, o boot avisa da divergência para evitar uma saída acidental pelo NAT.
 
 ## Exemplo da versão 1
 
@@ -40,7 +40,7 @@ O inventário vem de `portbench json`. A seleção aceita nome, nome@pc, nome@ca
 }
 ```
 
-A versão inicial usa sub-redes privadas IPv4 /24. A escolha automática começa em 192.168.50.0/24 e avança até 192.168.255.0/24. Também é possível informar uma /24 privada explicitamente. O gateway usa o endereço .2, o DNS usa .3 e as reservas ficam entre .15 e .30, conforme o arranjo escolhido para SLIRP. O backend ainda precisa aplicar e verificar as reservas.
+A versão inicial usa sub-redes privadas IPv4 /24. A escolha automática começa em 192.168.50.0/24 e avança até 192.168.255.0/24. Também é possível informar uma /24 privada explicitamente. O gateway usa o endereço .2, o DNS usa .3 e as reservas ficam entre .15 e .30, conforme o arranjo escolhido para SLIRP. O serviço DHCP aplica as reservas por vínculo.
 
 Os nomes têm de 1 a 32 letras minúsculas ASCII, números ou hífens e começam por letra ou número. A porta SSH pode ser nula. O cadastro recusa sobreposição entre redes cadastradas, portas ou MACs repetidas, IP duplicado na mesma rede e mais de um vínculo por VM. Homônimas que dividem uma porta SSH não podem ser vinculadas simultaneamente. Verificar portas ocupadas por outros processos e colisões com rotas do host na inicialização do backend, quando o estado efetivo é conhecido.
 
@@ -62,7 +62,7 @@ O cenário domestica começa com saída permitida e lan-offline com saída bloqu
 
 A trava exclusiva em redes.lock cobre leitura, validação e gravação. A substituição de redes.json é atômica, com temporário na mesma pasta. Configuração ilegível, versão desconhecida ou erro de validação impedem a escrita. Cada arquivo é substituído separadamente. Uma interrupção entre a criação de rede.id e a gravação do cadastro pode deixar uma identidade sem vínculo, que continua em NAT individual.
 
-Para o E04, coordenar a trava da VM com a do cadastro entre a verificação do inventário e o boot. Para o E03, impedir remoção durante a execução mesmo se não houver vínculos ativos.
+A troca de vínculo usa a mesma trava de pasta de VM que o boot. A tentativa de alteração falha se o portbench já está usando a pasta. O backend encerra ao perder o último cliente e a última reserva de boot.
 
 ## Validação
 

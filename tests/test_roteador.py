@@ -166,6 +166,25 @@ class Integracao(unittest.TestCase):
         with self.assertRaisesRegex(vr.redes.ErroRede, "ligados"):
             g.comando("encerrar")
 
+    def test_ssh_por_cliente(self):
+        g = self.gerente(57)
+        v = g.rede["vinculos"][0]
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            endereco = s.getsockname()
+            v["ssh_porta"] = endereco[1]
+            self.ligar(g, 1)
+            g.comando("iniciar", v["id"], False)
+            g.comando("cancelar", v["id"])
+        a = self.ligar(g, 0)
+        with socket.create_connection(endereco, timeout=2):
+            self.assertIn(endereco[1], [c["ssh_porta"] for c in g.comando("estado")["clientes"]])
+        a.close()
+        time.sleep(.3)
+        self.assertEqual(len(g.comando("estado")["clientes"]), 1)
+        with self.assertRaises(ConnectionRefusedError):
+            socket.create_connection(endereco, timeout=1)
+
     def test_falha_parcial(self):
         g = self.gerente(55)
         with socket.socket() as ocupada:

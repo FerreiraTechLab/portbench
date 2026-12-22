@@ -2,7 +2,7 @@
 
 O [gerente](../lib/roteador.py) recebe uma rede validada pelo [cadastro](cadastro-redes.md). O QEMU auxiliar roda com `-M none`, sem discos. SLIRP fornece NAT IPv4, DNS e os encaminhamentos SSH em 127.0.0.1. O [comutador e o serviço DHCP](../lib/rede_ipv4.py) usam Python e sockets Unix. Não precisam de TAP, sudo ou alterações no roteador da casa.
 
-O boot normal ainda segue o caminho legado. A chamada automática a partir de `portbench run` entra no E04. A CLI pública e o agente de redes entram no E05.
+O boot normal consulta o cadastro. VMs sem vínculo mantêm o NAT individual. Consulte [os comandos da CLI e do agente](redes.md).
 
 ## Ciclo de vida
 
@@ -27,7 +27,7 @@ O diretório privado é `$XDG_RUNTIME_DIR/pbvr-<uid>/<id>`, com alternativa em /
 - Cada vínculo tem um canal. O comutador confere MAC e IP de origem. Broadcast e multicast circulam apenas entre pares da mesma rede. Cada destino possui um limite de fila para impedir que um leitor lento paralise a LAN.
 - A saída admite TCP e UDP para IPv4 global, com exceção dos endereços locais e prefixos diretamente conectados do host. O gateway aceita as respostas dos fluxos administrativos iniciados pelo host. O DNS virtual é liberado apenas com internet habilitada. O corte aplica o filtro nos dois sentidos, inclusive a sessões existentes. Uma conexão TCP pode retomar por retransmissão.
 - A tabela IPv4 é consultada com `ip -j -4 route show table all` a cada dois segundos. Sem leitura válida, a saída fica bloqueada. IPv6 externo, fragmentação, opções IPv4 e ICMP externo ficam fora desta etapa.
-- Trata-se de isolamento para testes com convidados de confiança. Há uma janela de atualização das rotas. A política não cobre todos os casos de VPN com prefixos públicos remotos nem substitui um firewall de segurança. As portas de SSH de todos os vínculos são reservadas enquanto a rede está ativa. Mudanças no cadastro ativo exigem reiniciar a rede.
+- Trata-se de isolamento para testes com convidados de confiança. Há uma janela de atualização das rotas. A política não cobre todos os casos de VPN com prefixos públicos remotos nem substitui um firewall de segurança. O VR só reserva a porta de uma VM quando ela solicita SSH no boot. Mudanças no cadastro ativo exigem reiniciar a rede.
 
 ## Como validar
 
@@ -41,3 +41,21 @@ A primeira chamada testa DHCP e troca simulada de rotas sem QEMU. A segunda incl
 Para repetir o ensaio com os dois firmwares, usar o [roteiro do E01](rede-qemu.md#como-repetir) com `python3 tests/ensaio_rede.py --vr darkos rocknix-2`. Iniciar ambos os clientes dentro dos 60 segundos de reserva. Nesse modo a ponte de teste traduz os arquivos online, pausa1 e pausa2 em comandos do gerente. A medição por arquivo medir pertence somente ao protótipo anterior.
 
 No Fedora, dArkOS e ROCKNIX obtiveram .15 e .16 via DHCP e responderam por SSH. A sonda confirmou resolução DNS, HTTPS, pausa individual, descoberta UDP durante o corte geral e retomada do mesmo socket TLS. Com o VR offline, HTTPS pelo cabo e pelo Wi-Fi do host retornou 200 nas duas interfaces. A substituição das rotas foi simulada no teste da política. A troca física da rota padrão durante uma sessão ainda não foi exercitada.
+
+## Boot e administração (E04)
+
+O comando run consulta [rede_vm.py](../lib/rede_vm.py) com a trava da VM adquirida. Com vínculo, o gerente reserva o socket e o QEMU inicia com a MAC cadastrada. Um cadastro inválido, marcador divergente, porta conflitante ou VR indisponível interrompe a inicialização. A saída do processo libera a reserva pendente. A desconexão de cada cliente remove seu encaminhamento e a última encerra o VR.
+
+O QEMU auxiliar tem um monitor QMP privado. O gerente solicita hostfwd_add e hostfwd_remove apenas para o cliente em questão, sempre em 127.0.0.1. A opção `--no-ssh` permite iniciar sem reservar a porta. O campo `ssh_ativo` em `portbench json` indica encaminhamento configurado para uma VM ligada. O sshd do CFW ainda pode estar iniciando. O agente informa porta nula quando uma VM ligada está sem encaminhamento.
+
+O reinício consulta o encaminhamento atual e confere se o identificador de boot mudou. Sem SSH, o desligamento tenta o botão virtual. Se o firmware não desligar, a CLI retorna erro e o encerramento forçado continua sendo uma decisão explícita do usuário.
+
+A interface oferece manter as VMs ligadas ao sair. [console_vm.py](../lib/console_vm.py) conserva a sessão do processo e continua consumindo a saída serial quando o VTE fecha. Ao reabrir a interface, o D-Bus permite recuperar a tela e o SSH permite abrir outra sessão. O console serial anterior não é reconectado.
+
+### Validação
+
+- `python3 tests/test_rede_vm.py` cobre NAT, falha sem fallback, marcador ausente, trava da VM, estado de SSH e fechamento do terminal. O teste do agente usa uma VM fictícia e verifica que o QEMU não foi chamado com o cadastro inválido.
+- O teste de integração em `tests/test_roteador.py` verifica duas portas de cliente, reserva sem SSH, liberação individual e preservação do segundo cliente. A janela GTK foi testada em Xvfb, com outro application_id e um processo de teste no VTE.
+- `python3 tests/ensaio_boot.py darkos rocknix-2` prepara cópias dos dois discos qcow2 na mesma biblioteca temporária. Requer as duas VMs desligadas, imagem de base disponível, portas livres e espaço para as cópias. O teste usa os nomes boot1 e boot2 e imprime PORTBENCH_DATA e XDG_CONFIG_HOME. Exportar ambas em outro terminal antes de operar as cópias com o agente. Manter o preparador aberto e não usar os discos originais durante o teste. Após desligar as duas e conferir o estado, executar `touch "${PORTBENCH_DATA:?}/encerrar"` no ambiente temporário e fechar esse terminal.
+- Na LAN offline, o dArkOS recebeu 192.168.50.15 e o ROCKNIX recebeu 192.168.50.16. O HTTPS externo expirou e a LAN respondeu ao ping. A cópia do dArkOS não tinha jogos instalados. Um script temporário em /roms/ports gravou um log e aguardou enquanto o agente exercitou abrir, rodando, log e fechar. O ensaio validou o ciclo do port sem testar renderização de jogo.
+- Após o desligamento do ROCKNIX, o dArkOS preservou SSH e endereço. O reinício autorizado de boot1 retornou com novo identificador de boot e o mesmo IP. Ao desligar, retirar o vínculo e ligar novamente, a cópia recebeu 10.0.2.15 via 10.0.2.2. As cópias foram desligadas e o diretório de teste foi liberado.

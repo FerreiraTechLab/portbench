@@ -41,10 +41,18 @@
 #                                             a b x y start select hotkey up l1 r2..., hotkey+start (juntos),
 #                                             a@1000 (segura 1 s), espera:2, pc:f1 (tecla crua do PC)
 #   portbench tela <vm> [arquivo.png]         captura a tela da VM ligada pela interface (tela por D-Bus) num PNG
+#   portbench rede cenarios|listar            cenários e redes virtuais (aceita --json)
+#   portbench rede criar <rede> [--cenario domestica|lan-offline] [--subrede IPv4/24]
+#   portbench rede estado <rede>              clientes, reservas, SSH e política de saída
+#   portbench rede conectar <rede> <vm>       vincula uma VM desligada
+#   portbench rede desconectar <rede> <vm>    volta ao NAT individual
+#   portbench rede internet <rede> on|off     permite ou corta a saída da rede ativa
+#   portbench rede remover <rede>             somente se a rede estiver vazia e parada
+#   portbench agente rede ...                 mesmas operações em JSON, exceto remover
 #   portbench agente <subcomando> ...         para agentes (Claude Code, Codex, Copilot...): respostas em JSON, nada
 #                                             destrutivo. estado, ligar, desligar, tela, espera-tela, tecla, botoes,
 #                                             ssh, log. Veja AGENTS.md e: portbench agente ajuda
-#   portbench stop <vm> [--forcar]            desliga pelo próprio CFW (ou força, se não responder);
+#   portbench stop <vm> [--forcar]            desliga pelo próprio CFW, sem forçar;
 #                                             --forcar: encerra o QEMU na hora (VM travada)
 #   portbench reiniciar <vm>                  reinicia pelo CFW via SSH e espera o próximo boot
 #   portbench apagar <vm> [--sim]             apaga a pasta de uma VM desligada (discos, snapshots e cópia da imagem);
@@ -415,6 +423,10 @@ vm_off() {
 # a outra VM com o mesmo nome está ligada (ocupa o socket)
 twin_on() { [ -n "$(qemu_pids)" ] && vm_off; }
 
+ssh_ativo() {
+  python3 -I "$ROOT/lib/rede_vm.py" ssh "$VDIR" "${SSH_HOST_PORT:-}" "$QMP_SOCK"
+}
+
 # Manda o HALT_CMD do perfil pela rede, sem checar a chave da VM: só aqui, porque mandar um poweroff não
 # expõe segredo nenhum (na autenticação por chave, a privada não sai do PC) e a chave da VM pode ter sido
 # regenerada depois de um desligamento forçado. O comando roda solto na VM; sucesso = foi entregue.
@@ -625,7 +637,7 @@ case "$cmd" in
               "$(cat "$c/Image-virt.id" 2>/dev/null)" "$c" )
         done
       done
-    } | python3 -I "$ROOT/lib/status.py" "$RUNDIR"
+    } | python3 -I "$ROOT/lib/status.py" "$RUNDIR" "$@"
     ;;
 
   data)
@@ -831,7 +843,7 @@ case "$cmd" in
     [ -f "$KERNEL" ] || die "kernel não encontrado em $COMUM nem em outra pasta das VMs; rode: portbench kernel"
     kernel_current "$COMUM" || echo "portbench: AVISO: o kernel é de antes de mudanças no kernel/ do repositório" \
       "(opções ou patches); algum perfil pode não subir. Recompile com: portbench kernel" >&2
-    MODE=gl; AUDIO=pipewire; NET="user,id=n0"
+    MODE=gl; AUDIO=pipewire; NET="user,id=n0"; USAR_SSH=1
     [ -n "${SSH_HOST_PORT:-}" ] && NET="$NET,hostfwd=tcp:127.0.0.1:$SSH_HOST_PORT-:22"
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -840,7 +852,7 @@ case "$cmd" in
         --display) case "${2:?--display gtk|dbus}" in gtk) MODE=gl ;; dbus) MODE=dbus ;; *) die "--display gtk|dbus" ;; esac; shift ;;
         --no-audio) AUDIO=none ;;
         --audio) AUDIO=${2:?--audio pipewire|pa|alsa|none}; shift ;;
-        --no-ssh) NET="user,id=n0" ;;
+        --no-ssh) NET="user,id=n0"; USAR_SSH=0 ;;
         --cpus) CPUS=${2:?--cpus N}; shift ;;
         --ram) RAM=${2:?--ram MB}; shift ;;
         --res) RES=${2:?--res LxA, ex.: 1280x720}; shift ;;
@@ -954,6 +966,12 @@ case "$cmd" in
     echo "portbench: $CPUS vCPU ($CPU), ${RAM} MB, limite de CPU: ${CPU_LIMIT:-0}% (0 = sem limite)"
     case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $VMREF)" ;; esac
     PLACA=virtio-net-pci,netdev=n0
+    REDE_VM=""
+    liberar_rede() {
+      if [ -n "$REDE_VM" ]; then
+        python3 -I "$ROOT/lib/rede_vm.py" cancelar "$VDIR" || true
+      fi
+    }
     # E01: apenas o ensaio com biblioteca descartável usa o socket do VR.
     if [ -n "${MAC_ENSAIO:-}" ] || [ "${PORTBENCH_ENSAIO_REDE:-}" = 1 ]; then
       [ "${PORTBENCH_ENSAIO_REDE:-}" = 1 ] || die "esta VM temporária exige o ambiente do ensaio"
@@ -962,6 +980,15 @@ case "$cmd" in
       NET="stream,id=n0,server=off,addr.type=unix,addr.path=$VDIR/lan.sock"
       PLACA+=",mac=$MAC_ENSAIO"
       EXTRA+=(-snapshot)
+    else
+      # O erro do gerente precisa interromper o boot antes de usar o NAT padrão.
+      REDE_VM=$(python3 -I "$ROOT/lib/rede_vm.py" preparar "$VDIR" "${SSH_HOST_PORT:-}" "$USAR_SSH" "${LIBS[@]}")
+      if [ -n "$REDE_VM" ]; then
+        trap liberar_rede EXIT
+        IFS=$'\t' read -r MAC_VM NET <<< "$REDE_VM"
+        [[ "$NET" == stream,* ]] || die "resposta inválida do roteador"
+        PLACA+=",mac=$MAC_VM"
+      fi
     fi
     QEMU=("${LIMIT[@]}" qemu-system-aarch64
       -name "portbench-$VM"
@@ -976,7 +1003,11 @@ case "$cmd" in
       -qmp "unix:$(QMP),server,nowait")
     # com qual kernel esta VM subiu: se ele for trocado com ela ligada, o novo só vale no próximo boot (portbench json)
     cp "$KERNEL.id" "$RUNDIR/$VM.kernel" 2>/dev/null || rm -f "$RUNDIR/$VM.kernel"
-    if [ "$MODE" != dbus ]; then exec "${QEMU[@]}"; fi
+    if [ "$MODE" != dbus ]; then
+      if [ -z "$REDE_VM" ]; then exec "${QEMU[@]}"; fi
+      "${QEMU[@]}"
+      exit $?
+    fi
     # tela no D-Bus: o barramento da VM sobe antes do QEMU e é encerrado depois dele (também se a interface
     # fechar o terminal: o SIGHUP chega aos dois)
     if [ -f "$BUS.pid" ]; then kill "$(cat "$BUS.pid")" 2>/dev/null || true; fi
@@ -984,7 +1015,7 @@ case "$cmd" in
     dbus-daemon --session --nofork --nopidfile --address="unix:path=$BUS" </dev/null >/dev/null 2>&1 &
     DPID=$!
     echo "$DPID" > "$BUS.pid"
-    trap 'kill "$DPID" 2>/dev/null; rm -f "$BUS" "$BUS.pid"' EXIT
+    trap 'kill "$DPID" 2>/dev/null; rm -f "$BUS" "$BUS.pid"; liberar_rede' EXIT
     trap 'exit 129' HUP; trap 'exit 143' TERM
     for _ in $(seq 1 50); do [ -S "$BUS" ] && break; sleep 0.1; done
     [ -S "$BUS" ] || die "não consegui iniciar o barramento D-Bus da tela ($BUS)"
@@ -1014,6 +1045,7 @@ case "$cmd" in
     ! twin_on || die "a VM $VMREF está desligada (a ligada é a outra VM '$VM')"
     [ -n "${SSH_HOST_PORT:-}" ] || die "o perfil $PROFILE não tem SSH (SSH_HOST_PORT)"
     [ -f "$SSH_KEY" ] || die "sem chave em $COMUM/ssh; rode: portbench provision $VMREF"
+    ssh_ativo || die "VM desligada ou sem encaminhamento SSH ativo: $VMREF"
     exec ssh -i "$SSH_KEY" -p "$SSH_HOST_PORT" -o IdentitiesOnly=yes \
       -o UserKnownHostsFile="$KNOWN" -o StrictHostKeyChecking=accept-new \
       -o ConnectTimeout=5 root@127.0.0.1 "$@"
@@ -1075,6 +1107,10 @@ case "$cmd" in
     qmp system_powerdown && echo "botão de energia apertado"
     ;;
 
+  rede)
+    exec python3 -I "$ROOT/lib/rede_cli.py" "$@"
+    ;;
+
   agente)
     # A CLI para agentes: JSON, sem perguntas, sem nada destrutivo (lib/agente.py, AGENTS.md)
     exec python3 -I "$ROOT/lib/agente.py" "$ROOT" "$@"
@@ -1110,6 +1146,12 @@ case "$cmd" in
       die "o QEMU não saiu"
     fi
     sent=0
+    if ! ssh_ativo; then
+      echo "sem SSH ativo, pedindo o desligamento pelo botão de energia"
+      qmp system_powerdown
+      for _ in $(seq 1 60); do vm_off && { echo "desligada"; exit 0; }; sleep 1; done
+      die "a VM não desligou pelo botão, sem forçar"
+    fi
     if [ -n "${HALT_CMD:-}" ] && [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$SSH_KEY" ]; then
       # 1. SSH, algumas vezes: a VM pode estar subindo ou com a rede reiniciando
       for t in 1 2 3; do
@@ -1135,8 +1177,7 @@ case "$cmd" in
       fi
     fi
     vm_off && { echo "desligada"; exit 0; }
-    echo "encerrando o QEMU à força (como tirar a bateria); verifique depois com: portbench fsck $VMREF"
-    qmp quit || true
+    die "o CFW não desligou, sem forçar. Para forçar manualmente: portbench stop $VMREF --forcar"
     ;;
 
   reiniciar|reboot)
@@ -1145,14 +1186,7 @@ case "$cmd" in
     ! vm_off || die "a VM $VMREF está desligada"
     [ -n "${SSH_HOST_PORT:-}" ] && [ -f "$SSH_KEY" ] || die "a VM $VMREF precisa de SSH para reiniciar pelo CFW"
     # Se foi ligada com --no-ssh, a porta do vm.conf pode estar em uso por outro processo.
-    forwarded=0
-    for p in $(qemu_pids); do
-      qemu_disk_is "$p" "$DISK" || continue
-      if tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | grep -Fx -- "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_HOST_PORT-:22" >/dev/null; then
-        forwarded=1; break
-      fi
-    done
-    [ "$forwarded" = 1 ] || die "ligue a VM $VMREF com SSH para poder reiniciá-la pelo CFW"
+    ssh_ativo || die "ligue a VM $VMREF com SSH para poder reiniciá-la pelo CFW"
     ssh_vm=(timeout 8s ssh -i "$SSH_KEY" -p "$SSH_HOST_PORT" -o IdentitiesOnly=yes -o BatchMode=yes
             -o UserKnownHostsFile="$KNOWN" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=4 root@127.0.0.1)
     boot_id='cat /proc/sys/kernel/random/boot_id'
@@ -1221,6 +1255,10 @@ for fs in json.load(sys.stdin)["filesystems"]:
         done
       done
     done
+    REDE_ID=""
+    if [ -f "$VDIR/rede.id" ] && [ ! -L "$VDIR/rede.id" ]; then
+      REDE_ID=$(head -n 1 "$VDIR/rede.id")
+    fi
     pb_stage "Apagando $VDIR"
     (
       # Opera dentro da pasta já resolvida e deixa o vm.conf por último para permitir nova tentativa.
@@ -1231,6 +1269,9 @@ for fs in json.load(sys.stdin)["filesystems"]:
       rm -- vm.conf
     )
     rmdir -- "$VDIR"
+    if [[ "$REDE_ID" =~ ^[0-9a-f]{32}$ ]]; then
+      python3 -I "$ROOT/lib/rede_vm.py" excluida "$REDE_ID" || echo "aviso: vínculo de rede pendente" >&2
+    fi
     echo "portbench: VM $VMREF apagada"
     ;;
 

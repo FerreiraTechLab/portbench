@@ -1,13 +1,15 @@
 """Cadastro de redes do portbench. Não inicia processos nem configura o host."""
 import fcntl
+import hashlib
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
+import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 
 CENARIOS = {"domestica": True, "lan-offline": False}
 TRANSICOES = {
@@ -152,6 +154,21 @@ def resolver(inventario, referencia):
     return candidatos[0]
 
 
+@contextmanager
+def travar_vm(vm):
+    """Mesmo arquivo de lock_vm no Bash, inclusive o NUL de realpath -z."""
+    pasta = os.path.realpath(os.path.join(vm["lib"], vm["name"]))
+    chave = hashlib.sha256(os.fsencode(pasta) + b"\0").hexdigest()
+    base = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "portbench" / f"travas-{os.getuid()}"
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (base / chave).open("a") as trava:
+        try:
+            fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as erro:
+            raise ErroRede("vm_ocupada", "VM em uso, aguarde o fim da operação") from erro
+        yield
+
+
 def marcador(vm):
     return Path(vm["lib"]) / vm["name"] / "rede.id"
 
@@ -191,6 +208,19 @@ def vinculos(dados):
             yield r, v
 
 
+def aguardar_trava(arquivo, limite=10):
+    """Não deixar um agente ou janela aguardando para sempre outro processo."""
+    prazo = time.monotonic() + limite
+    while True:
+        try:
+            fcntl.flock(arquivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError as erro:
+            if time.monotonic() >= prazo:
+                raise ErroRede("tempo_esgotado", "outro processo ainda está alterando a rede") from erro
+            time.sleep(.05)
+
+
 class Cadastro:
     def __init__(self, pasta=None):
         base = os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config"
@@ -214,7 +244,7 @@ class Cadastro:
         try:
             self.pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
             with (self.pasta / "redes.lock").open("a") as trava:
-                fcntl.flock(trava, fcntl.LOCK_EX)
+                aguardar_trava(trava)
                 dados = self.ler()
                 yield dados
                 validar(dados)
@@ -239,28 +269,45 @@ class Cadastro:
             dados["redes"].append(nova)
         return nova
 
-    def remover(self, nome):
+    def remover(self, nome, verificar=None):
         with self.alterar() as dados:
             alvo = rede(dados, nome)
             exigir(not alvo["vinculos"], "rede com VMs vinculadas", "rede_em_uso")
+            if verificar:
+                verificar(alvo)
             dados["redes"].remove(alvo)
 
-    def vincular(self, nome, referencia, inventario):
+    def vincular(self, nome, referencia, inventario, *, desconectar_de=None, verificar=None):
         """nome=None devolve a VM ao NAT individual. Ler inventário sob a trava."""
-        with self.alterar() as dados:
+        # Manter a trava da VM até a substituição atômica do cadastro.
+        with ExitStack() as pilha, self.alterar() as dados:
             atual = inventario()
             vm = resolver(atual, referencia)
             exigir(not vm["running"], "desligue a VM antes de trocar a rede", "vm_ligada")
             exigir(vm["disk"], "VM sem disco disponível", "vm_indisponivel")
+            pilha.enter_context(travar_vm(vm))
             alvo = rede(dados, nome) if nome is not None else None
             encontrados = por_id(atual)
             chave = next((k for k, item in encontrados.items() if item is vm), None)
+            if desconectar_de is not None:
+                rede(dados, desconectar_de)
             anterior = origem = None
             for r, v in vinculos(dados):
                 if v["id"] == chave:
                     anterior, origem = v, r
-                    r["vinculos"].remove(v)
                     break
+            if desconectar_de is not None and origem and origem["nome"] != desconectar_de:
+                raise ErroRede("vinculo_diferente", f"VM vinculada a {origem['nome']}")
+            if origem is alvo and anterior and anterior["biblioteca"] == vm["lib"] and (
+                    str(anterior["ssh_porta"] or "") == str(vm["ssh_port"] or "")):
+                return anterior
+            if verificar:
+                if origem:
+                    verificar(origem)
+                if alvo and alvo is not origem:
+                    verificar(alvo)
+            if origem:
+                origem["vinculos"].remove(anterior)
             if alvo is None:
                 return None
             usados = {v["ipv4"] for v in alvo["vinculos"]}

@@ -7,10 +7,11 @@ Regras, para um agente poder confiar sem ler o código:
   * toda resposta é UM objeto JSON na saída padrão; diagnósticos vão para a saída de erro;
   * "ok": true/false em toda resposta; com false, "erro" diz o motivo; código de saída 0 (ok), 1 (falhou), 2 (uso errado);
   * nunca espera resposta no terminal;
-  * só expõe o que não destrói nada: sem sudo, sem apagar, sem forçar. Criar, atualizar, apagar e forçar continuam
+  * só expõe o que não destrói nada: sem sudo, sem apagar, sem forçar. Criar VMs, atualizar, apagar e forçar continuam
     nos comandos normais do portbench, para um humano rodar (ver AGENTS.md).
 
 Subcomandos:
+  rede ajuda                       redes virtuais: cenarios, listar, criar, conectar, desconectar, estado, internet
   estado [vm]                      VMs: perfil, ligada?, tela por D-Bus?, porta SSH, onde está
   ligar <vm> [--sem-menu]          liga com a tela por D-Bus (a interface também a mostra) e espera o QEMU subir
   desligar <vm>                    desliga pelo próprio CFW (como no menu); nunca força
@@ -104,7 +105,8 @@ def find_vm(name):
 
 def vm_info(v, prof):
     return {"vm": v["id"], "perfil": v["profile"], "cfw": prof.get("name", v["profile"]),
-            "ligada": v["running"], "tela": bool(v["bus"]), "ssh_porta": int(v["ssh_port"]) if v.get("ssh_port") else None,
+            "ligada": v["running"], "tela": bool(v["bus"]),
+            "ssh_porta": int(v["ssh_port"]) if v.get("ssh_port") and v.get("ssh_ativo", True) else None,
             "pasta": os.path.join(v["lib"], v["name"]), "disco": v["disk"],
             "portmaster": prof.get("portmaster", False),
             # overlays já baixados que o disco desta VM ainda não tem (quem aplica é o usuário: portbench provision)
@@ -171,15 +173,42 @@ def main():
         responder({"ok": False, "erro": "diga o subcomando (veja a ajuda na saída de erro)"}, 2)
     cmd, args = args[0], args[1:]
 
+    if cmd in ("estado", "rede"):
+        sys.path.insert(0, os.path.join(ROOT, "lib"))
+        import rede_cli
+
+    if cmd == "rede":
+        dados, codigo = rede_cli.resposta(args, agente=True)
+        responder(dados, codigo)
+
     if cmd == "estado":
         st = state()
+        try:
+            indice = rede_cli.redes_das_vms()
+        except (OSError, rede_cli.redes.ErroRede) as erro:
+            # O estado básico e o desligamento continuam disponíveis com cadastro corrompido.
+            indice = None
+            aviso = str(erro)
+
+        def info(v, prof):
+            dados = vm_info(v, prof)
+            if indice is None:
+                dados["erro_rede"] = aviso
+            else:
+                try:
+                    chave = rede_cli.redes.identidade(v) if indice else None
+                    dados["rede"] = indice.get(chave)
+                except (OSError, rede_cli.redes.ErroRede) as erro:
+                    dados["erro_rede"] = str(erro)
+            return dados
+
         vms = []
         for v in st["vms"]:
             prof = next((p for p in st["profiles"] if p["id"] == v["profile"]), {})
-            vms.append(vm_info(v, prof))
+            vms.append(info(v, prof))
         if args:
             v, prof = find_vm(args[0])     # aceita nome@pc|cartucho|<pasta>; nome repetido sem @ é erro
-            responder({"ok": True, **vm_info(v, prof)})
+            responder({"ok": True, **info(v, prof)})
         responder({"ok": True, "vms": vms, "perfis": [p["id"] for p in st["profiles"]],
                    "kernel_atual": st.get("kernel_current_anywhere", True)})
 
@@ -200,10 +229,13 @@ def main():
         os.makedirs(CACHE, exist_ok=True)
         logp = os.path.join(CACHE, f"agente-{vm.replace('/', '_')}.log")
         with open(logp, "w") as logf:
-            subprocess.Popen([PORTBENCH, *run], stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                             start_new_session=True)
+            proc = subprocess.Popen([PORTBENCH, *run], stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                    start_new_session=True)
         for _ in range(120):            # até 60 s para o QEMU e a tela por D-Bus aparecerem
             time.sleep(0.5)
+            if proc.poll() is not None:
+                with open(logp, errors="replace") as logf:
+                    raise Falha(f"falha ao iniciar {vm}: {last(logf.read())} (veja {logp})")
             v2, _p = find_vm(vm)
             if v2["running"] and v2["bus"]:
                 responder({"ok": True, "log": logp, **vm_info(v2, prof),

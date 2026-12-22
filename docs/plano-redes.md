@@ -60,10 +60,12 @@ E02 pode começar com dados simulados durante E01. E03 depende da decisão técn
 
 **P0.** Depende de E03.
 
-- [ ] T04.1 Integrar a montagem dos argumentos do QEMU ao caminho de inicialização em `portbench`. Preservar o comportamento atual sem vínculo. Se uma rede vinculada falhar, informar o erro e impedir saída acidental pelo NAT individual.
-- [ ] T04.2 Integrar o canal administrativo validado em E01. Substituir a dependência do texto literal de `hostfwd` por uma consulta ao estado da VM. Respeitar `--no-ssh`.
-- [ ] T04.3 Conferir SSH, logs, abertura e fechamento de ports e desligamento pelo CFW com a saída bloqueada. Validar o comportamento do reinício em ambiente de teste autorizado.
-- [ ] T04.4 Tratar falhas de boot, saída do QEMU e fechamento da GUI. Garantir que desligar uma VM preserve a rede das demais. Verificar que a volta ao NAT individual restaura o fluxo antigo.
+[Boot integrado e validação do E04](roteador-virtual.md#boot-e-administração-e04). Duas cópias temporárias usaram o cadastro pelo caminho normal. O fechamento da janela foi exercitado em GTK isolado com um processo de teste.
+
+- [x] T04.1 Integrar a montagem dos argumentos do QEMU ao caminho de inicialização em `portbench`. Preservar o comportamento atual sem vínculo. Se uma rede vinculada falhar, informar o erro e impedir saída acidental pelo NAT individual.
+- [x] T04.2 Integrar o canal administrativo validado em E01. Substituir a dependência do texto literal de `hostfwd` por uma consulta ao estado da VM. Respeitar `--no-ssh`.
+- [x] T04.3 Conferir SSH, logs, abertura e fechamento de ports e desligamento pelo CFW com a saída bloqueada. Validar o comportamento do reinício em ambiente de teste autorizado.
+- [x] T04.4 Tratar falhas de boot, saída do QEMU e fechamento da GUI. Garantir que desligar uma VM preserve a rede das demais. Verificar que a volta ao NAT individual restaura o fluxo antigo.
 
 **Aceite.** Um port sem internet permanece observável pelo agente. A GUI pode fechar sem derrubar a rede de VMs ativas. A porta administrativa permanece restrita ao loopback.
 
@@ -71,10 +73,12 @@ E02 pode começar com dados simulados durante E01. E03 depende da decisão técn
 
 **P0.** Depende de E02 e E04 para integração.
 
-- [ ] T05.1 Implementar `portbench rede` com `cenarios`, `listar`, `criar`, `estado`, `conectar`, `desconectar`, `internet` e `remover`. Recusar remoção com vínculos ou VMs ativas. Separar remoção de rede de qualquer operação sobre discos.
-- [ ] T05.2 Expor em `lib/agente.py` as consultas e operações reversíveis, sem prompts ou remoção destrutiva. Manter um objeto JSON por chamada, `ok`, `erro` em falhas e códigos 0, 1 e 2.
-- [ ] T05.3 Incluir no estado o ID da rede, cenário, gateway, VMs vinculadas, clientes ativos, IPs observados, estado da saída e acesso administrativo. Preservar os campos atuais de `agente estado`.
-- [ ] T05.4 Criar testes de contrato para chamadas repetidas, nomes ambíguos, rede inexistente, VM ligada, ausência de dependência e prazos de espera. Atualizar `help` e o guia do agente.
+[Comandos de redes e contrato JSON](redes.md) implementados em `lib/rede_cli.py`. Testes de contrato em `tests/test_rede_cli.py` e ensaio com dois convidados em `tests/ensaio_cli.py`.
+
+- [x] T05.1 Implementar `portbench rede` com `cenarios`, `listar`, `criar`, `estado`, `conectar`, `desconectar`, `internet` e `remover`. Recusar remoção com vínculos ou VMs ativas. Separar remoção de rede de qualquer operação sobre discos.
+- [x] T05.2 Expor em `lib/agente.py` as consultas e operações reversíveis, sem prompts ou remoção destrutiva. Manter um objeto JSON por chamada, `ok`, `erro` em falhas e códigos 0, 1 e 2.
+- [x] T05.3 Incluir no estado o ID da rede, cenário, gateway, VMs vinculadas, clientes ativos, IPs observados, estado da saída e acesso administrativo. Preservar os campos atuais de `agente estado`.
+- [x] T05.4 Criar testes de contrato para chamadas repetidas, nomes ambíguos, rede inexistente, VM ligada, ausência de dependência e prazos de espera. Atualizar `help` e o guia do agente.
 
 **Aceite.** CLI e agente apresentam os mesmos vínculos e estados. Um script consegue criar uma rede, associar duas VMs desligadas, ligá-las, cortar e restaurar a saída, sem interpretar texto humano.
 
@@ -82,10 +86,10 @@ E02 pode começar com dados simulados durante E01. E03 depende da decisão técn
 
 **P0.** Depende de E05 para integração.
 
-- [ ] T06.1 Adicionar a seção Redes em `gui/portbench_gui.py` com lista, criação, escolha de cenário e detalhes. Reutilizar os contratos da CLI sem duplicar a lógica de rede.
-- [ ] T06.2 Adicionar a seleção de rede na criação e nos detalhes da VM. Mostrar NAT individual como padrão e explicar quando uma mudança exige desligamento.
-- [ ] T06.3 Exibir a topologia host → VR → consoles e uma lista acessível com nome, perfil, IP e estado. Mostrar separadamente clientes ativos e vínculos offline.
-- [ ] T06.4 Permitir cortar e restaurar a internet indicando quais VMs serão afetadas. Atualizar o estado após ações externas sem bloquear a janela. Testar com outro `application_id`.
+- [x] T06.1 Adicionar a seção Redes em `gui/portbench_gui.py` com lista, criação, escolha de cenário e detalhes. Reutilizar os contratos da CLI sem duplicar a lógica de rede.
+- [x] T06.2 Adicionar a seleção de rede na criação e nos detalhes da VM. Mostrar NAT individual como padrão e explicar quando uma mudança exige desligamento.
+- [x] T06.3 Exibir a topologia host → VR → consoles e uma lista acessível com nome, perfil, IP e estado. Mostrar separadamente clientes ativos e vínculos offline.
+- [x] T06.4 Permitir cortar e restaurar a internet indicando quais VMs serão afetadas. Atualizar o estado após ações externas sem bloquear a janela. Testar com outro `application_id`.
 
 **Aceite.** Uma rede criada no terminal aparece na GUI. Uma alteração da GUI aparece no agente. O usuário consegue distinguir uma queda simulada de uma falha do backend.
 

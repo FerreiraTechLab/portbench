@@ -129,6 +129,7 @@ class SetupWindow(ApplicationWindow):
     def show_summary(self, state):
         rows = [("computer-symbolic", "Sistema", state["sistema"]),
                 ("drive-harddisk-symbolic", "Biblioteca de VMs", state["biblioteca"])]
+        rows.append(("network-wired-symbolic", "Redes virtuais", state["redes"]["resumo"]))
         count = len(state["pacotes"])
         if count:
             text = f"{count} pacotes serão instalados" if count > 1 else "1 pacote será instalado"

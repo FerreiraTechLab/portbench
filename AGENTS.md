@@ -24,6 +24,12 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 | comando | para quê |
 |---|---|
 | `estado [vm]` | lista as VMs: perfil, `ligada`, `tela` (tela por D-Bus disponível), `ssh_porta`, `pasta` |
+| `rede cenarios` e `rede listar` | cenários disponíveis e redes cadastradas |
+| `rede criar <rede> [--cenario domestica\|lan-offline] [--subrede IPv4/24]` | cria uma LAN persistente |
+| `rede estado <rede>` | vínculos, clientes ativos, DHCP, SSH e política de saída |
+| `rede conectar <rede> <vm>` | associa uma VM desligada, substituindo o vínculo anterior |
+| `rede desconectar <rede> <vm>` | devolve uma VM desligada ao NAT individual |
+| `rede internet <rede> on\|off` | altera a saída da rede ativa para todos os seus clientes |
 | `ligar <vm> [--sem-menu]` | liga com a tela por D-Bus e espera o QEMU subir (o CFW ainda leva ~20–40 s) |
 | `desligar <vm>` | desliga pelo próprio CFW; nunca força |
 | `espera-tela <vm> [png] [--estavel S] [--max S]` | captura quando a imagem para de mudar por S s (padrão 1, máximo 15) |
@@ -36,6 +42,15 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 | `rodando <vm>` | o port aberto agora (`"rodando": false` = nenhum) |
 | `abrir <vm> <port> [--espera S]` | abre o port como o frontend do CFW abriria e diz se ficou `rodando`, se `saiu` (com o código) e o fim do `log.txt` |
 | `fechar <vm>` | fecha o port como o CFW fecha e confere que fechou |
+
+**Redes virtuais.** Use `./portbench agente rede ajuda`. Em `estado`, confira `rede` antes de trocar um vínculo.
+A edição exige as redes envolvidas paradas. Em `rede estado <rede>`, espere `clientes[].ipv4` para confirmar o DHCP.
+`internet_permitida` expressa a política. `internet_observada` nula significa que ainda não há medição.
+O corte preserva a LAN e o SSH. Use `domestica` para saída pelo host e `lan-offline` para iniciar sem internet.
+Confira `internet_permitida` e `rotas_disponiveis` separadamente. A política de saída não comprova conectividade.
+Se o VR falhar, confira `./portbench setup --estado`. Para voltar ao NAT individual, com as VMs desligadas,
+use `./portbench agente rede desconectar <rede> <vm>`. Veja a [matriz IPv4](docs/matriz-redes.md).
+ O agente não remove redes. Veja [docs/redes.md](docs/redes.md).
 
 **Prefira o estado à tela.** Cada captura é uma imagem que o modelo precisa ler (lento e caro); `ports`, `rodando`,
 `abrir`, `fechar` e `log` respondem em JSON pelo SSH. Capture a tela só para ver o jogo ou para navegar por um menu que

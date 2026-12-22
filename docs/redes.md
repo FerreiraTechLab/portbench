@@ -1,0 +1,80 @@
+# Redes virtuais na interface, CLI e agente
+
+Uma VM sem vínculo usa NAT individual. Para testar descoberta de partidas, coloque dois consoles na mesma LAN. O roteador usa a conexão do PC para sair para a internet. Os comandos não mudam o roteador físico, as rotas do PC ou o firewall do host.
+
+## Usar a interface
+
+1. Abra **Redes → Nova rede** na barra lateral. Escolha `domestica` para iniciar com saída pelo host ou `lan-offline` para iniciar sem internet. A CLI escolhe a sub-rede automaticamente.
+2. Selecione a rede em **Nova VM** ou nos detalhes da VM desligada. Para trocar de rede ou voltar a **NAT individual**, desligue os consoles das redes envolvidas. Se o vínculo falhar depois da criação da VM, repita só a seleção nos detalhes.
+3. Em **Redes**, abra a rede para ver o roteador virtual, clientes ativos e vínculos offline. Uma reserva de IPv4 pode aparecer antes de o console obter o endereço por DHCP.
+4. Com o roteador ativo, use **Cortar internet** ou **Restaurar internet**. Confira os consoles na confirmação. A mudança vale para toda a LAN até o último console sair. Saída permitida indica a política configurada, sem garantir acesso externo.
+
+A janela consulta `portbench json --redes` periodicamente em segundo plano. Esse comando inclui redes, cenários e perfis no inventário. Se a consulta das redes falhar, o campo `erro_redes` informa o motivo e a lista de VMs continua disponível.
+
+Para testar a integração GTK com uma biblioteca temporária, execute
+
+```bash
+GDK_BACKEND=x11 GSK_RENDERER=cairo PORTBENCH_TESTE_GTK=1 dbus-run-session -- xvfb-run -a python3 -m unittest discover -s tests -p test_gui_redes.py
+```
+
+## Criar uma LAN e testar uma queda
+
+Escolha duas VMs desligadas em `./portbench agente estado`. Neste exemplo, ambas começam sem vínculo. Se houver homônimas, use a referência completa, como `muos@pc`.
+
+```bash
+./portbench rede cenarios
+./portbench rede criar casa --cenario domestica
+./portbench rede conectar casa muos
+./portbench rede conectar casa darkos
+./portbench rede listar
+./portbench agente ligar muos
+./portbench agente ligar darkos
+./portbench rede estado casa
+```
+
+A primeira VM inicia o roteador. Aguarde os IPs aparecerem em estado. A presença do encaminhamento SSH não garante que o servidor do firmware já terminou o boot.
+
+```bash
+./portbench rede internet casa off
+./portbench agente rede estado casa
+./portbench rede internet casa on
+```
+
+O corte afeta todos os clientes de casa. A LAN e o SSH continuam funcionando. A política volta ao padrão do cenário quando o roteador encerra. O cenário `domestica` começa com saída permitida e `lan-offline` começa com saída bloqueada. Para escolher a faixa na criação, use por exemplo `--subrede 10.30.40.0/24`. O MVP aceita IPv4 privado /24 e até 16 reservas por rede.
+
+## Voltar ao NAT individual
+
+```bash
+./portbench agente desligar muos
+./portbench agente desligar darkos
+./portbench rede desconectar casa muos
+./portbench rede desconectar casa darkos
+./portbench rede remover casa
+```
+
+O último desligamento libera o roteador. A configuração fica salva até a remoção explícita. Para editar vínculos, desligue a VM e aguarde a parada das redes envolvidas. Conectar uma VM já vinculada a outra rede transfere o vínculo. Se quiser preservar a configuração anterior de um teste, registre primeiro a rede original.
+
+Repetir uma conexão na mesma rede mantém MAC e reserva. Desconectar uma VM já sem vínculo mantém o NAT individual. Indicar a rede errada ao desconectar gera erro. Criar uma rede já existente retorna conflito e conserva a original. Somente a CLI permite remover uma rede vazia e parada. A remoção não apaga VMs, imagens ou snapshots.
+
+## Automação
+
+`./portbench rede ajuda` mostra as operações. Use `--json` na CLI ou `./portbench agente rede` com os mesmos argumentos, exceto remover. Ambos usam [a mesma implementação](../lib/rede_cli.py). Cada chamada JSON produz um objeto em stdout. O código de saída é 0 para sucesso, 1 para falha e 2 para uso incorreto. Em erros de rede, consulte `codigo_erro` e `erro`.
+
+| Campo de estado | Como interpretar |
+|---|---|
+| id, rede, cenario | Identificador estável, nome e cenário |
+| subrede, gateway, dns, dhcp | Configuração da LAN |
+| estado | Estado do roteador. A rede pode estar cadastrada e parada |
+| vinculos | Todas as VMs cadastradas, inclusive de bibliotecas desconectadas |
+| clientes | Vínculos com conexão ao VR neste momento |
+| ipv4_reservado, ipv4 | Reserva persistente e IP atribuído pelo DHCP nesta sessão. Antes da concessão, ipv4 é nulo |
+| ssh_configurada, ssh_porta, ssh_ativo | Porta configurada, encaminhamento atual em 127.0.0.1 e disponibilidade do encaminhamento |
+| internet_permitida | Política de saída do roteador |
+| internet_observada | Resultado de medição, nulo quando desconhecido. O gerente não faz sondas externas automaticamente |
+| rotas_disponiveis | Leitura das rotas do host pelo VR. Sem leitura válida o filtro fecha a saída |
+
+`./portbench agente estado [vm]` mantém os campos anteriores e inclui `rede` por VM. O valor nulo significa ausência de vínculo. Uma falha de leitura pode aparecer em `erro_rede` sem impedir a consulta ao estado básico.
+
+O [ensaio automatizado](../tests/ensaio_cli.py) usa cópias temporárias dos discos e consome somente JSON para criar, conectar, ligar, suspender a saída, restaurar e desligar. Requer duas VMs de teste desligadas da mesma biblioteca, com curl e espaço para as cópias. Usa HTTPS em 1.1.1.1. Para testes sem convidados, execute `python3 tests/test_rede_cli.py`.
+
+Veja também o [formato do cadastro](cadastro-redes.md) e os [limites de isolamento e fidelidade do roteador](roteador-virtual.md).
