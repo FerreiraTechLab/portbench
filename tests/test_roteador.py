@@ -1,0 +1,192 @@
+"""Contratos do VR e integração opcional com dois QEMUs sem discos."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import struct
+import signal
+import socket
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import roteador as vr
+from test_rede_qemu import A, B, QEMU, descobrir, enviar, receber, udp
+
+ip = vr.ip
+
+
+def rede(n):
+    return dict(id=uuid.uuid4().hex, nome=f"rede{n}", cenario="domestica",
+                subrede=f"192.168.{n}.0/24", dhcp=dict(inicio=f"192.168.{n}.15", fim=f"192.168.{n}.30"),
+                vinculos=[dict(id=uuid.uuid4().hex, mac=mac.hex(":"), nome=f"teste{i}",
+                               ipv4=f"192.168.{n}.{i}", ssh_porta=None, biblioteca="/tmp")
+                          for mac, i in ((A, 25), (B, 19))])
+
+
+def pedir(mac, reserva):
+    q = descobrir(mac)
+    return q[:284] + bytes([3, 50, 4]) + reserva + b'\xff'
+
+
+class Politica(unittest.TestCase):
+    def test_dhcp(self):
+        gateway = ip.endereco("192.168.50.2")
+        reservado = ip.endereco("192.168.50.25")
+        for q, tipo in ((descobrir(A), 2), (pedir(A, reservado), 5), (pedir(A, gateway), 6)):
+            resposta = ip.resposta_dhcp(q, A, reservado, gateway)
+            opts = ip.opcoes(resposta[282:])
+            self.assertEqual(opts[53], bytes([tipo]))
+            if tipo != 6:
+                self.assertEqual(opts[3], gateway)
+                self.assertEqual(opts[6], ip.endereco("192.168.50.3"))
+        self.assertIsNone(ip.resposta_dhcp(descobrir(B), A, reservado, gateway))
+
+    def test_troca_de_rotas(self):
+        politica = ip.Politica(rede(50))
+        q = udp(A, bytes(12))
+        for destino in ("192.168.100.1", "100.64.0.1", "127.0.0.1", "224.0.0.1", "1.1.1.1"):
+            pacote = q[:30] + ip.endereco(destino) + q[34:]
+            politica.locais = ip.redes_locais([dict(dst="1.1.1.0/24", scope="link")])
+            self.assertFalse(politica.permite(pacote, True))
+            politica.locais = ip.redes_locais([dict(dst="1.1.1.1", type="local")])
+            self.assertFalse(politica.permite(pacote, True))
+            politica.locais = ()
+            self.assertEqual(politica.permite(pacote, True), destino == "1.1.1.1")
+            self.assertFalse(politica.permite(pacote, False))
+
+
+@unittest.skipUnless(QEMU and os.getenv("PORTBENCH_TESTE_REDE") == "1", "integração com QEMU")
+class Integracao(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = tmp.name
+
+    def gerente(self, n):
+        g = vr.Gerente(rede(n), self.base)
+        self.addCleanup(self.parado, g)
+        return g
+
+    def parado(self, g):
+        for _ in range(80):
+            if g.comando("estado")["estado"] == "parada":
+                return
+            time.sleep(.05)
+        self.fail("VR não encerrou")
+
+    def ligar(self, g, i):
+        v = g.rede["vinculos"][i]
+        caminho = g.comando("iniciar", v["id"])["socket"]
+        canal = self.enterContext(socket.socket(socket.AF_UNIX))
+        canal.settimeout(2)
+        canal.connect(caminho)
+        mac, reserva = bytes.fromhex(v["mac"].replace(":", "")), ip.endereco(v["ipv4"])
+        for pedido, tipo in ((descobrir(mac), 2), (pedir(mac, reserva), 5)):
+            enviar(canal, pedido)
+            resposta = receber(canal)
+            self.assertEqual(resposta[58:62], reserva)
+            self.assertEqual(resposta[284], tipo)
+        return canal
+
+    def test_duas_redes(self):
+        g, h = self.gerente(50), self.gerente(51)
+        with ThreadPoolExecutor(2) as pool:
+            ids = list(pool.map(lambda v: g.comando("iniciar", v["id"])["pid"], g.rede["vinculos"]))
+        self.assertEqual(ids[0], ids[1])
+        b, a, c = self.ligar(g, 1), self.ligar(g, 0), self.ligar(h, 0)
+        self.assertFalse(g.comando("internet", valor=False)["internet_permitida"])
+        self.assertTrue(h.comando("estado")["internet_permitida"])
+        q = udp(A, b"partida", ip="192.168.50.25")
+        enviar(a, q)
+        self.assertEqual(receber(b), q)
+        grupo = bytes.fromhex("01005e0000fb") + q[6:]
+        enviar(a, grupo)
+        self.assertEqual(receber(b), grupo)
+        c.settimeout(.2)
+        with self.assertRaises(socket.timeout):
+            receber(c)
+        self.assertTrue(g.comando("internet", valor=True)["internet_permitida"])
+        a.close()
+        time.sleep(.2)
+        self.assertEqual(len(g.comando("estado")["clientes"]), 1)
+
+    @unittest.skipUnless(os.getenv("PORTBENCH_TESTE_DNS") == "1", "consulta DNS externa opcional")
+    def test_dns_independente(self):
+        def consultar(canal, n, tx):
+            dns = ip.endereco(f"192.168.{n}.3")
+            msg = struct.pack("!6H", tx, 256, 1, 0, 0, 0) + bytes.fromhex(
+                "07 6578616d706c65 03 6f7267 00 0001 0001")
+            q = bytearray(udp(A, msg, 45678, 53, f"192.168.{n}.25"))
+            q[:6] = b"\x52\x55" + dns
+            q[30:34] = dns
+            q[24:26] = bytes(2)
+            soma = sum(struct.unpack("!10H", q[14:34]))
+            while soma >> 16:
+                soma = (soma & 65535) + (soma >> 16)
+            q[24:26] = struct.pack("!H", 65535 - soma)
+            enviar(canal, q)
+            resposta = receber(canal)
+            if resposta[12:14] == ip.ARP:
+                # O SLIRP precisa aprender o MAC antes de devolver a primeira resposta.
+                gateway = resposta[6:12]
+                enviar(canal, gateway + A + resposta[12:20] + b"\x00\x02" +
+                       A + resposta[38:42] + gateway + resposta[28:32])
+                resposta = receber(canal)
+            self.assertEqual(resposta[26:30], dns)
+            self.assertEqual(resposta[42:44], msg[:2])
+            self.assertGreater(int.from_bytes(resposta[48:50], "big"), 0)
+
+        g, h = self.gerente(53), self.gerente(54)
+        a, b = self.ligar(g, 0), self.ligar(h, 0)
+        for gerente in (g, h):
+            for _ in range(30):
+                if gerente.comando("estado")["rotas_disponiveis"]:
+                    break
+                time.sleep(.1)
+        consultar(a, 53, 10)
+        g.comando("internet", valor=False)
+        with self.assertRaises(socket.timeout):
+            consultar(a, 53, 11)
+        consultar(b, 54, 12)
+        g.comando("internet", valor=True)
+        consultar(a, 53, 13)
+
+    def test_cancelar_e_encerrar(self):
+        g = self.gerente(56)
+        chave = g.rede["vinculos"][0]["id"]
+        g.comando("iniciar", chave)
+        g.comando("cancelar", chave)
+        self.parado(g)
+        g.comando("iniciar", chave)
+        self.assertEqual(g.comando("encerrar")["estado"], "parada")
+        self.ligar(g, 0)
+        with self.assertRaisesRegex(vr.redes.ErroRede, "ligados"):
+            g.comando("encerrar")
+
+    def test_falha_parcial(self):
+        g = self.gerente(55)
+        with socket.socket() as ocupada:
+            ocupada.bind(("127.0.0.1", 0))
+            ocupada.listen()
+            vm = g.rede["vinculos"][0]
+            vm["ssh_porta"] = ocupada.getsockname()[1]
+            with self.assertRaises(vr.redes.ErroRede):
+                g.comando("iniciar", vm["id"])
+        self.ligar(g, 0)
+
+    def test_falha(self):
+        g = self.gerente(52)
+        a = self.ligar(g, 0)
+        estado = g.comando("estado")
+        os.kill(estado["qemu"], signal.SIGTERM)
+        self.assertEqual(a.recv(1), b"")
+        self.parado(g)
+        self.ligar(g, 0)
+        self.assertNotEqual(estado["pid"], g.comando("estado")["pid"])
+
+
+if __name__ == "__main__":
+    unittest.main()

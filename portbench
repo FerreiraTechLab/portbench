@@ -953,13 +953,23 @@ case "$cmd" in
     echo "portbench: $VM — $NAME | Ctrl-A depois X para sair | clique na janela para usar o teclado como gamepad"
     echo "portbench: $CPUS vCPU ($CPU), ${RAM} MB, limite de CPU: ${CPU_LIMIT:-0}% (0 = sem limite)"
     case "$NET" in *hostfwd*) echo "portbench: SSH em 127.0.0.1:$SSH_HOST_PORT (portbench ssh $VMREF)" ;; esac
+    PLACA=virtio-net-pci,netdev=n0
+    # E01: apenas o ensaio com biblioteca descartável usa o socket do VR.
+    if [ -n "${MAC_ENSAIO:-}" ] || [ "${PORTBENCH_ENSAIO_REDE:-}" = 1 ]; then
+      [ "${PORTBENCH_ENSAIO_REDE:-}" = 1 ] || die "esta VM temporária exige o ambiente do ensaio"
+      [[ "$VDIR" == "${PORTBENCH_DATA:-}/$VM" && -S "$VDIR/lan.sock" ]] || die "falta o socket da LAN de teste"
+      [[ "$NET" == *hostfwd* && "${MAC_ENSAIO:-}" =~ ^52:54:00:00:00:0[12]$ ]] || die "ensaio exige SSH e MAC de teste"
+      NET="stream,id=n0,server=off,addr.type=unix,addr.path=$VDIR/lan.sock"
+      PLACA+=",mac=$MAC_ENSAIO"
+      EXTRA+=(-snapshot)
+    fi
     QEMU=("${LIMIT[@]}" qemu-system-aarch64
       -name "portbench-$VM"
       -M virt -cpu "$CPU" -smp "$CPUS" -m "$RAM" \
       -kernel "$KERNEL" \
       -append "$ROOT_ARGS console=ttyAMA0 $VIDEO_ARG$KERNEL_ARGS$TP" "${EXTRA[@]}" \
       "${DISK_ARGS[@]}" "${SD2_ARGS[@]}" \
-      -netdev "$NET" -device virtio-net-pci,netdev=n0 \
+      -netdev "$NET" -device "$PLACA" \
       "${VIDEO[@]}" \
       -device virtio-keyboard-pci \
       -audiodev "$AUDIO,id=snd0" -device virtio-sound-pci,audiodev=snd0 \

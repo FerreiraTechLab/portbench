@@ -19,10 +19,12 @@ E02 pode começar com dados simulados durante E01. E03 depende da decisão técn
 
 **Prioridade P0.** Ponto de partida para a implementação.
 
-- [ ] T01.1 Mapear em `portbench` a criação de `NET`, `-netdev`, `virtio-net-pci`, `--no-ssh`, `SSH_HOST_PORT` e a detecção literal de `hostfwd` no reinício. Levantar como cada perfil configura interfaces, DNS e rotas no boot.
-- [ ] T01.2 Comparar uma LAN em espaço de usuário com bridge em namespace Linux. Medir dependências, permissões, isolamento, descoberta UDP, saída pelo host e suporte futuro a IPv6 e controle de tráfego. Avaliar passt/pasta como opção de saída.
-- [ ] T01.3 Prototipar o acesso administrativo por encaminhamento local independente da saída do VR. Comparar com uma segunda interface restrita ao SSH se necessário. Preservar a porta de cada VM em 127.0.0.1 e impedir uma rota alternativa para jogos.
-- [ ] T01.4 Executar a prova com duas VMs de teste de perfis diferentes. Registrar endereços, rotas, descoberta, acesso externo, comportamento sem internet, uso de recursos e limpeza. Documentar a escolha e as alternativas descartadas.
+**M0 validado.** [Resultados e decisão técnica](rede-qemu.md). Um QEMU com SLIRP por rede e um comutador em Python por sockets Unix. dArkOS e ROCKNIX mantiveram o gerenciamento durante a queda geral e a pausa individual. A comparação das alternativas foi arquitetural.
+
+- [x] T01.1 Mapear em `portbench` a criação de `NET`, `-netdev`, `virtio-net-pci`, `--no-ssh`, `SSH_HOST_PORT` e a detecção literal de `hostfwd` no reinício. Levantar como cada perfil configura interfaces, DNS e rotas no boot.
+- [x] T01.2 Comparar uma LAN em espaço de usuário com bridge em namespace Linux. Medir dependências, permissões, isolamento, descoberta UDP, saída pelo host e suporte futuro a IPv6 e controle de tráfego. Avaliar passt/pasta como opção de saída.
+- [x] T01.3 Prototipar o acesso administrativo por encaminhamento local independente da saída do VR. Comparar com uma segunda interface restrita ao SSH se necessário. Preservar a porta de cada VM em 127.0.0.1 e impedir uma rota alternativa para jogos.
+- [x] T01.4 Executar a prova com duas VMs de teste de perfis diferentes. Registrar endereços, rotas, descoberta, acesso externo, comportamento sem internet, uso de recursos e limpeza. Documentar a escolha e as alternativas descartadas.
 
 **Aceite.** Com a internet cortada, as VMs trocam UDP na LAN, o agente consulta logs por SSH e uma conexão externa nova falha. Com a conexão de dados de uma VM suspensa, o gerenciamento continua disponível. Se isso falhar, revisar a arquitetura antes de E03.
 
@@ -30,11 +32,13 @@ E02 pode começar com dados simulados durante E01. E03 depende da decisão técn
 
 **P0.** Depende do levantamento T01.1.
 
-- [ ] T02.1 Definir configuração versionada por usuário, fora do repositório. Separar dados persistentes (ID, nome, cenário, sub-rede, DHCP, vínculos e MACs) do estado de execução (processos, concessões e falhas).
-- [ ] T02.2 Resolver VMs por biblioteca e nome, inclusive homônimas. Definir como reencontrar vínculos após mover uma VM ou retirar e reconectar um disco externo. Distinguir vínculo indisponível de VM apagada.
-- [ ] T02.3 Implementar validação de endereços, conflitos de portas e sub-redes, MACs duplicados e nomes inválidos. Proteger alterações concorrentes com trava e substituição atômica. Testar configuração inválida sem perder a última válida.
-- [ ] T02.4 Definir estados da rede, transições e erros comuns à CLI, ao agente e à GUI. Distinguir internet permitida pelo cenário, conectividade observada e resultado ainda desconhecido.
-- [ ] T02.5 Criar os cenários `domestica` e `lan-offline`. Manter o NAT individual como padrão para VMs sem vínculo. No MVP, permitir uma rede de testes por VM e trocar o vínculo com a VM desligada.
+[Cadastro e contratos implementados](cadastro-redes.md) em `lib/redes.py`. Os testes de `tests/test_redes.py` usam inventários temporários. A integração com o ciclo de vida das VMs fica em E04.
+
+- [x] T02.1 Definir configuração versionada por usuário, fora do repositório. Separar dados persistentes (ID, nome, cenário, sub-rede, DHCP, vínculos e MACs) do estado de execução (processos, concessões e falhas).
+- [x] T02.2 Resolver VMs por biblioteca e nome, inclusive homônimas. Definir como reencontrar vínculos após mover uma VM ou retirar e reconectar um disco externo. Distinguir vínculo indisponível de VM apagada.
+- [x] T02.3 Implementar validação de endereços, conflitos de portas e sub-redes, MACs duplicados e nomes inválidos. Proteger alterações concorrentes com trava e substituição atômica. Testar configuração inválida sem perder a última válida.
+- [x] T02.4 Definir estados da rede, transições e erros comuns à CLI, ao agente e à GUI. Distinguir internet permitida pelo cenário, conectividade observada e resultado ainda desconhecido.
+- [x] T02.5 Criar os cenários `domestica` e `lan-offline`. Manter o NAT individual como padrão para VMs sem vínculo. No MVP, permitir uma rede de testes por VM e trocar o vínculo com a VM desligada.
 
 **Aceite.** Testes sem root e sem VM cobrem persistência, concorrência, duas VMs homônimas, biblioteca ausente e leitura de configurações antigas. Nenhuma migração é necessária para continuar usando o NAT individual.
 
@@ -42,11 +46,13 @@ E02 pode começar com dados simulados durante E01. E03 depende da decisão técn
 
 **P0.** Depende de E01 e E02.
 
-- [ ] T03.1 Implementar o backend escolhido com operações de iniciar, consultar, suspender a saída, restaurar e encerrar. Iniciar a rede com a primeira VM e liberar recursos após a última sair, mantendo sua configuração.
-- [ ] T03.2 Entregar LAN compartilhada com DHCPv4, gateway, DNS e NAT de saída. Atribuir MAC estável por vínculo e oferecer reservas de IP. Conter DHCP, broadcast e multicast dentro de cada LAN.
+[Backend e testes do E03](roteador-virtual.md). Critérios de aceite observados em duas redes simultâneas e no ensaio com dArkOS e ROCKNIX. Em T03.3, a troca de rotas foi simulada e as duas interfaces físicas foram verificadas separadamente. Resta observar uma troca real da rota padrão com o VR ligado. A integração automática ao boot normal pertence ao E04.
+
+- [x] T03.1 Implementar o backend escolhido com operações de iniciar, consultar, suspender a saída, restaurar e encerrar. Iniciar a rede com a primeira VM e liberar recursos após a última sair, mantendo sua configuração.
+- [x] T03.2 Entregar LAN compartilhada com DHCPv4, gateway, DNS e NAT de saída. Atribuir MAC estável por vínculo e oferecer reservas de IP. Conter DHCP, broadcast e multicast dentro de cada LAN.
 - [ ] T03.3 Isolar redes entre si, da LAN física, de redes privadas do host e de serviços locais por padrão. Permitir os serviços explícitos do VR. Testar a troca de conexão do host entre cabo e Wi-Fi.
-- [ ] T03.4 Implementar corte e retorno da internet em tempo de execução, incluindo sessões existentes, DNS externo e qualquer família IP disponível. Preservar descoberta e tráfego local.
-- [ ] T03.5 Tratar inicialização simultânea, falha parcial e processos encerrados inesperadamente. Identificar recursos por rede e usuário. Limpar apenas recursos próprios, sem alterar regras globais do host.
+- [x] T03.4 Implementar corte e retorno da internet em tempo de execução, incluindo sessões existentes, DNS externo e qualquer família IP disponível. Preservar descoberta e tráfego local.
+- [x] T03.5 Tratar inicialização simultânea, falha parcial e processos encerrados inesperadamente. Identificar recursos por rede e usuário. Limpar apenas recursos próprios, sem alterar regras globais do host.
 
 **Aceite.** Duas redes simultâneas recebem concessões independentes. Cortar a saída de uma preserva a outra e a conexão do host. Após uma falha simulada, a próxima inicialização recupera a rede sem duplicar serviços.
 
