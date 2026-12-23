@@ -124,13 +124,9 @@ QEMU espera cada ouvinte da tela confirmar o quadro. Fechar a interface destravo
 
 ## IPv6 nas redes virtuais
 
-A Arch R não pega endereço IPv6 nos cenários `dual-stack` e `ipv6` sem ajuste. O
-`/etc/sysctl.d/99-archr-networking.conf` liga `net.ipv6.conf.all.forwarding` e põe `accept_ra = 2` só em `all` e
-`default`. A `eth0` da VM já existe quando o sysctl roda e fica com `accept_ra = 1`; com `forwarding` ligado, o kernel
-ignora os anúncios do roteador. Para testar IPv6, rode na VM ligada:
-
-```bash
-./portbench agente ssh archr 'sysctl -w net.ipv6.conf.eth0.accept_ra=2'
-```
-
-O endereço aparece no próximo anúncio (até 10 s). Os resultados estão na [matriz](matriz-redes.md#dual-stack-e-ipv6-e11).
+O `/etc/sysctl.d/99-archr-networking.conf` do Arch R liga `net.ipv6.conf.all.forwarding` e põe `accept_ra = 2` só em
+`all` e `default`. A `eth0` da VM (virtio, embutida no kernel) já existe quando o sysctl roda e ficaria com
+`accept_ra = 1`; com `forwarding` ligado, o kernel ignoraria os anúncios do roteador, e os cenários `dual-stack` e
+`ipv6` não dariam endereço. O perfil passa `sysctl.net.ipv6.conf.eth0.accept_ra=2` (e o mesmo para `default`) em
+`KERNEL_ARGS`: o kernel aplica antes do init, sem tocar na raiz. Vale para VMs já criadas no próximo boot, sem
+provisionar de novo. Resultados na [matriz](matriz-redes.md#dual-stack-e-ipv6-e11).

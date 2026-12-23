@@ -167,9 +167,9 @@ Pela [medição T07.6](carga-kmp.md), começar com um console em cada casa. No P
 ## E11 — Dual stack e IPv6 exclusivo
 
 [Guia](redes.md#dual-stack-e-ipv6) e [resultados da matriz](matriz-redes.md#dual-stack-e-ipv6-e11). Validado em 23/12
-com dArkOS + muOS e ROCKNIX + KNULLI em `tests/ensaio_ipv6.py`, com IPv6 externo pelo PC. As limitações por CFW
-(muOS sem link-local e com o DNS trocado por 1.1.1.1; Arch R ignora os anúncios sem `accept_ra=2` na `eth0`) estão
-na matriz. O ensaio completo na Arch R e o AmberELEC seguem pendentes, como em T07.3.
+com dArkOS + muOS, ROCKNIX + KNULLI e Arch R + ROCKNIX em `tests/ensaio_ipv6.py`, com IPv6 externo pelo PC. As limitações por CFW
+(muOS sem link-local e com o DNS trocado por 1.1.1.1; Arch R, que ignorava os anúncios, ganhou `accept_ra=2` no
+perfil) estão na matriz. O AmberELEC segue pendente, como em T07.3.
 
 **P2.** Depende de M1. Integrar com E10 para testes entre casas.
 

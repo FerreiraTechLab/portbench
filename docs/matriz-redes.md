@@ -265,24 +265,24 @@ O runtime LÖVE estava ausente na cópia do dArkOS. O teste Lua executou a valid
 ## Dual stack e IPv6 (E11)
 
 Ensaios de 23/12/2026 com `tests/ensaio_ipv6.py <vm1> <vm2>` (QEMU 11.1.3, PC com IPv6 nativo), em cópias de
-dArkOS trixie 11182026 + muOS 2606 e de ROCKNIX 20261101 + KNULLI Scarab 20260511. O primeiro console fica numa casa
+dArkOS trixie 11182026 + muOS 2606, de ROCKNIX 20261101 + KNULLI Scarab 20260511 e de Arch R 3.1.2 + ROCKNIX. O primeiro console fica numa casa
 `dual-stack`, o segundo numa casa `ipv6`. Depois os dois vão para a mesma LAN `dual-stack` e, por fim, para a mesma
 LAN com isolamento. As sondas são Python no convidado: o refletor do laboratório (TCP e UDP na porta 7000, prazo de
 0,6 s), Cloudflare na porta 443 (`2606:4700:4700::1111` e `1.1.1.1`) e um par servidor/cliente com busca multicast
 em `ff02::7d` e TCP.
 
-| Verificação | dArkOS + muOS | ROCKNIX + KNULLI |
-|---|---|---|
-| Linha de base: refletor nas famílias do cenário | ✅ | ✅ |
-| Corte de uma família: só ela cai, e volta ao religar | ✅ | ✅ |
-| Reação de um cliente que tenta IPv6 e depois IPv4 (2 s por tentativa) | IPv6 em 0,02 s; sem IPv6, IPv4 em 2,03 s | IPv6 em 0,03 s; sem IPv6, IPv4 em 2,03 s |
-| TCP IPv6 entre casas, multicast fica na casa | ✅ | ✅ |
-| Internet ligada: IPv6 externo; IPv4 externo só em `dual-stack` | ✅ | ✅ |
-| Corte total: as duas famílias caem; refletor, SSH e contagem `corte` ok | ✅ | ✅ |
-| Reconexão da internet | ✅ | ✅ |
-| Mesma LAN: descoberta multicast IPv6 e TCP nos dois sentidos | ✅ | ✅ |
-| Cabo desligado 12 s: sem descoberta, SSH ok; volta depois | ✅ | ✅ |
-| Isolamento: sem tráfego IPv6 entre consoles; refletor e SSH ok | ✅ | ✅ |
+| Verificação | dArkOS + muOS | ROCKNIX + KNULLI | Arch R + ROCKNIX |
+|---|---|---|---|
+| Linha de base: refletor nas famílias do cenário | ✅ | ✅ | ✅ |
+| Corte de uma família: só ela cai, e volta ao religar | ✅ | ✅ | ✅ |
+| Reação de um cliente que tenta IPv6 e depois IPv4 (2 s por tentativa) | IPv6 em 0,02 s; sem IPv6, IPv4 em 2,03 s | IPv6 em 0,03 s; sem IPv6, IPv4 em 2,03 s | IPv6 em 0,07 s; sem IPv6, IPv4 em 2,04 s |
+| TCP IPv6 entre casas, multicast fica na casa | ✅ | ✅ | ✅ |
+| Internet ligada: IPv6 externo; IPv4 externo só em `dual-stack` | ✅ | ✅ | ✅ |
+| Corte total: as duas famílias caem; refletor, SSH e contagem `corte` ok | ✅ | ✅ | ✅ |
+| Reconexão da internet | ✅ | ✅ | ✅ |
+| Mesma LAN: descoberta multicast IPv6 e TCP nos dois sentidos | ✅ | ✅ | ✅ |
+| Cabo desligado 12 s: sem descoberta, SSH ok; volta depois | ✅ | ✅ | ✅ |
+| Isolamento: sem tráfego IPv6 entre consoles; refletor e SSH ok | ✅ | ✅ | ✅ |
 
 O SSH administrativo usou o IPv4 do gateway em todas as etapas, inclusive com o IPv6 ou o IPv4 dos jogos cortado. O
 corte de uma família é um descarte silencioso, como uma queda da operadora: quem tenta as duas famílias só passa para
@@ -296,7 +296,7 @@ a outra quando esgota o próprio prazo.
 | muOS | SLAAC EUI-64 do kernel | **não** | ignorado (`udhcpc` só grava o IPv4) | ✅ no início; falha depois que o muOS troca o DNS por 1.1.1.1 |
 | ROCKNIX | SLAAC com privacidade estável (systemd-networkd) | sim | via systemd-resolved (`127.0.0.53`) | ✅ nas duas famílias |
 | KNULLI | SLAAC EUI-64 do kernel | sim | usado; o ConnMan põe IPv4 ou IPv6 primeiro, conforme o que chegar antes | ✅ |
-| Arch R 3.1.2 | **nenhum** sem ajuste; com `accept_ra=2` na `eth0`, SLAAC EUI-64 | sim | via systemd-resolved (`127.0.0.53`) | ✅ depois do ajuste |
+| Arch R 3.1.2 | SLAAC EUI-64 do kernel (com o ajuste do perfil abaixo) | sim | via systemd-resolved (`127.0.0.53`) | ✅ nas duas famílias |
 
 - **muOS sem link-local.** O muOS não tem endereço `fe80::` na `eth0`, nem a rota `fe80::/64`. Ele não consegue
   responder a quem fala com ele por link-local: uma busca multicast enviada do link-local do outro console fica sem
@@ -314,12 +314,12 @@ a outra quando esgota o próprio prazo.
   passou com o DNS IPv6 primeiro.
 - **Arch R ignora os anúncios.** O `/etc/sysctl.d/99-archr-networking.conf` liga `forwarding` e põe `accept_ra = 2` só
   em `all` e `default`. A `eth0` da VM já existe quando ele roda e fica com `accept_ra = 1`, e com `forwarding` ligado o
-  kernel descarta os anúncios: sem SLAAC, o console fica só com o link-local. Com
-  `sysctl -w net.ipv6.conf.eth0.accept_ra=2`, o endereço aparece no anúncio seguinte, e o nome do laboratório resolve
-  e conecta. No aparelho, o Wi-Fi provavelmente surge depois do sysctl e herda o `2`, o que não foi verificado. O
-  ensaio completo na Arch R ficou pendente deste ajuste.
+  kernel descarta os anúncios: sem SLAAC, o console fica só com o link-local. No aparelho, o Wi-Fi provavelmente
+  surge depois do sysctl e herda o `2` (não verificado). O perfil agora passa
+  `sysctl.net.ipv6.conf.eth0.accept_ra=2` (e o mesmo para `default`) na linha de comando do kernel, aplicado antes do
+  init, sem tocar na raiz do Arch R. Com isso, o ensaio completo passou.
 - **KNULLI e a bateria.** Nas cópias do ensaio, o `batteryplus` do KNULLI mostrou 4% a 8%. Não afetou a rede, mas
   a 0% na tela o próprio KNULLI desliga ([knulli.md](knulli.md#bateria)).
 
-Ainda sem validação: o ensaio completo na Arch R, o AmberELEC (sem VM neste PC) e o PC sem IPv6 nativo, caso em que a etapa externa do
+Ainda sem validação: o AmberELEC (sem VM neste PC) e o PC sem IPv6 nativo, caso em que a etapa externa do
 ensaio é pulada e `familias.saida_ipv6` fica falso.
