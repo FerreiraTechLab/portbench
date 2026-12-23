@@ -11,7 +11,7 @@ Regras, para um agente poder confiar sem ler o código:
     nos comandos normais do portbench, para um humano rodar (ver AGENTS.md).
 
 Subcomandos:
-  rede ajuda                       redes virtuais: cenarios, listar, criar, clonar, editar, conectar, desconectar, estado, internet, enlace
+  rede ajuda                       redes virtuais: cenarios, listar, criar, clonar, editar, conectar, desconectar, estado, internet, bloqueio, enlace, interromper, restaurar, eventos
   estado [vm]                      VMs: perfil, ligada?, tela por D-Bus?, porta SSH, onde está
   ligar <vm> [--sem-menu]          liga com a tela por D-Bus (a interface também a mostra) e espera o QEMU subir
   desligar <vm>                    desliga pelo próprio CFW (como no menu); nunca força

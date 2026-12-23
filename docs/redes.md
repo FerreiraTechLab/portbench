@@ -8,6 +8,7 @@ Uma VM sem vínculo usa NAT individual. Para testar descoberta de partidas, colo
 2. Selecione a rede em **Nova VM** ou nos detalhes da VM desligada. Para trocar de rede ou voltar a **NAT individual**, desligue os consoles das redes envolvidas. Se o vínculo falhar depois da criação da VM, repita só a seleção nos detalhes.
 3. Em **Redes**, abra a rede para ver o roteador virtual, clientes ativos e vínculos offline. Uma reserva de IPv4 pode aparecer antes de o console obter o endereço por DHCP.
 4. Com o roteador ativo, use **Cortar internet** ou **Restaurar internet**. Confira os consoles na confirmação. A mudança vale para toda a LAN até o último console sair. Saída permitida indica a política configurada, sem garantir acesso externo.
+5. No grupo **Testes de rede** (só com o roteador ativo): **Bloqueios seletivos → Alterar**, **Atraso, perda e banda → Ajustar** (alvo WAN ou um console, e o sentido), **Quedas programadas → Programar** (a internet da casa ou o cabo de um console, com duração e início), **Eventos e métricas → Abrir** e **Valores do cenário → Restaurar**. Cada controle chama o mesmo comando da CLI descrito abaixo; um console com efeito de enlace aparece como "enlace alterado" na lista.
 
 A janela consulta `portbench json --redes` periodicamente em segundo plano. Esse comando inclui redes, cenários e perfis no inventário. Se a consulta das redes falhar, o campo `erro_redes` informa o motivo e a lista de VMs continua disponível.
 
@@ -73,6 +74,108 @@ esteja livre. Vincular `muos` transfere a VM se ela já pertencer a outra rede.
   e multicast. Mantém DHCP e administração pelo host. Use `off` para liberar a LAN novamente.
 - `--saida off` inicia cada sessão sem internet. `rede internet visita on` permite a saída
   somente durante a sessão ativa. As edições preservam o nome do cenário de origem.
+
+## Bloqueios seletivos
+
+Com a rede ativa, um bloqueio derruba só uma parte da saída, para ver como o port se recupera. Vale para todos os
+consoles da rede, combina com os outros e com o corte da internet, e some ao desligar o último console. Ligar ou
+desligar um bloqueio não reinicia a rede nem derruba o SSH administrativo.
+
+```bash
+./portbench rede bloqueio casa dns on                # só o DNS
+./portbench rede bloqueio casa udp on                # só o UDP
+./portbench rede bloqueio casa https github.com on   # só o HTTPS de um domínio (e subdomínios)
+./portbench rede bloqueio casa entrada on            # só as conexões vindas de fora
+./portbench rede bloqueio casa dns off
+./portbench rede bloqueio casa limpar                # desfaz todos
+./portbench rede estado casa                         # mostra os bloqueios ativos
+```
+
+| Bloqueio | O que cai | O que continua |
+|---|---|---|
+| `dns` | UDP e TCP na porta 53, para qualquer servidor, inclusive o DNS virtual .3. Os nomes deixam de resolver (`curl` 6 ou 28) | Conexões por IP, a LAN e o SSH. O .3 ainda responde NXDOMAIN ao reverso de IPs privados, para o SSH de CFWs que consultam o nome do cliente (KNULLI) não cair |
+| `udp` | Todo UDP para fora: trackers UDP, DHT, uTP, QUIC, um DNS público consultado direto | O TCP inteiro, inclusive o HTTPS, e o DNS virtual .3 (como o DNS de um roteador, que fica na LAN). A LAN, com descoberta UDP entre consoles |
+| `https <domínio>` | Conexões TLS novas na porta 443 cujo SNI é o domínio ou um subdomínio dele. O console recebe um RST na hora (`curl` 35). Um ClientHello sem SNI é barrado se o IP de destino veio de uma resposta DNS desse domínio | Outros domínios, inclusive no mesmo IP, e conexões que já estavam abertas antes do bloqueio |
+| `entrada` | Conexões TCP abertas de fora para um console | Tudo o que o console abre para fora e o SSH administrativo. Hoje o roteador já não abre outras portas; o bloqueio passa a valer para os mapeamentos de porta (UPnP, E12) quando existirem |
+
+O bloqueio de HTTPS olha só o começo da conexão, como um filtro por SNI de verdade: ele não decifra nada. Com `--dns`
+apontando para um servidor público, o bloqueio de DNS também corta esse servidor, mas a resposta ao reverso privado
+só existe no DNS virtual.
+
+## Atraso, perda e banda
+
+Com a rede ativa, `rede enlace` degrada um sentido de um enlace. O alvo é uma VM (o "cabo" daquele console) ou `wan`
+(a saída da casa para a internet). Os efeitos são temporários: somem ao desligar o último console.
+
+```bash
+./portbench rede enlace casa muos envio --latencia 90 --jitter 5   # o que o muOS manda
+./portbench rede enlace casa muos recepcao --perda 2,5              # o que o muOS recebe
+./portbench rede enlace casa wan recepcao --banda 2000              # o download da casa inteira
+./portbench rede enlace casa muos envio limpar
+./portbench rede estado casa                                        # mostra os efeitos ativos
+```
+
+| Opção | Unidade | Faixa | Efeito |
+|---|---|---|---|
+| `--latencia` | ms, inteiro | 0 a 60000 | atraso fixo somado a cada quadro |
+| `--jitter` | ms, inteiro | 0 a 60000 | variação uniforme de ±jitter em torno da latência, sem reordenar os quadros (um quadro nunca passa o anterior) |
+| `--perda` | %, aceita decimal (`2,5` ou `2.5`) | 0 a 100 | cada quadro é descartado com essa probabilidade, de forma independente |
+| `--banda` | kbit/s (1 kbit = 1000 bits), inteiro | 0 a 10000000 | limite de vazão; 0 é sem limite |
+
+Uma nova chamada muda só as opções informadas e mantém as outras; `limpar` zera aquele sentido. Mudar um sentido
+descarta os quadros que ainda esperavam na fila dele.
+
+**Onde cada alvo age.**
+
+- **VM, `envio`**: tudo o que o console manda, tanto para a LAN quanto para a internet.
+- **VM, `recepcao`**: tudo o que o console recebe, da LAN e da internet.
+- **`wan envio`** e **`wan recepcao`**: só o que sai para a internet ou volta dela. A LAN e os outros consoles da
+  mesma casa não sentem nada.
+
+Um quadro entre dois consoles passa pelo `envio` de quem manda e pela `recepcao` de quem recebe; um quadro para a
+internet passa pelo `envio` da VM e depois pelo `envio` da WAN (e a volta, pela `recepcao` da WAN e depois a da VM).
+Assim, um ping de A para B com 90 ms no envio de A e 40 ms na recepção de B soma ~130 ms ao RTT. O SSH administrativo,
+o DHCP e as respostas do DNS no corte não passam pelas filas, então o acesso pelo agente continua mesmo com 100% de
+perda.
+
+Cada fila guarda até 1024 quadros ou 2 MB; o que passar disso é descartado na chegada. Com pouca banda, essa fila
+também vira atraso, como num roteador doméstico com buffer grande. A precisão é a do relógio do VR (alguns ms) e o
+efeito é medido no comutador, não no rádio: não há Wi-Fi para simular.
+
+## Quedas programadas, eventos e métricas
+
+Uma queda programada corta a internet da casa, ou o "cabo" de um console, por um tempo definido e depois restaura
+sozinha o estado de antes. Serve para medir quanto o port leva para perceber a queda e para se recuperar.
+
+```bash
+./portbench rede interromper casa internet 30          # sem internet por 30 s, a partir de agora
+./portbench rede interromper casa muos 8 --em 60        # cabo do muOS desligado por 8 s, daqui a 1 min
+./portbench rede eventos casa                           # linha do tempo e métricas
+./portbench rede eventos casa --desde 12                # só os eventos depois do número 12
+./portbench rede restaurar casa                         # volta aos valores do cenário
+```
+
+- **Tempos** em segundos, com decimal (`2,5` ou `2.5`): duração de 0,1 a 86400, início (`--em`) de 0 a 86400.
+- **Internet**: como `rede internet off`, a LAN e o SSH continuam. **Cabo de um console**: ele some da LAN e da
+  internet (nada entra nem sai), mas o SSH administrativo continua, para o agente acompanhar o que o port faz. A VM
+  precisa estar conectada à rede; se ela se desligar antes do início, a queda é cancelada e isso aparece nos eventos.
+- **Restauração**: volta ao estado de antes da queda, não ao padrão. Se a internet já estava cortada à mão, continua
+  cortada. Só uma queda por alvo de cada vez (a internet e cada console são alvos diferentes); a segunda é recusada
+  com `conflito`.
+- **`restaurar`** cancela as quedas agendadas e em curso e volta aos valores do cenário: a saída padrão (`domestica`
+  com internet, `lan-offline` sem), sem pausas, sem efeitos de `rede enlace` e sem bloqueios.
+
+Os eventos guardam os últimos 500 acontecimentos da rede desde que o roteador subiu: cada mudança de internet, pausa,
+enlace e bloqueio, com a `origem` (`manual` para a CLI, o agente e a interface; `agendada` para o início de uma queda;
+`restauracao` para a volta), além das conexões e do DHCP de cada console (`console`). Cada evento tem a hora e `t`,
+os segundos desde o início do roteador no relógio monotônico; a janela de uma queda é a diferença de `t` entre o corte
+e a restauração (no ensaio, 20,001 s para 20 s pedidos).
+
+As métricas contam, desde o início do roteador, os quadros e bytes de dados que cada console mandou e recebeu e os que
+passaram pela WAN (sem ARP, DHCP nem SSH administrativo), e os descartes por motivo: `corte` (iria para a internet
+cortada), `pausa` (cabo desligado), `bloqueio`, `enlace_perda` e `enlace_fila` (perda sorteada e fila cheia de `rede
+enlace`). Para medir um intervalo, guarde as métricas antes e subtraia. Tudo isso some quando o último console
+desliga.
 
 ## Voltar ao NAT individual
 

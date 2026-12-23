@@ -106,6 +106,84 @@ class RedesGTK(unittest.TestCase):
             self.assertIn("muos", alerta.get_body())
             alerta.emit("response", "ok")
             enviar.assert_called_once_with(["internet", "casa", "on"])
+        # T08.4: os controles de teste da rede ativa só montam comandos da CLI.
+        ref = f"muos@{lib}"
+        v = dict(v, enlace={"envio": dict(latencia_ms=90, jitter_ms=5, perda_pct=0, banda_kbps=0)})
+        ativa = dict(ativa, clientes=[v], vinculos=[v], internet_permitida=True,
+                     bloqueios=dict(dns=True, udp=False, entrada=False, https=["example.org"]),
+                     interrupcoes=[dict(id=1, alvo="internet", duracao_s=10, inicio="10:00:00",
+                                        fim="10:00:10", estado="ativa")])
+        painel.atualizar(dict(janela.state, redes=[ativa]))
+        rotulos = {w.get_title(): w.get_subtitle() for w in widgets(painel.vista)
+                   if isinstance(w, gui.Adw.ActionRow)}
+        self.assertEqual(rotulos["Bloqueios seletivos"], "DNS, HTTPS example.org")
+        self.assertIn("muos envio: 90 ms ±5, 0%, banda livre", rotulos["Atraso, perda e banda"])
+        self.assertIn("internet por 10 s", rotulos["Quedas programadas"])
+
+        def achar(dlg, tipo, titulo):
+            return next(w for w in widgets(dlg) if isinstance(w, tipo) and w.get_title() == titulo)
+
+        def botao(dlg, rotulo):
+            return next(w for w in widgets(dlg) if isinstance(w, gui.Gtk.Button) and w.get_label() == rotulo)
+
+        with patch.object(painel, "enviar") as enviar:
+            dlg = painel.bloqueios(None, ativa)
+            achar(dlg, gui.Adw.SwitchRow, "Só o DNS").set_active(False)
+            achar(dlg, gui.Adw.SwitchRow, "Só o UDP").set_active(True)
+            next(w for w in widgets(dlg) if isinstance(w, gui.Adw.EntryRow)).set_text("GitHub.com")
+            botao(dlg, "Aplicar").emit("clicked")
+            self.assertEqual(enviar.call_args.args[0], [
+                ["bloqueio", "casa", "dns", "off"], ["bloqueio", "casa", "udp", "on"],
+                ["bloqueio", "casa", "https", "github.com", "on"], ["bloqueio", "casa", "https", "example.org", "off"]])
+            dlg.close()
+
+            dlg = painel.enlace(None, ativa)
+            alvo = achar(dlg, gui.Adw.ComboRow, "Alvo")
+            alvo.set_selected(1)
+            self.assertEqual(achar(dlg, gui.Adw.SpinRow, "Latência (ms)").get_value(), 90)
+            achar(dlg, gui.Adw.SpinRow, "Perda (%)").set_value(2.5)
+            botao(dlg, "Aplicar").emit("clicked")
+            self.assertEqual(enviar.call_args.args[0], ["enlace", "casa", ref, "envio", "--latencia", "90",
+                                                        "--jitter", "5", "--perda", "2.5", "--banda", "0"])
+            achar(dlg, gui.Adw.ComboRow, "Sentido").set_selected(1)
+            self.assertEqual(achar(dlg, gui.Adw.SpinRow, "Latência (ms)").get_value(), 0)
+            alvo.set_selected(0)
+            botao(dlg, "Limpar").emit("clicked")
+            self.assertEqual(enviar.call_args.args[0], ["enlace", "casa", "wan", "recepcao", "limpar"])
+            dlg.close()
+
+            dlg = painel.queda(None, ativa)
+            achar(dlg, gui.Adw.ComboRow, "O que cai").set_selected(1)
+            achar(dlg, gui.Adw.SpinRow, "Duração (s)").set_value(8)
+            achar(dlg, gui.Adw.SpinRow, "Começar daqui a (s)").set_value(5)
+            botao(dlg, "Programar").emit("clicked")
+            self.assertEqual(enviar.call_args.args[0], ["interromper", "casa", ref, "8", "--em", "5"])
+            dlg.close()
+
+            painel.restaurar(None, ativa)
+            janela.get_visible_dialog().emit("response", "ok")
+            self.assertEqual(enviar.call_args.args[0], ["restaurar", "casa"])
+
+        resposta = dict(ok=True, eventos=[dict(n=1, hora="2026-12-23T10:00:00.123-03:00", t=1.5, tipo="internet",
+                                               alvo="wan", valor=False, origem="agendada")],
+                        metricas=dict(desde_s=9, trafego={}, descartes={"corte": 3}), interrupcoes=[])
+        chamadas = []
+        with patch.object(painel, "executar", side_effect=lambda args, pronto, merge: (
+                chamadas.append(args), pronto(True, json.dumps(resposta)))):
+            dlg = painel.eventos(None, ativa)
+            texto = next(w for w in widgets(dlg) if isinstance(w, gui.Gtk.TextView)).get_buffer()
+            conteudo = texto.get_text(texto.get_start_iter(), texto.get_end_iter(), False)
+            self.assertIn("10:00:00.123", conteudo)
+            self.assertIn("Descartes: corte 3", conteudo)
+            dlg.close()
+            # Uma sequência para no primeiro erro.
+            chamadas.clear()
+            respostas = iter([dict(ok=True), dict(ok=False, erro="falhou"), dict(ok=True)])
+            painel.executar.side_effect = lambda args, pronto, merge: (
+                chamadas.append(args), pronto(True, json.dumps(next(respostas))))
+            with patch.object(gui.Adw.AlertDialog, "present"):
+                painel.enviar([["a"], ["b"], ["c"]])
+            self.assertEqual(chamadas, [["rede", "a", "--json"], ["rede", "b", "--json"]])
         with patch.object(gui, "fetch_components"):
             nova = gui.NewVmDialog(janela)
             self.assertIsNone(nova.network.escolha())

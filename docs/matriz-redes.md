@@ -97,6 +97,82 @@ LPD e SSDP. A opção de DNS personalizado foi verificada na resposta DHCP. O en
 dois firmwares usou o DNS virtual. O teste GTK clonou a rede e confirmou o isolamento e a
 reserva editada pelo agente.
 
+## Atraso, perda e banda (T08.2)
+
+Ensaio de 23/12/2026 com `python3 tests/ensaio_enlace.py darkos muos`, em cópias descartáveis (dArkOS trixie 11182026
+e muOS 2606, QEMU 11.1.3). RTT pelo ping de A (dArkOS) para B (muOS) na LAN; internet pelo `curl` de dentro das VMs.
+
+| Etapa | Configuração | Medido | Resultado |
+|---|---|---|---|
+| Linha de base | nenhuma | RTT 1,1 ms; HTTPS ok | — |
+| Efeito no cliente | A envio 90 ms ± 5, B recepção 40 ms | RTT 130,5 ms (+129,4; esperado +130) | ✅ |
+| Perda só em um console | A envio 100% | A sem internet (`curl` 28), B com (`curl` 0); SSH de A ok | ✅ a outra VM fica na linha de base |
+| Efeito só na saída | WAN recepção 100% | A sem internet; RTT da LAN 1,29 ms | ✅ a LAN não sente |
+| Restauração | `limpar` | RTT 1,13 ms; HTTPS ok | ✅ sem efeito residual |
+| Banda | WAN recepção 2000 kbit/s | download de 2 MB a 1785 kbit/s (sem limite: 25306) | ✅ 89% do limite |
+
+A diferença na banda vem dos cabeçalhos (o limite conta o quadro Ethernet inteiro) e da partida lenta do TCP num
+download curto. Tolerância usada no ensaio: RTT +110 a +170 ms para +130 configurado; banda entre 60% e 110% do limite.
+Os testes unitários (`tests/test_enlace.py`) cobrem a ordem com jitter, a perda estatística, a fila de 1024 quadros e
+a separação entre a LAN e a WAN.
+
+## Quedas programadas (T08.3)
+
+Ensaio de 23/12/2026 com `python3 tests/ensaio_interrupcao.py muos darkos`, em cópias descartáveis (muOS 2606 e
+dArkOS trixie 11182026, QEMU 11.1.3). A janela é a diferença de `t` entre o corte e a restauração nos eventos do VR.
+
+| Etapa | Pedido | Medido | Resultado |
+|---|---|---|---|
+| Queda da internet | 20 s, já | janela 20,001 s; as duas VMs com `curl` 28 no meio; `curl` 0 depois | ✅ |
+| Cabo do muOS | 8 s, com o dArkOS pingando a cada 0,2 s | janela 8,001 s; ping perdeu 39 de 75 (esperado ~40); SSH do muOS ok no meio | ✅ |
+| Queda agendada | 60 s, `--em 5` | internet ok antes do início, cortada depois | ✅ |
+| `restaurar` no meio | — | queda cancelada, internet de volta na hora | ✅ |
+
+As métricas do fim do ensaio (quadros e bytes por console e na WAN, descartes `corte` 14 e `pausa` 4) bateram com o
+tráfego gerado. Desde então, os quadros da LAN destinados a um console com o cabo desligado também contam como
+`pausa`.
+
+## Tolerâncias da emulação (T08.4)
+
+Medidas contra a linha de base de cada ensaio (dArkOS e muOS, PC com Fedora 45 e QEMU 11.1.3). Valem para o
+comutador; o que acontece dentro do convidado (o kernel e o CFW) soma o seu próprio atraso.
+
+| Controle | Pedido | Medido | Tolerância usada nos ensaios |
+|---|---|---|---|
+| Latência | +130 ms no RTT (90 + 40) | +129,4 ms e +131,9 ms em duas rodadas | ±20 ms sobre o RTT da linha de base |
+| Jitter | ±5 ms | sem reordenação (por construção) | — |
+| Perda | 100% num console ou na WAN | nada passa; o outro alvo segue na linha de base (RTT 1,1–1,3 ms) | exata |
+| Perda parcial | 30% | 1250–1550 de 2000 nos testes unitários | estatística |
+| Banda | 2000 kbit/s | 1785 kbit/s num download de 2 MB (89%) | 60% a 110% do limite |
+| Queda programada | 20 s e 8 s | 20,001 s e 8,001 s | ±0,3 s |
+| Bloqueio por SNI | `https github.com` | falha em 1,8 s (RST), contando ~1,7 s do SSH | menos de 5 s |
+| Bloqueio de DNS | `dns` | nomes falham no tempo limite do resolvedor do CFW (9,5 s no dArkOS) | depende do CFW |
+
+O relógio do VR é o do Python no PC: sob carga do host, as filas podem atrasar alguns milissegundos a mais. A banda
+conta o quadro Ethernet inteiro, então a vazão útil do TCP fica abaixo do limite. Os controles estão na CLI
+(`rede enlace`, `rede bloqueio`, `rede interromper`, `rede eventos`, `rede restaurar`), no agente (os mesmos, em
+JSON) e na interface (grupo **Testes de rede** da rede ativa, coberto por `tests/test_gui_redes.py`).
+
+## Bloqueios seletivos (T08.5)
+
+Ensaio de 23/12/2026 com `python3 tests/ensaio_bloqueios.py darkos muos`, em cópias descartáveis (dArkOS trixie
+11182026 e muOS 2606, QEMU 11.1.3). Medido no dArkOS pelo SSH: `curl` a `https://1.1.1.1/` (IP), `example.org`
+(nome), `github.com` e `api.github.com`, mais a sonda `tests/sonda_udp.c` (DNS direto a 1.1.1.1:53). A LAN foi
+conferida com o `dupla` (descoberta UDP e troca TCP entre os dois consoles). Os tempos incluem ~1,7 s do SSH.
+
+| Bloqueio | IP | Nome | GitHub e API | UDP para fora | LAN | Resultado |
+|---|---|---|---|---|---|---|
+| nenhum | 0 | 0 | 0 | ok | ✅ | ✅ linha de base |
+| `dns` | 0 | 28 (9,5 s) | 28 | falha | ✅ | ✅ só os nomes caem |
+| `udp` | 0 | 0 | 0 | falha | ✅ | ✅ o HTTPS ao catálogo continua |
+| `https github.com` | 0 | 0 | 35 em 1,8 s (RST) | ok | — | ✅ só o GitHub cai, na hora |
+| `entrada` | 0 | 0 | 0 | ok | ✅ | ✅ nada muda para o console (ainda sem mapeamentos do E12) |
+| `limpar` depois de `dns` + `udp` | 0 | 0 | 0 | ok | — | ✅ volta à linha de base com a rede ativa |
+
+Cada bloqueio foi desfeito sem reiniciar a rede, e o SSH administrativo funcionou em todas as etapas. Ainda não
+testado: KNULLI com o bloqueio de DNS (o reverso privado deve manter o SSH), um ClientHello sem SNI e o bloqueio de
+entrada com mapeamentos de porta. A reação do KMP a cada bloqueio fica para quando ele estiver nas VMs.
+
 ## Distribuição e recuperação
 
 `./portbench setup --estado` informa em `redes` se há `ip` e os recursos QEMU `user`, `hubport` e `stream`. A consulta não inicia VMs. O instalador por usuário, RPM e DEB usam a seleção de arquivos de `lib/instalar.sh`. O RPM foi gerado sem instalação e conferido com `rpm -qlp` e `rpm -qpR`. Inclui o diagnóstico, a tela GTK e o exemplo, com dependências iproute e qemu-system-aarch64. O DEB declara iproute2 e qemu-system-arm. Conforme o [registro do E07](plano-redes.md#e07--validação-e-distribuição-do-mvp), o DEB foi gerado em um contêiner Debian trixie e o diagnóstico de rede respondeu com o QEMU 10.0.

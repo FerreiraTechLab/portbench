@@ -127,10 +127,10 @@ Andamento em 22/12 ([matriz](matriz-redes.md)): muOS + dArkOS passaram em tudo. 
 **P1.** Depende de M1.
 
 - [x] T08.1 Permitir clonar um cenário e editar faixa DHCP, reservas, DNS, isolamento entre clientes e política de saída. Incluir o perfil de visitantes com internet e sem comunicação entre consoles.
-- [ ] T08.5 Bloqueios seletivos na política de saída, aplicados pelo comutador (que já vê cada pacote e aplica o corte geral): só o DNS (UDP e TCP 53, inclusive o DNS virtual); só o HTTPS para um domínio, como o do GitHub (pelo SNI do TLS no início da conexão, conferido contra os IPs resolvidos); só o UDP (trackers UDP, DHT e uTP caem, o TCP segue); só as conexões de entrada (sem mapeamentos de E12 e sem portas abertas, com o SSH administrativo preservado). Para o KMP, cada um mostra uma mensagem diferente e força outro caminho de descoberta: registrar, por bloqueio, o que o cliente mostra e por onde ele se recupera.
-- [ ] T08.2 Aplicar latência, variação de atraso, perda e limite de banda por direção. Definir unidades e separar o efeito no cliente do efeito na saída do VR.
-- [ ] T08.3 Programar interrupções com duração definida e restauração automática. Expor eventos, métricas e opção de voltar aos valores do cenário.
-- [ ] T08.4 Expor os controles na CLI, no agente e na GUI. Medir resultados contra uma linha de base e documentar tolerâncias da emulação.
+- [x] T08.5 Bloqueios seletivos na política de saída, aplicados pelo comutador (que já vê cada pacote e aplica o corte geral): só o DNS (UDP e TCP 53, inclusive o DNS virtual); só o HTTPS para um domínio, como o do GitHub (pelo SNI do TLS no início da conexão, conferido contra os IPs resolvidos); só o UDP (trackers UDP, DHT e uTP caem, o TCP segue); só as conexões de entrada (sem mapeamentos de E12 e sem portas abertas, com o SSH administrativo preservado). Para o KMP, cada um mostra uma mensagem diferente e força outro caminho de descoberta: registrar, por bloqueio, o que o cliente mostra e por onde ele se recupera.
+- [x] T08.2 Aplicar latência, variação de atraso, perda e limite de banda por direção. Definir unidades e separar o efeito no cliente do efeito na saída do VR.
+- [x] T08.3 Programar interrupções com duração definida e restauração automática. Expor eventos, métricas e opção de voltar aos valores do cenário.
+- [x] T08.4 Expor os controles na CLI, no agente e na GUI. Medir resultados contra uma linha de base e documentar tolerâncias da emulação.
 
 **Aceite.** Uma VM sofre perda e atraso enquanto outra permanece na linha de base. A restauração remove os efeitos e preserva o acesso administrativo. Cada bloqueio seletivo de T08.5 derruba só o que promete (ex.: com "só UDP", o HTTPS ao catálogo continua) e é desfeito sem reiniciar a rede.
 

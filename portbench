@@ -50,6 +50,9 @@
 #   portbench rede desconectar <rede> <vm>    volta ao NAT individual
 #   portbench rede enlace <rede> <wan|VM> <envio|recepcao> limpar|[--latencia MS] [--jitter MS] [--perda PCT] [--banda KBIT/S]
 #   portbench rede internet <rede> on|off     permite ou corta a saída da rede ativa
+#   portbench rede bloqueio <rede> dns|udp|entrada|https <domínio> on|off, ou limpar: bloqueios seletivos
+#   portbench rede interromper <rede> internet|<VM> <segundos> [--em S]   queda com restauração automática
+#   portbench rede eventos <rede> [--desde N]   linha do tempo e métricas; rede restaurar <rede>: valores do cenário
 #   portbench rede remover <rede>             somente se a rede estiver vazia e parada
 #   portbench agente rede ...                 mesmas operações em JSON, exceto remover
 #   portbench agente <subcomando> ...         para agentes (Claude Code, Codex, Copilot...): respostas em JSON, nada

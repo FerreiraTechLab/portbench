@@ -12,8 +12,10 @@ DIRECOES = ("envio", "recepcao")
 
 
 class Fila:
-    def __init__(self, config):
+    def __init__(self, config, contagem=None):
         self.config = config
+        # Descartes ficam fora da fila para sobreviver a uma troca de configuração (T08.3).
+        self.contagem = contagem if contagem is not None else dict(perda=0, fila=0)
         self.livre = self.ultimo = 0
         self.pendentes = set()
         self.bytes = 0
@@ -28,12 +30,14 @@ class Fila:
     def passar(self, quadro, entregar, *args):
         cfg = self.config
         if cfg["perda_pct"] and random.random() * 100 < cfg["perda_pct"]:
+            self.contagem["perda"] += 1
             return
         if not (cfg["banda_kbps"] or cfg["latencia_ms"] or cfg["jitter_ms"]):
             entregar(quadro, *args)
             return
         # Descarte na cauda. Uma rajada não deve consumir a memória do host.
         if len(self.pendentes) >= 1024 or self.bytes + len(quadro) > 2 * 1024 * 1024:
+            self.contagem["fila"] += 1
             return
         loop = asyncio.get_running_loop()
         agora = loop.time()
@@ -60,6 +64,7 @@ class Fila:
 class Enlaces:
     def __init__(self):
         self.filas = {}
+        self.contagens = {}  # (vm, direção) -> descartes por perda e por fila cheia
 
     def configurar(self, vm, direcao, ajustes):
         redes.exigir(direcao in DIRECOES and isinstance(ajustes, dict), "direção ou parâmetros inválidos")
@@ -78,7 +83,7 @@ class Enlaces:
             anterior.cancelar()
             del self.filas[chave]
         if any(cfg.values()):
-            self.filas[chave] = Fila(cfg)
+            self.filas[chave] = Fila(cfg, self.contagens.setdefault(chave, dict(perda=0, fila=0)))
 
     def resumo(self, vm):
         return {d: self.filas[vm, d].config.copy() for d in DIRECOES if (vm, d) in self.filas}

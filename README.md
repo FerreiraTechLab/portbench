@@ -163,8 +163,14 @@ o isolamento e a saída de internet. Consulte o [guia de configuração](docs/re
 Na interface, abra **Redes → Nova rede**, escolha a rede ao criar a VM ou nos detalhes da VM desligada, e abra a rede
 para ver os consoles e cortar ou restaurar a internet.
 
+Com a rede ativa, `./portbench rede bloqueio casa dns|udp|entrada on` ou `rede bloqueio casa https github.com on`
+derruba só uma parte da saída ([bloqueios seletivos](docs/redes.md#bloqueios-seletivos)), e
+`./portbench rede interromper casa internet 30` simula uma queda com volta automática
+([quedas programadas](docs/redes.md#quedas-programadas-eventos-e-métricas)).
+
 **Limites.** Só IPv4, numa faixa privada /24, com até 16 VMs por rede. O ping funciona entre consoles, mas não para
-fora (só TCP e UDP saem). Ainda não há IPv6, atraso, perda nem UPnP. O isolamento é para testes, não um firewall. Os
+fora (só TCP e UDP saem). Ainda não há IPv6 nem UPnP. Atraso, perda e banda por console ou na saída da casa ficam em `rede enlace`
+([docs/redes.md](docs/redes.md#atraso-perda-e-banda)). O isolamento é para testes, não um firewall. Os
 CFWs já testados estão na [matriz](docs/matriz-redes.md), e o que a rede virtual não reproduz, em
 [fidelidade](docs/fidelidade.md#rede-virtual).
 

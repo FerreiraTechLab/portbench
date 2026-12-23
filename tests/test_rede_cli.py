@@ -130,6 +130,75 @@ class Contrato(unittest.TestCase):
         self.chamar("criar", "casa")
         self.assertEqual(self.chamar("internet", "casa", "on", codigo=1)["codigo_erro"], "rede_inativa")
 
+    def test_enlace(self):
+        self.chamar("criar", "casa")
+        for args in (("casa", "wan"), ("casa", "wan", "ida", "limpar"), ("casa", "wan", "envio", "--atraso", "5"),
+                     ("casa", "wan", "envio", "--latencia"), ("casa", "wan", "envio", "--latencia", "1.5"),
+                     ("casa", "wan", "envio", "--latencia", "5", "--latencia", "6")):
+            self.assertEqual(self.chamar("enlace", *args, codigo=2)["codigo_erro"], "uso")
+        for args in (("--perda", "101"), ("--latencia", "-1"), ("--banda", "10000001")):
+            self.assertEqual(self.chamar("enlace", "casa", "wan", "envio", *args, codigo=1)["codigo_erro"],
+                             "configuracao_invalida")
+        self.assertEqual(self.chamar("enlace", "casa", "wan", "envio", "--perda", "1", codigo=1)["codigo_erro"],
+                         "rede_inativa")
+        config = dict(latencia_ms=80, jitter_ms=0, perda_pct=2.5, banda_kbps=0)
+        with patch.object(cli.roteador.Gerente, "comando", return_value=dict(enlace_wan={"envio": config})) as comando:
+            d, rc = cli.resposta(["enlace", "casa", "wan", "envio", "--latencia", "80", "--perda", "2,5"], True)
+            self.assertEqual(rc, 0)
+            comando.assert_called_once_with("enlace", None, dict(direcao="envio",
+                                                                 ajustes=dict(latencia_ms=80, perda_pct=2.5)))
+            self.assertIn("latência 80 ms", cli.texto(d))
+            self.assertIn("banda livre", cli.texto(d))
+            cli.resposta(["enlace", "casa", "wan", "recepcao", "limpar"], True)
+            self.assertEqual(comando.call_args.args[2], dict(direcao="recepcao", ajustes={}))
+
+    def test_interromper_restaurar_eventos(self):
+        self.chamar("criar", "casa")
+        for args in (("interromper", "casa", "internet"), ("interromper", "casa", "internet", "dez"),
+                     ("interromper", "casa", "internet", "5", "--depois", "1"), ("restaurar",),
+                     ("eventos", "casa", "--desde"), ("eventos", "casa", "--desde", "x")):
+            self.assertEqual(self.chamar(*args, rede=True, codigo=2)["codigo_erro"], "uso", args)
+        for args in (("interromper", "casa", "internet", "5"), ("restaurar", "casa"), ("eventos", "casa")):
+            self.assertEqual(self.chamar(*args, codigo=1)["codigo_erro"], "rede_inativa", args)
+        item = dict(id=1, alvo="internet", duracao_s=2.5, inicio="10:00:00", fim="10:00:03", estado="ativa")
+        evento = dict(n=1, hora="2026-12-23T10:00:00.123-03:00", t=1.5, tipo="internet", alvo="wan",
+                      valor=False, origem="agendada")
+        resposta = dict(estado="ativa", internet_permitida=False, interrupcoes=[item], eventos=[evento],
+                        bloqueios=dict(dns=False, udp=False, entrada=False, https=[]),
+                        metricas=dict(desde_s=9.0, trafego={"wan": {"enviados": dict(quadros=3, bytes=300)}},
+                                      descartes={"corte": 4}))
+        with patch.object(cli.roteador.Gerente, "comando", return_value=resposta) as comando:
+            d, rc = cli.resposta(["interromper", "casa", "internet", "2,5", "--em", "1"], True)
+            self.assertEqual(rc, 0)
+            comando.assert_called_once_with("interromper", None, dict(duracao=2.5, em=1))
+            self.assertIn("internet por 2.5 s, 10:00:00 a 10:00:03 (ativa)", cli.texto(d))
+            d, _ = cli.resposta(["eventos", "casa", "--desde", "0"], True)
+            self.assertEqual(comando.call_args.kwargs["valor"], 0)
+            texto = cli.texto(d)
+            self.assertIn("10:00:00.123  +1.500s  internet  wan  False  (agendada)", texto)
+            self.assertIn("descartes: corte 4", texto)
+            d, _ = cli.resposta(["restaurar", "casa"], True)
+            self.assertIn("restaurada aos valores do cenário", cli.texto(d))
+
+    def test_bloqueio(self):
+        self.chamar("criar", "casa")
+        for args in (("casa",), ("casa", "icmp", "on"), ("casa", "dns", "sim"), ("casa", "https", "on"),
+                     ("casa", "https", "github.com"), ("casa", "dns", "on", "x")):
+            self.assertEqual(self.chamar("bloqueio", *args, codigo=2)["codigo_erro"], "uso")
+        self.assertEqual(self.chamar("bloqueio", "casa", "https", "github", "on", codigo=1)["codigo_erro"],
+                         "configuracao_invalida")
+        self.assertEqual(self.chamar("bloqueio", "casa", "udp", "on", codigo=1)["codigo_erro"], "rede_inativa")
+        resposta = dict(estado="ativa", internet_permitida=True,
+                        bloqueios=dict(dns=False, udp=False, entrada=False, https=["github.com"]))
+        with patch.object(cli.roteador.Gerente, "comando", return_value=resposta) as comando:
+            d, rc = cli.resposta(["bloqueio", "casa", "https", "GitHub.com.", "on"], True)
+            self.assertEqual(rc, 0)
+            comando.assert_called_once_with("bloqueio", valor=dict(tipo="https", ativo=True, dominio="github.com"))
+            self.assertIn("https github.com", cli.texto(d))
+            self.assertEqual(cli.resposta(["bloqueio", "casa", "limpar"], True)[1], 0)
+            self.assertEqual(comando.call_args.kwargs["valor"], dict(tipo="limpar"))
+        self.assertIn("bloqueios: nenhum", cli.texto(self.chamar("estado", "casa")))
+
     def test_ambigua_ou_ligada(self):
         self.chamar("criar", "casa")
         a = dict(id="muos@pc", name="muos", running=True, lib=str(self.lib))

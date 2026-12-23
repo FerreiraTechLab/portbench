@@ -55,6 +55,20 @@ def verificar(pasta, modos):
     if medir("Restaurado") > base + 30:
         raise RuntimeError("Efeito residual")
 
+    def baixar(etapa):
+        # 2 MB de um servidor de teste de velocidade; o curl informa a média em bytes/s.
+        url = "https://speed.cloudflare.com/__down?bytes=2000000"
+        taxa = float(ssh(a, f"curl -4 -s -o /dev/null --max-time 40 -w '%{{speed_download}}' '{url}'") or 0)
+        print(etapa, "download", round(taxa * 8 / 1000), "kbit/s", flush=True)
+        return taxa * 8 / 1000
+
+    livre = baixar("Sem limite")
+    enlace("wan", "recepcao", "--banda", "2000")
+    limitado = baixar("WAN 2000 kbit/s")
+    enlace("wan", "recepcao", "limpar")
+    if livre < 4000 or not 1200 <= limitado <= 2200:
+        raise RuntimeError("Limite de banda fora da tolerância")
+
 
 if __name__ == "__main__":
     main(sys.argv[1:], None, verificar)

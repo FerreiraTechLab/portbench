@@ -32,6 +32,11 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 | `rede conectar <rede> <vm>` | associa uma VM desligada, substituindo o vínculo anterior |
 | `rede desconectar <rede> <vm>` | devolve uma VM desligada ao NAT individual |
 | `rede internet <rede> on\|off` | altera a saída da rede ativa para todos os seus clientes |
+| `rede enlace <rede> <wan\|VM> <envio\|recepcao> limpar` ou `--latencia MS --jitter MS --perda PCT --banda KBIT/S` | atraso, perda e banda num sentido, na rede ativa |
+| `rede interromper <rede> internet\|<VM> <segundos> [--em S]` | queda da internet ou do cabo de um console, com restauração automática |
+| `rede eventos <rede> [--desde N]` | linha do tempo (com `t` em segundos) e métricas de tráfego e descartes |
+| `rede restaurar <rede>` | cancela quedas e volta aos valores do cenário (sem pausas, enlaces nem bloqueios) |
+| `rede bloqueio <rede> dns\|udp\|entrada on\|off`, `https <domínio> on\|off` ou `limpar` | bloqueios seletivos da saída, na rede ativa, sem reiniciá-la |
 | `ligar <vm> [--sem-menu]` | liga com a tela por D-Bus e espera o QEMU subir (o CFW ainda leva ~20–40 s) |
 | `desligar <vm>` | desliga pelo próprio CFW; nunca força |
 | `espera-tela <vm> [png] [--estavel S] [--max S]` | captura quando a imagem para de mudar por S s (padrão 1, máximo 15) |
@@ -59,8 +64,14 @@ que já foi testado em cada CFW está na [matriz](docs/matriz-redes.md).
 - **Corte** (`rede internet <rede> off`). LAN, DHCP e SSH continuam. O DNS da LAN responde na hora com erro, como um
   roteador de casa sem WAN: `curl` dá 6 para um nome e 28 para um IP ou para um nome que já estava em cache. É o
   esperado, não um defeito.
+- **Bloqueios seletivos** (`rede bloqueio`). Cada um derruba só uma parte da saída e aparece em `bloqueios` no
+  `rede estado`; a tabela do que cai e do que continua está em [docs/redes.md](docs/redes.md#bloqueios-seletivos).
+  Com `https <domínio>`, o `curl` falha na hora (RST); com `dns`, nomes dão 6 ou 28 e IPs passam.
+- **Quedas programadas** (`rede interromper`). Para medir a recuperação de um port, compare o `t` dos eventos do
+  corte e da restauração com o `log.txt` do port. Durante o cabo desligado, o SSH administrativo continua. Ao
+  terminar um teste, `rede restaurar` devolve a rede ao cenário.
 - **Limites.** Só IPv4, até 16 VMs por rede. Ping entre consoles funciona; para fora, não (só TCP e UDP saem). Não há
-  IPv6, atraso nem perda simulados.
+  IPv6. Atraso, perda e banda por VM ou na WAN: `rede enlace` ([docs/redes.md](docs/redes.md#atraso-perda-e-banda)).
 - **Falhas.** Leia `codigo_erro` e `erro`. Com `dependencia_ausente`, confira `./portbench setup --estado`. Com
   `falha_inicio` ou `erro_vr`, o log do VR fica em `$XDG_RUNTIME_DIR/pbvr-<uid>/<id da rede>/log`; ligue de novo.
   `ocupado` quer dizer que o VR anterior ainda está encerrando: espere. Uma VM "ligada sem conexão ao VR" perdeu a

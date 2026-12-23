@@ -87,12 +87,14 @@ def _reverso_privado(rotulos):
     return rede.is_private
 
 
-def resposta_dns_offline(q, dns):
+def resposta_dns_offline(q, dns, apenas_reverso=False):
     """Resposta do DNS da LAN (.3) com a internet cortada, como um roteador doméstico sem WAN.
 
     O roteador de casa continua respondendo na hora: NXDOMAIN para o reverso de IPs privados e
     SERVFAIL para o resto. Descartar a consulta faz quem resolve nomes travar até o tempo limite;
     o Dropbear do KNULLI, por exemplo, procura o nome do cliente antes do banner e o SSH caía.
+    Com apenas_reverso (bloqueio de DNS, T08.5), só o reverso privado é respondido: o resto fica
+    sem resposta, que é o efeito que o bloqueio quer mostrar.
     """
     if (len(q) < 54 or q[12:15] != IP + b"\x45" or q[23] != 17 or q[30:34] != dns
             or q[36:38] != b"\x005" or int.from_bytes(q[20:22], "big") & 0x3fff):
@@ -113,7 +115,10 @@ def resposta_dns_offline(q, dns):
     pergunta = pedido[12:i + 5]
     opcode = pedido[2] >> 3 & 15
     tipo = int.from_bytes(pedido[i + 1:i + 3], "big")
-    rcode = 4 if opcode else 3 if tipo == 12 and _reverso_privado(rotulos) else 2
+    reverso = not opcode and tipo == 12 and _reverso_privado(rotulos)
+    if apenas_reverso and not reverso:
+        return None
+    rcode = 4 if opcode else 3 if reverso else 2
     cabecalho = (pedido[:2] + bytes([0x80 | pedido[2] & 0x79, 0x80 | rcode])
                  + b"\0\1" + bytes(6))
     return (q[6:12] + b"\x52\x55" + dns + IP

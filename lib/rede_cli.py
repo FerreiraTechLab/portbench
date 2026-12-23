@@ -24,10 +24,44 @@ USO = {
     "conectar": "<rede> <vm>",
     "desconectar": "<rede> <vm>",
     "internet": "<rede> on|off",
+    "bloqueio": "<rede> dns|udp|entrada on|off | <rede> https <domínio> on|off | <rede> limpar",
+    "interromper": "<rede> internet|<VM> <segundos> [--em SEGUNDOS]",
+    "restaurar": "<rede>",
+    "eventos": "<rede> [--desde N]",
     "enlace": "<rede> <wan|VM> <envio|recepcao> limpar|[--latencia MS] [--jitter MS] "
               "[--perda PCT] [--banda KBIT/S]",
     "remover": "<rede>",
 }
+
+
+SEM_BLOQUEIOS = dict(dns=False, udp=False, entrada=False, https=[])
+
+
+def descrever_bloqueios(b):
+    nomes = [k for k in ("dns", "udp", "entrada") if b.get(k)] + [f"https {d}" for d in b.get("https", [])]
+    return "bloqueios: " + (", ".join(nomes) if nomes else "nenhum")
+
+
+def descrever_interrupcao(i):
+    return f"interrupção {i['id']}: {i['alvo']} por {i['duracao_s']} s, {i['inicio']} a {i['fim']} ({i['estado']})"
+
+
+def texto_eventos(d):
+    linhas = []
+    for e in d["eventos"]:
+        valor = e["valor"]
+        if isinstance(valor, dict):
+            valor = " ".join(f"{k}={v}" for k, v in valor.items())
+        linhas.append(f"{e['n']:>4}  {e['hora'][11:23]}  +{e['t']:.3f}s  {e['tipo']}  {e['alvo'] or ''}  "
+                      f"{'' if valor is None else valor}  ({e['origem']})")
+    m = d["metricas"]
+    linhas.append(f"Métricas em {m['desde_s']} s:")
+    for alvo, sentidos in sorted(m["trafego"].items()):
+        linhas.append(f"  {alvo}  " + "  ".join(f"{s} {c['quadros']} quadros/{c['bytes']} bytes"
+                                               for s, c in sorted(sentidos.items())))
+    linhas.append("  descartes: " + (", ".join(f"{k} {v}" for k, v in sorted(m["descartes"].items())) or "nenhum"))
+    linhas.extend(descrever_interrupcao(i) for i in d["interrupcoes"])
+    return "\n".join(linhas)
 
 
 def inventario():
@@ -68,7 +102,8 @@ def resumo(r, encontrados, estado=None):
     net = ipaddress.IPv4Network(r["subrede"])
     cfg = redes.opcoes(r)
     return dict(id=r["id"], rede=r["nome"], isolamento=cfg["isolamento"], saida_padrao=cfg["saida"],
-                enlace_wan=estado.get("enlace_wan", {}),
+                enlace_wan=estado.get("enlace_wan", {}), bloqueios=estado.get("bloqueios", SEM_BLOQUEIOS),
+                interrupcoes=estado.get("interrupcoes", []),
                 dns_configurado=cfg["dns"], cenario=r["cenario"], subrede=r["subrede"],
                 gateway=str(net[2]), dns=redes.dns_dhcp(r), dhcp=r["dhcp"], estado=estado["estado"],
                 internet_permitida=estado["internet_permitida"], internet_observada=estado["internet_observada"],
@@ -138,6 +173,62 @@ def alterar_enlace(params, uso):
     return dict(rede=nome, alvo=alvo, enlace=config)
 
 
+def alterar_bloqueio(params, uso):
+    if len(params) == 2 and params[1] == "limpar":
+        valor = dict(tipo="limpar")
+    elif len(params) == 3 and params[1] in roteador.bloqueios.TIPOS and params[2] in ("on", "off"):
+        valor = dict(tipo=params[1], ativo=params[2] == "on", dominio=None)
+    elif len(params) == 4 and params[1] == "https" and params[3] in ("on", "off"):
+        dominio = params[2].lower().rstrip(".")
+        redes.exigir(roteador.bloqueios.dominio_valido(dominio), f"domínio inválido: {params[2]}")
+        valor = dict(tipo="https", ativo=params[3] == "on", dominio=dominio)
+    else:
+        raise redes.ErroRede("uso", uso)
+    r = redes.rede(redes.Cadastro().ler(), params[0])
+    estado = roteador.Gerente(r).comando("bloqueio", valor=valor)
+    return dict(rede=r["nome"], id=r["id"], bloqueios=estado["bloqueios"],
+                internet_permitida=estado["internet_permitida"])
+
+
+def segundos(texto, uso):
+    try:
+        valor = float(texto.replace(",", "."))
+    except ValueError as erro:
+        raise redes.ErroRede("uso", uso) from erro
+    return int(valor) if valor.is_integer() else valor
+
+
+def vm_da_rede(r, referencia):
+    atual = inventario()
+    redes.por_id(atual)
+    vm = redes.identidade(redes.resolver(atual, referencia))
+    redes.exigir(vm and any(v["id"] == vm for v in r["vinculos"]), "VM sem vínculo com a rede", "vinculo_diferente")
+    return vm
+
+
+def interromper(params, uso):
+    redes.exigir(len(params) in (3, 5) and (len(params) == 3 or params[3] == "--em"), uso, "uso")
+    nome, alvo, duracao = params[:3]
+    valor = dict(duracao=segundos(duracao, uso), em=segundos(params[4], uso) if len(params) == 5 else 0)
+    r = redes.rede(redes.Cadastro().ler(), nome)
+    vm = None if alvo == "internet" else vm_da_rede(r, alvo)
+    estado = roteador.Gerente(r).comando("interromper", vm, valor)
+    return dict(rede=nome, id=r["id"], interrupcoes=estado["interrupcoes"],
+                internet_permitida=estado["internet_permitida"])
+
+
+def listar_eventos(params, uso):
+    redes.exigir(len(params) in (1, 3) and (len(params) == 1 or params[1] == "--desde"), uso, "uso")
+    try:
+        desde = int(params[2]) if len(params) == 3 else 0
+    except ValueError as erro:
+        raise redes.ErroRede("uso", uso) from erro
+    r = redes.rede(redes.Cadastro().ler(), params[0])
+    estado = roteador.Gerente(r).comando("eventos", valor=desde)
+    return dict(rede=r["nome"], id=r["id"], eventos=estado["eventos"], metricas=estado["metricas"],
+                interrupcoes=estado["interrupcoes"])
+
+
 def executar(args, agente=False, *, inventario_atual=None):
     permitidos = {k: v for k, v in USO.items() if not agente or k != "remover"}
     if not args or args[0] in ("-h", "--help", "ajuda", "help"):
@@ -149,6 +240,18 @@ def executar(args, agente=False, *, inventario_atual=None):
     c = redes.Cadastro()
     if acao == "enlace":
         return alterar_enlace(params, uso)
+    if acao == "bloqueio":
+        return alterar_bloqueio(params, uso)
+    if acao == "interromper":
+        return interromper(params, uso)
+    if acao == "eventos":
+        return listar_eventos(params, uso)
+    if acao == "restaurar":
+        redes.exigir(len(params) == 1, uso, "uso")
+        r = redes.rede(c.ler(), params[0])
+        estado = roteador.Gerente(r).comando("restaurar")
+        return dict(rede=r["nome"], id=r["id"], restaurada=True, internet_permitida=estado["internet_permitida"],
+                    bloqueios=estado["bloqueios"], interrupcoes=estado["interrupcoes"])
     if acao == "clonar":
         redes.exigir(len(params) == 2 or len(params) == 4 and params[2] == "--subrede", uso, "uso")
         nova = c.criar(params[1], origem=params[0], subrede=params[3] if len(params) == 4 else None)
@@ -226,8 +329,16 @@ def texto(d):
                          f"{len(r['clientes'])}/{len(r['vinculos'])} conectadas  {politica(r)}"
                          for r in d["redes"]) or "Nenhuma rede cadastrada."
     nome = d["rede"]
+    if "eventos" in d:
+        return texto_eventos(d)
+    if d.get("restaurada"):
+        return f"{nome} restaurada aos valores do cenário ({politica(d)}, sem bloqueios, enlaces nem pausas)."
+    if "interrupcoes" in d and "vinculos" not in d:
+        return "\n".join(descrever_interrupcao(i) for i in d["interrupcoes"]) or f"{nome} sem interrupções"
     if "enlace" in d:
         return "\n".join(descrever_enlace(d["alvo"], d["enlace"])) or f"{d['alvo']} sem efeitos"
+    if "bloqueios" in d and "vinculos" not in d:
+        return f"{nome}  {descrever_bloqueios(d['bloqueios'])}"
     if d.get("editada"):
         return f"Rede {nome} atualizada."
     if "vinculos" in d:
@@ -237,6 +348,8 @@ def texto(d):
                   f"ID {d['id']}  {d['subrede']}  gateway {d['gateway']}  DNS {d['dns']}",
                   f"DHCP {d['dhcp']['inicio']} a {d['dhcp']['fim']}  "
                   f"isolamento {'on' if d['isolamento'] else 'off'}  saída padrão {'on' if d['saida_padrao'] else 'off'}"]
+        linhas.append(descrever_bloqueios(d["bloqueios"]))
+        linhas.extend(descrever_interrupcao(i) for i in d["interrupcoes"])
         linhas.extend(descrever_enlace("WAN", d["enlace_wan"]))
         for v in d["vinculos"]:
             situacao = "conectada" if v["conectada"] else "desligada" if v["disponivel"] else "indisponível"

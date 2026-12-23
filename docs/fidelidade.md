@@ -52,8 +52,11 @@ mudo. Isso importa: o Dropbear do KNULLI procura o nome de quem conecta, e com o
 * Wi-Fi: não há rádio, sinal, latência variável, roaming nem economia de energia da placa. A interface no convidado é
   uma placa cabeada virtual, e um CFW que espera `wlan0` pode se comportar diferente.
 * A saída passa pelo SLIRP do QEMU, que faz NAT no espaço do usuário: não é o NAT do roteador de casa nem o CGNAT da
-  operadora. Ainda não há UPnP/NAT-PMP, hairpin, nem simulação de atraso, perda ou bloqueios seletivos (planejados em
-  [plano-redes.md](plano-redes.md)).
+  operadora. Ainda não há UPnP/NAT-PMP nem hairpin (planejados em [plano-redes.md](plano-redes.md)). Atraso, perda e banda
+  são simulados no comutador ([redes.md](redes.md#atraso-perda-e-banda)): perda independente por quadro, jitter
+  sem reordenação e um buffer fixo, sem as rajadas de perda, a retransmissão da camada de enlace nem a variação de
+  sinal de um Wi-Fi real. Os bloqueios seletivos (só DNS, só UDP, só o HTTPS de um domínio, só a
+  entrada) existem, mas o de HTTPS olha só o SNI: um cliente com ECH ou sem SNI só é barrado pelo IP resolvido.
 * Só TCP e UDP saem. ICMP para fora (ping, traceroute), IPv6, fragmentos e opções IPv4 são descartados; entre consoles,
   o ping funciona.
 * O kernel do convidado é o genérico da VM, então o comportamento fino de sockets (buffers, temporizações, opções)

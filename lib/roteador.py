@@ -16,10 +16,12 @@ import threading
 import time
 
 if __package__:
-    from . import enlace, redes, rede_ipv4 as ip
+    from . import bloqueios, enlace, eventos, redes, rede_ipv4 as ip
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import bloqueios
     import enlace
+    import eventos
     import redes
     import rede_ipv4 as ip
 
@@ -155,7 +157,102 @@ class Roteador:
         self.qemu = self.wan = None
         self.ssh = set()
         self.enlaces = enlace.Enlaces()
+        self.bloqueios = bloqueios.Bloqueios()
         self.geracao_wan = 0
+        self.registro = eventos.Registro()
+        self.interrupcoes = {}  # id -> interrupção agendada ou em curso (T08.3)
+        self.n_interrupcao = 0
+
+    def nome(self, vm):
+        return "wan" if vm is None else self.vms[vm]["nome"]
+
+    def _internet(self, valor, origem="manual"):
+        anterior = self.estado.permitida
+        self.estado.internet(valor)
+        if anterior != valor:
+            self.geracao_wan += 1
+            self.enlaces.esvaziar(None)
+            self.registro.anotar("internet", "wan", valor, origem)
+
+    def _pausa(self, vm, valor, origem="manual"):
+        if valor == (vm in self.pausas):
+            return
+        if valor:
+            self.enlaces.esvaziar(vm)
+        (self.pausas.add if valor else self.pausas.discard)(vm)
+        self.registro.anotar("pausa", self.nome(vm), valor, origem)
+
+    def interromper(self, vm, duracao, em):
+        """Corta a internet (vm=None) ou o cabo de um console por um tempo e restaura o estado de antes."""
+        for campo, x, minimo in (("duração", duracao, 0.1), ("início", em, 0)):
+            redes.exigir(type(x) in (int, float) and minimo <= x <= 86400, f"{campo} inválido: use 0 a 86400 s")
+        alvo = vm or "internet"
+        redes.exigir(all(i["alvo_id"] != alvo for i in self.interrupcoes.values()),
+                     "já há uma interrupção agendada ou em curso para esse alvo", "conflito")
+        if vm:
+            redes.exigir(vm in self.clientes, "a VM não está conectada à rede", "vm_desligada")
+        self.n_interrupcao += 1
+        n = self.n_interrupcao
+        agora = time.time()
+        hora = lambda t: time.strftime("%H:%M:%S", time.localtime(t))
+        self.interrupcoes[n] = dict(id=n, alvo_id=alvo, alvo="internet" if vm is None else self.nome(vm),
+                                    duracao_s=duracao, inicio=hora(agora + em), fim=hora(agora + em + duracao),
+                                    estado="agendada", antes=None, handle=None)
+        self.registro.anotar("interrupcao", self.interrupcoes[n]["alvo"],
+                             dict(id=n, duracao_s=duracao, em_s=em, estado="agendada"))
+        if em:
+            self.interrupcoes[n]["handle"] = asyncio.get_running_loop().call_later(em, self._comecar, n)
+        else:
+            self._comecar(n)
+
+    def _comecar(self, n):
+        item = self.interrupcoes.get(n)
+        if not item:
+            return
+        vm = None if item["alvo_id"] == "internet" else item["alvo_id"]
+        if vm is not None and vm not in self.clientes:
+            self.interrupcoes.pop(n)
+            self.registro.anotar("interrupcao", item["alvo"], dict(id=n, estado="cancelada",
+                                                                   motivo="VM desconectada"), "agendada")
+            return
+        # Guardar o estado de antes: a restauração devolve exatamente ele, mesmo que já estivesse cortado.
+        item["antes"] = self.estado.permitida if vm is None else vm in self.pausas
+        if vm is None:
+            self._internet(False, "agendada")
+        else:
+            self._pausa(vm, True, "agendada")
+        item["estado"] = "ativa"
+        self.registro.anotar("interrupcao", item["alvo"], dict(id=n, estado="ativa"), "agendada")
+        item["handle"] = asyncio.get_running_loop().call_later(item["duracao_s"], self._terminar, n)
+
+    def _terminar(self, n):
+        item = self.interrupcoes.pop(n, None)
+        if not item:
+            return
+        vm = None if item["alvo_id"] == "internet" else item["alvo_id"]
+        if vm is None:
+            self._internet(item["antes"], "restauracao")
+        elif vm in self.clientes:
+            self._pausa(vm, item["antes"], "restauracao")
+        self.registro.anotar("interrupcao", item["alvo"], dict(id=n, estado="encerrada"), "restauracao")
+
+    def restaurar(self):
+        """Volta aos valores do cenário: sem interrupções, pausas, enlaces nem bloqueios."""
+        for item in self.interrupcoes.values():
+            if item["handle"]:
+                item["handle"].cancel()
+        self.interrupcoes.clear()
+        self._internet(self.estado.padrao, "restauracao")
+        for vm in list(self.pausas):
+            self._pausa(vm, False, "restauracao")
+        self.enlaces.encerrar()
+        self.bloqueios.limpar()
+        self.estado.observada = None
+        self.registro.anotar("restaurar", None, dict(internet=self.estado.padrao))
+
+    def resumo_interrupcoes(self):
+        return [{k: v for k, v in i.items() if k not in ("handle", "alvo_id", "antes")}
+                for i in self.interrupcoes.values()]
 
     def encaminhar(self, chave, habilitar):
         porta = self.vms[chave]["ssh_porta"]
@@ -227,27 +324,56 @@ class Roteador:
             if vm not in self.clientes:
                 self.liberar(vm)
         elif acao == "internet":
-            anterior = self.estado.permitida
-            self.estado.internet(valor)
-            if anterior != valor:
-                self.geracao_wan += 1
-                self.enlaces.esvaziar(None)
+            self._internet(valor)
+        elif acao == "interromper":
+            redes.exigir(vm is None or vm in self.vms, "VM sem vínculo", "vinculo_diferente")
+            redes.exigir(self.estado.estado == "ativa", "rede inativa", "rede_inativa")
+            redes.campos(valor, "duracao em")
+            self.interromper(vm, valor["duracao"], valor["em"])
+        elif acao == "restaurar":
+            self.restaurar()
+        elif acao == "eventos":
+            redes.exigir(type(valor) is int and valor >= 0, "use um número de evento")
+        elif acao == "bloqueio":
+            redes.exigir(isinstance(valor, dict), "bloqueio inválido")
+            tipo = valor.get("tipo")
+            if tipo == "limpar":
+                redes.campos(valor, "tipo")
+                self.bloqueios.limpar()
+            else:
+                redes.campos(valor, "tipo ativo dominio")
+                redes.exigir(tipo in bloqueios.TIPOS + ("https",) and type(valor["ativo"]) is bool,
+                             "bloqueio inválido")
+                redes.exigir((tipo == "https") == (valor["dominio"] is not None)
+                             and (tipo != "https" or bloqueios.dominio_valido(valor["dominio"])),
+                             "domínio inválido")
+                self.bloqueios.configurar(tipo, valor["ativo"], valor["dominio"])
+            # A medição anterior deixa de valer, como numa troca da política de saída.
+            self.estado.observada = None
+            self.registro.anotar("bloqueio", None, self.bloqueios.resumo())
         elif acao == "enlace":
             redes.exigir(vm is None or vm in self.vms, "VM sem vínculo", "vinculo_diferente")
             redes.campos(valor, "direcao ajustes")
             self.enlaces.configurar(vm, valor["direcao"], valor["ajustes"])
+            self.registro.anotar("enlace", f"{self.nome(vm)} {valor['direcao']}",
+                                 self.enlaces.resumo(vm).get(valor["direcao"], {}))
         elif acao == "pausa":
             redes.exigir(type(valor) is bool, "pausa exige um booleano")
-            if valor:
-                self.enlaces.esvaziar(vm)
-            (self.pausas.add if valor else self.pausas.discard)(vm)
+            self._pausa(vm, valor)
         elif acao == "encerrar":
             redes.exigir(not self.clientes, "há consoles ligados", "rede_em_uso")
             self.fim.set()
         else:
             redes.exigir(acao == "estado", "operação desconhecida")
-        return dict(ok=True, **self.estado.resumo(), pid=os.getpid(), qemu=self.qemu.pid,
-                    enlace_wan=self.enlaces.resumo(None),
+        extra = {}
+        if acao == "eventos":
+            extra = dict(eventos=self.registro.lista(valor),
+                         metricas=self.registro.metricas({k: v["nome"] for k, v in self.vms.items()},
+                                                         {(self.nome(vm), d): c for (vm, d), c
+                                                          in self.enlaces.contagens.items()}))
+        return dict(ok=True, **self.estado.resumo(), pid=os.getpid(), qemu=self.qemu.pid, **extra,
+                    interrupcoes=self.resumo_interrupcoes(),
+                    enlace_wan=self.enlaces.resumo(None), bloqueios=self.bloqueios.resumo(),
                     enlaces={k: self.enlaces.resumo(k) for k in self.vms},
                     rotas_disponiveis=self.filtro.locais is not None,
                     socket=str(self.socket_vm(vm)) if acao == "iniciar" else None,
@@ -276,6 +402,7 @@ class Roteador:
             return
         self.pendentes.pop(chave)
         self.clientes[chave] = escritor
+        self.registro.anotar("conexao", self.nome(chave), True, "console")
         v = self.vms[chave]
         mac, reservado = bytes.fromhex(v["mac"].replace(":", "")), ip.endereco(v["ipv4"])
         try:
@@ -291,8 +418,9 @@ class Roteador:
                         resposta = ip.resposta_dhcp(q, mac, reservado, self.filtro.gateway, self.dns_dhcp)
                         if resposta:
                             enviar(escritor, resposta)
-                            if ip.opcoes(resposta[282:]).get(53) == b"\x05":
+                            if ip.opcoes(resposta[282:]).get(53) == b"\x05" and chave not in self.concessoes:
                                 self.concessoes.add(chave)
+                                self.registro.anotar("dhcp", self.nome(chave), v["ipv4"], "console")
                         continue
                     if q[26:30] != reservado:
                         continue
@@ -307,17 +435,22 @@ class Roteador:
                         self.distribuir(q, chave)
                     continue
                 if not ativa:
+                    self.registro.descartar("pausa")
                     continue
-                if not self.estado.permitida:
+                if not self.estado.permitida or self.bloqueios.dns:
                     # Sem internet o DNS da LAN responde na hora em vez de sumir (ver rede_ipv4).
-                    resposta = ip.resposta_dns_offline(q, self.filtro.dns)
+                    # Com o DNS bloqueado, só o reverso privado, para o SSH não cair.
+                    resposta = ip.resposta_dns_offline(q, self.filtro.dns,
+                                                       apenas_reverso=self.estado.permitida)
                     if resposta:
                         enviar(escritor, resposta)
                         continue
+                self.registro.contar(chave, "enviados", q)
                 self.enlaces.passar(chave, "envio", q, self.comutar, chave, escritor, self.geracao_wan)
         except (asyncio.IncompleteReadError, ConnectionError, ValueError):
             pass
         finally:
+            self.registro.anotar("conexao", self.nome(chave), False, "console")
             self.enlaces.esvaziar(chave)
             self.clientes.pop(chave)
             self.liberar(chave)
@@ -329,14 +462,24 @@ class Roteador:
         if self.clientes.get(chave) is not escritor or chave in self.pausas:
             return
         if geracao == self.geracao_wan and self.filtro.permite(q, self.estado.permitida):
-            self.enlaces.passar(None, "envio", q, self.sair, chave, escritor, geracao)
+            passa, resposta = self.bloqueios.saida(q, self.filtro.dns)
+            if passa:
+                self.enlaces.passar(None, "envio", q, self.sair, chave, escritor, geracao)
+            else:
+                self.registro.descartar("bloqueio")
+                if resposta:
+                    enviar(escritor, resposta)
+        elif not self.estado.permitida and self.filtro.permite(q, True):
+            self.registro.descartar("corte")  # iria para a internet se ela estivesse ligada
         if not self.isolamento:
             self.distribuir(q, chave)
 
     def sair(self, q, chave, escritor, geracao):
         # Rotas e política podem mudar enquanto o quadro aguarda transmissão.
         if (geracao == self.geracao_wan and self.clientes.get(chave) is escritor
-                and chave not in self.pausas and self.filtro.permite(q, self.estado.permitida)):
+                and chave not in self.pausas and self.filtro.permite(q, self.estado.permitida)
+                and self.bloqueios.saida(q, self.filtro.dns)[0]):
+            self.registro.contar("wan", "enviados", q)
             enviar(self.wan, q)
 
     def receber(self, q, chave, destino, geracao):
@@ -346,7 +489,9 @@ class Roteador:
     def entregar(self, q, chave, destino, geracao):
         if self.clientes.get(chave) is not destino or chave in self.pausas:
             return
-        if geracao is None or (geracao == self.geracao_wan and self.filtro.permite(q, self.estado.permitida, True)):
+        if geracao is None or (geracao == self.geracao_wan and self.filtro.permite(q, self.estado.permitida, True)
+                               and self.bloqueios.retorno(q, self.filtro.dns)):
+            self.registro.contar(chave, "recebidos", q)
             enviar(destino, q)
 
     def distribuir(self, q, origem=None):
@@ -359,17 +504,24 @@ class Roteador:
                     continue
                 if q[12:14] == ip.ARP or q[26:30] == self.filtro.gateway:
                     enviar(destino, q)
-                else:
+                elif self.bloqueios.retorno(q, self.filtro.dns):
                     self.enlaces.passar(None, "recepcao", q, self.receber, chave, destino, self.geracao_wan)
+                else:
+                    self.registro.descartar("bloqueio")
             elif chave not in self.pausas:
                 if q[12:14] == ip.ARP:
                     enviar(destino, q)
                 else:
                     self.enlaces.passar(chave, "recepcao", q, self.entregar, chave, destino, None)
+            elif q[12:14] != ip.ARP:
+                self.registro.descartar("pausa")  # o cabo do destino está desligado
 
     async def receber_wan(self, leitor):
         while True:
-            self.distribuir(await quadro(leitor))
+            q = await quadro(leitor)
+            if q[12:14] == ip.IP and q[26:30] != self.filtro.gateway:
+                self.registro.contar("wan", "recebidos", q)
+            self.distribuir(q)
 
     async def abrir_qemu(self):
         caminho = self.pasta / "wan"
@@ -428,6 +580,9 @@ class Roteador:
                     break
                 await asyncio.sleep(.1)
         finally:
+            for item in self.interrupcoes.values():
+                if item["handle"]:
+                    item["handle"].cancel()
             self.enlaces.encerrar()
             for servidor in self.servidores:
                 servidor.close()
