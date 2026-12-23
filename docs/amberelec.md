@@ -152,3 +152,16 @@ O `profiles/amberelec/port.sh` (instalado em `/storage/.portbench/studio`) cuida
 `/usr/bin/bash <.sh> -Pports ...` (o comando do `es_systems.cfg`), e o `-P` marca o fim do nome, que pode ter espaços.
 `rodando` lê esse processo; `fechar` encerra a árvore dele (TERM, depois KILL), como o atalho de sair, e o ES volta
 sozinho. Testado com o love-teste (virgl, `GO-Super Gamepad` com `gamepad=true`).
+
+## IPv6 nas redes virtuais
+
+A AmberELEC vem com o IPv6 desligado: o ConnMan grava `IPv6.method=off` em todo serviço de rede, e a `eth0` fica com
+`disable_ipv6=1`. É configuração do CFW (o aparelho faz o mesmo), então o perfil não muda isso. Para testar os
+cenários `dual-stack` e `ipv6`, religue na VM ligada; a escolha fica gravada no disco da VM:
+
+```bash
+./portbench agente ssh amberelec 'connmanctl services'          # ex.: ethernet_525400xxxxxx_cable
+./portbench agente ssh amberelec 'connmanctl config ethernet_525400xxxxxx_cable --ipv6 auto'
+```
+
+Depois disso, o ensaio do E11 passou completo ([matriz](matriz-redes.md#dual-stack-e-ipv6-e11)).

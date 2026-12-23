@@ -145,7 +145,20 @@ def conferir(nome, obtido, esperado):
         falhas.append(nome)
 
 
+def habilitar_ipv6(vm):
+    """A AmberELEC grava IPv6.method=off no serviço do ConnMan: o CFW desliga o IPv6 da eth0. O ensaio religa
+    (como o usuário faria com connmanctl) e registra no relatório, para testar o resto do E11."""
+    if ssh(vm, "cat /proc/sys/net/ipv6/conf/eth0/disable_ipv6") != "1":
+        return
+    servico = ssh(vm, "connmanctl services 2>/dev/null | awk '/Wired/{print $NF; exit}'")
+    print(vm, "IPv6 desligado pelo CFW; religando com connmanctl", servico, flush=True)
+    relatorio.setdefault(vm, {})["ipv6_desligado_pelo_cfw"] = True
+    if servico:
+        ssh(vm, f"connmanctl config {servico} --ipv6 auto")
+
+
 def esperar_ipv6(net, vm, prefixo):
+    habilitar_ipv6(vm)
     limite = time.monotonic() + 60
     while time.monotonic() < limite:
         for c in rede("estado", net)["clientes"]:

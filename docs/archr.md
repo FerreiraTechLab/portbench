@@ -127,6 +127,8 @@ QEMU espera cada ouvinte da tela confirmar o quadro. Fechar a interface destravo
 O `/etc/sysctl.d/99-archr-networking.conf` do Arch R liga `net.ipv6.conf.all.forwarding` e põe `accept_ra = 2` só em
 `all` e `default`. A `eth0` da VM (virtio, embutida no kernel) já existe quando o sysctl roda e ficaria com
 `accept_ra = 1`; com `forwarding` ligado, o kernel ignoraria os anúncios do roteador, e os cenários `dual-stack` e
-`ipv6` não dariam endereço. O perfil passa `sysctl.net.ipv6.conf.eth0.accept_ra=2` (e o mesmo para `default`) em
+`ipv6` não dariam endereço. No aparelho, o Wi-Fi é configurado pelo `iwd`, que trata os anúncios por conta própria
+(`accept_ra=0` na `wlan0`), então ele pega IPv6 mesmo com o `forwarding` (informação do desenvolvedor, que vai tirar
+o `forwarding` num próximo update). Para a VM aceitar os anúncios como o aparelho, o perfil passa `sysctl.net.ipv6.conf.eth0.accept_ra=2` (e o mesmo para `default`) em
 `KERNEL_ARGS`: o kernel aplica antes do init, sem tocar na raiz. Vale para VMs já criadas no próximo boot, sem
 provisionar de novo. Resultados na [matriz](matriz-redes.md#dual-stack-e-ipv6-e11).

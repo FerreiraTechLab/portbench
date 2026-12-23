@@ -68,7 +68,8 @@ que já foi testado em cada CFW está na [matriz](docs/matriz-redes.md).
   `dual-stack` e `ipv6` são casas do trânsito com IPv6 de laboratório (SLAAC, sem DHCPv6); em `ipv6` o IPv4 fica só
   para a administração. Espere o endereço em `clientes[].ipv6`. O servidor de teste é `familias.servidor`, porta 7000
   (TCP e UDP), e o nome `teste.portbench.test`. A saída IPv6 externa só existe com `familias.saida_ipv6` verdadeiro
-  ([guia](docs/redes.md#dual-stack-e-ipv6)). No muOS, use o endereço: ele troca o DNS por 1.1.1.1 e não tem link-local.
+  ([guia](docs/redes.md#dual-stack-e-ipv6)). No muOS, use o endereço: ele troca o DNS por 1.1.1.1 e não tem link-local. A AmberELEC vem com o IPv6 desligado
+  no ConnMan: `ssh amberelec 'connmanctl config <serviço> --ipv6 auto'` (o serviço sai em `connmanctl services`).
 - **Vínculos.** Confira `rede` em `estado` antes de trocar um vínculo. Editar exige desligadas todas as VMs das redes
   envolvidas (senão `rede_em_uso` ou `vm_ligada`).
 - **Depois de ligar.** Espere `clientes[].ipv4` em `rede estado <rede>` para confirmar o DHCP (o CFW leva 20–40 s).
