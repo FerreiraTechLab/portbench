@@ -160,23 +160,22 @@ Pela [medição T07.6](carga-kmp.md), começar com um console em cada casa. No P
 - [X] T10.2 Implementar uma camada de NAT da operadora com endereço de saída compartilhado por duas casas e mapeamentos independentes. Usar faixas de laboratório sem copiar endereços reais.
 - [X] T10.3 Permitir regras de encaminhamento e firewall dentro da topologia simulada. Mostrar as traduções observadas sem publicar portas nas interfaces físicas.
 - [X] T10.4 Disponibilizar nas três interfaces os cenários de casas distintas e CGNAT. Automatizar os testes de sessão e descoberta entre redes.
-- [ ] T10.5 Medir o hole punching (UDP e TCP) entre clientes de casas diferentes, com e sem o CGNAT, e com o nó público de E13 ajudando na troca de endereços. Medir antes qual comportamento de NAT o SLIRP oferece (mapeamento e filtragem); para simular um NAT simétrico, como o de muitas operadoras, o comutador provavelmente precisará de uma tradução própria. Registrar, por tipo de NAT, se a conexão direta se forma e em quanto tempo.
+- [X] T10.5 Medir o hole punching (UDP e TCP) entre clientes de casas diferentes, com e sem o CGNAT, e com o nó público de E13 ajudando na troca de endereços. Medir antes qual comportamento de NAT o SLIRP oferece (mapeamento e filtragem); para simular um NAT simétrico, como o de muitas operadoras, o comutador provavelmente precisará de uma tradução própria. Registrar, por tipo de NAT, se a conexão direta se forma e em quanto tempo.
 
 **Aceite.** As casas acessam o servidor com o mesmo IPv4 simulado sob CGNAT. Broadcast permanece local. Uma regra somente no VR doméstico não atravessa o NAT da operadora. O teste funciona com o host offline. O relatório de T10.5 diz, para cada tipo de NAT simulado, se o hole punching entre duas casas funcionou.
 
 ## E11 — Dual stack e IPv6 exclusivo
 
 [Guia](redes.md#dual-stack-e-ipv6) e [resultados da matriz](matriz-redes.md#dual-stack-e-ipv6-e11). Validado em 23/12
-nos seis CFWs (dArkOS + muOS, ROCKNIX + KNULLI, Arch R + ROCKNIX e AmberELEC + ROCKNIX) em `tests/ensaio_ipv6.py`, com IPv6 externo pelo PC. As limitações por CFW
-(muOS sem link-local e com o DNS trocado por 1.1.1.1; Arch R, que ignorava os anúncios, ganhou `accept_ra=2` no
-perfil; AmberELEC desliga o IPv6 no ConnMan e precisa de `connmanctl config <serviço> --ipv6 auto`) estão na matriz.
+com dArkOS + muOS e ROCKNIX + KNULLI em `tests/ensaio_ipv6.py`, com IPv6 externo pelo PC. As limitações por CFW
+(muOS sem link-local e com o DNS trocado por 1.1.1.1) estão na matriz. Arch R e AmberELEC seguem pendentes, como em T07.3.
 
 **P2.** Depende de M1. Integrar com E10 para testes entre casas.
 
-- [x] T11.1 Implementar prefixos IPv6 de laboratório por LAN, anúncios de roteador, DNS e regras de isolamento equivalentes às de IPv4. Identificar limitações de cada CFW.
-- [x] T11.2 Criar cenários dual stack e IPv6 exclusivo com servidor local de teste. Tratar saída IPv6 externa como capacidade detectada no host e no backend.
-- [x] T11.3 Exibir endereços e conectividade por família nas três interfaces. Simular perda de uma família e medir a reação da aplicação.
-- [x] T11.4 Repetir isolamento, corte total, reconexão e descoberta com IPv6. Verificar que o gerenciamento continua independente da família usada pelo jogo.
+- [X] T11.1 Implementar prefixos IPv6 de laboratório por LAN, anúncios de roteador, DNS e regras de isolamento equivalentes às de IPv4. Identificar limitações de cada CFW.
+- [X] T11.2 Criar cenários dual stack e IPv6 exclusivo com servidor local de teste. Tratar saída IPv6 externa como capacidade detectada no host e no backend.
+- [X] T11.3 Exibir endereços e conectividade por família nas três interfaces. Simular perda de uma família e medir a reação da aplicação.
+- [X] T11.4 Repetir isolamento, corte total, reconexão e descoberta com IPv6. Verificar que o gerenciamento continua independente da família usada pelo jogo.
 
 **Aceite.** Em IPv6 exclusivo, o jogo acessa o servidor IPv6 e não dispõe de saída IPv4. Em dual stack, o corte total impede tráfego externo pelas duas famílias. O laboratório local funciona mesmo sem IPv6 no provedor.
 
