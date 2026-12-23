@@ -4,7 +4,7 @@ Uma VM sem vínculo usa NAT individual. Para testar descoberta de partidas, colo
 
 ## Usar a interface
 
-1. Abra **Redes → Nova rede** na barra lateral. Escolha `domestica` para iniciar com saída pelo host, `lan-offline` para iniciar sem internet ou `visitantes` para isolar os consoles com saída pelo host. A CLI escolhe a sub-rede automaticamente.
+1. Abra **Redes → Nova rede** na barra lateral. Escolha `domestica` para iniciar com saída pelo host, `lan-offline` para iniciar sem internet ou `visitantes` para isolar os consoles com saída pelo host. Escolha `easymesh` para testar a troca entre dois pontos. A CLI escolhe a sub-rede automaticamente.
 2. Selecione a rede em **Nova VM** ou nos detalhes da VM desligada. Para trocar de rede ou voltar a **NAT individual**, desligue os consoles das redes envolvidas. Se o vínculo falhar depois da criação da VM, repita só a seleção nos detalhes.
 3. Em **Redes**, abra a rede para ver o roteador virtual, clientes ativos e vínculos offline. Uma reserva de IPv4 pode aparecer antes de o console obter o endereço por DHCP.
 4. Com o roteador ativo, use **Cortar internet** ou **Restaurar internet**. Confira os consoles na confirmação. A mudança vale para toda a LAN até o último console sair. Saída permitida indica a política configurada, sem garantir acesso externo.
@@ -96,7 +96,7 @@ desligar um bloqueio não reinicia a rede nem derruba o SSH administrativo.
 | `dns` | UDP e TCP na porta 53, para qualquer servidor, inclusive o DNS virtual .3. Os nomes deixam de resolver (`curl` 6 ou 28) | Conexões por IP, a LAN e o SSH. O .3 ainda responde NXDOMAIN ao reverso de IPs privados, para o SSH de CFWs que consultam o nome do cliente (KNULLI) não cair |
 | `udp` | Todo UDP para fora: trackers UDP, DHT, uTP, QUIC, um DNS público consultado direto | O TCP inteiro, inclusive o HTTPS, e o DNS virtual .3 (como o DNS de um roteador, que fica na LAN). A LAN, com descoberta UDP entre consoles |
 | `https <domínio>` | Conexões TLS novas na porta 443 cujo SNI é o domínio ou um subdomínio dele. O console recebe um RST na hora (`curl` 35). Um ClientHello sem SNI é barrado se o IP de destino veio de uma resposta DNS desse domínio | Outros domínios, inclusive no mesmo IP, e conexões que já estavam abertas antes do bloqueio |
-| `entrada` | Conexões TCP abertas de fora para um console | Tudo o que o console abre para fora e o SSH administrativo. Hoje o roteador já não abre outras portas; o bloqueio passa a valer para os mapeamentos de porta (UPnP, E12) quando existirem |
+| `entrada` | Conexões TCP abertas de fora para um console | Tudo o que o console abre para fora e o SSH administrativo. Aplica-se às conexões TCP novas nas portas mapeadas |
 
 O bloqueio de HTTPS olha só o começo da conexão, como um filtro por SNI de verdade: ele não decifra nada. Com `--dns`
 apontando para um servidor público, o bloqueio de DNS também corta esse servidor, mas a resposta ao reverso privado
@@ -141,6 +141,145 @@ perda.
 Cada fila guarda até 1024 quadros ou 2 MB; o que passar disso é descartado na chegada. Com pouca banda, essa fila
 também vira atraso, como num roteador doméstico com buffer grande. A precisão é a do relógio do VR (alguns ms) e o
 efeito é medido no comutador, não no rádio: não há Wi-Fi para simular.
+
+## Casas e CGNAT
+
+Cada rede representa **uma casa**. Em **Redes → Nova rede**, crie duas redes no cenário `casas` ou duas
+em `cgnat`. Ligue um console em cada uma. Os exemplos abaixo usam nomes de VMs de uma bancada de teste.
+Conferir os vínculos atuais antes de conectar evita substituir uma associação que você queira manter.
+
+```bash
+./portbench agente estado
+./portbench rede criar azul --cenario casas
+./portbench rede criar verde --cenario casas
+./portbench rede conectar azul darkos
+./portbench rede conectar verde muos
+# Depois de ligar as VMs
+./portbench agente rede estado azul
+./portbench rede estado verde
+```
+
+O trânsito conecta automaticamente as redes desses dois cenários no mesmo cadastro e diretório de execução.
+As demais redes ficam fora. Os VRs usam sockets Unix privados. Cada casa tem DHCP, LAN e firewall próprios.
+Broadcast e multicast ficam na casa de origem. A saída pelo PC começa desligada e pode ser habilitada por
+casa com `rede internet azul on`. O refletor continua acessível com essa saída desligada.
+
+| Campo em `transito` | `casas` | `cgnat` |
+|---|---|---|
+| `wan` | IPv4 individual de 192.0.2.0/24 | IPv4 individual de 100.64.0.0/24 |
+| `publico` | Mesmo IP da WAN | 198.51.100.1 compartilhado |
+| `nat` | Porta estável para destinos diferentes | Porta pública por destino, com filtro por IP e porta |
+| Regra do E12 | Recebe conexões pelo IPv4 individual | Fica atrás do NAT da operadora |
+
+O refletor distribuído em **203.0.113.1, porta 7000**, responde com uma linha `IPv4:porta` vista após
+as traduções. Em UDP envie um datagrama. Em TCP basta conectar e ler. Em um CFW com Python 3, experimente
+
+```bash
+./portbench agente ssh darkos 'python3 -c "import socket; print(socket.create_connection((\"203.0.113.1\",7000),4).recv(64))"'
+```
+
+A GUI mostra as **Traduções observadas** e a CLI mostra os mesmos dados em `rede estado`.
+Em `transito.traducoes`, siga `interna` → `porta_wan` → `externa` e confira o destino mais recente.
+O estado resume até 32 traduções ativas. `recusados` conta tentativas sem regra, falhas de entrega
+ao outro VR e bloqueios de retorno. O campo `transito` fica nulo com o VR parado.
+
+Sem regra explícita, só um IP e porta já contatados podem responder. Para aceitar uma conexão nova em
+`casas`, habilite o mapeamento e solicite uma porta na aplicação. Para bloquear novas conexões TCP use
+`rede bloqueio azul entrada on`. O comando `rede enlace azul wan envio --latencia 80` acrescenta atraso
+também ao trânsito. As regras do laboratório nunca abrem uma porta de aplicação no PC nesses dois cenários.
+
+Há até 48 casas por trânsito. Cada VR reserva um bloco de 1024 portas por protocolo. A tradução dinâmica
+expira após 120 s sem envio e mantém até 32 destinos por porta. Os endereços dependem da ordem de ativação.
+O trânsito aceita TCP e UDP IPv4 sem opções nem fragmentação. O refletor TCP é uma sonda curta para medir
+o endereço de saída. Os consoles usam suas próprias pilhas TCP para as sessões entre casas.
+
+### Laboratório offline do KMP
+
+Em `casas` e `cgnat`, o [laboratório do KMP](laboratorio-kmp.md) acrescenta serviços em 203.0.113.2.
+A GUI e `rede estado` exibem o endereço enquanto o servidor está ativo.
+No agente, consulte `transito.laboratorio`. O refletor de 203.0.113.1 continua independente.
+
+## Mapeamento de portas
+
+Os serviços começam desligados em todas as redes. Em **Redes → Editar**, escolha os serviços que devem
+iniciar com a rede parada na próxima sessão. Com a rede ativa, abra **Mapeamento de portas → Configurar**
+para mudar só a sessão atual. As portas criadas pelos consoles aparecem nos detalhes da rede.
+
+```bash
+# Com as VMs desligadas, salve o padrão da rede.
+./portbench rede editar casa --upnp on --natpmp off
+# Com o VR ativo, altere a sessão.
+./portbench rede servico casa upnp off
+./portbench agente rede servico casa natpmp on
+./portbench agente rede estado casa
+./portbench rede eventos casa
+```
+
+O agente aceita os mesmos comandos. `servicos` mostra a configuração atual e `mapeamentos` informa VM, IPv4,
+método, protocolo, portas externa e interna e segundos restantes. A opção `natpmp` controla também o PCP.
+O console pede a publicação. Em `casas` e `cgnat`, veja a WAN virtual acima. Nos demais cenários, do PC, conecte-se a **127.0.0.1** na porta externa indicada. Outros processos
+locais do PC também podem acessá-la. O QEMU auxiliar abre as portas exclusivamente no loopback.
+O SSH administrativo usa regras separadas. A queda da WAN ou a suspensão do console interrompe a entrega dos
+dados mapeados. Uma regra pode continuar listada até expirar.
+
+* UPnP usa descoberta SSDP, descrição HTTP e WANIPConnection com adição, remoção, IP externo e listagem
+  por índice. O HTTP do VR aceita um pedido por conexão e até 32 KiB por pedido.
+* NAT-PMP e PCP usam UDP 5351 no gateway. O VR atende consulta de endereço e mapeamento TCP/UDP no
+  NAT-PMP e ANNOUNCE e MAP IPv4 sem opções no PCP. Se a porta sugerida for zero, tenta a porta interna.
+* Cada rede aceita até 64 regras por até 24 horas. O prazo zero do UPnP vale 24 horas. No NAT-PMP e no PCP,
+  zero remove a regra. Renovar atualiza o prazo. Desligar o serviço, desconectar a VM ou restaurar o cenário
+  remove as regras correspondentes. O VR recusa portas abaixo de 1024, portas SSH da rede, 1900, 5000,
+  5001 e 5351, conflitos de publicação e pedidos em nome de outro console.
+
+### Aparelho SSDP simulado
+
+Use `./portbench rede servico casa ssdp malformado` e inicie a descoberta no cliente. Esse aparelho é
+independente do anúncio principal. O modo `off` o remove. Para testar o silêncio total, desligue também
+`upnp` e `natpmp`. Os casos usam destinos fixos e o VR não faz consultas externas.
+
+| Modo | Resposta à busca |
+|---|---|
+| `segundo` | Outro IGD no mesmo gateway, porta 5001, compartilhando o serviço UPnP |
+| `externo` | LOCATION em 100.64.0.1, fora da LAN e bloqueado pela política de saída |
+| `malformado` | XML incompleto |
+| `grande` | XML maior que 1 MiB |
+| `inesperado` | Serviço de impressora |
+
+## EasyMesh lógico
+
+O cenário `easymesh` tem dois pontos, `ap1` (controlador) e `ap2` (agente), na mesma LAN com DHCP único e saída
+pelo host. Cada console começa no `ap1`. Em **Redes**, abra a rede, confira quais consoles estão em cada ponto
+e use **Mover para ap2** durante uma sessão. Na CLI, com duas VMs disponíveis e desligadas, use por exemplo
+
+```bash
+./portbench rede criar casa --cenario easymesh
+./portbench rede conectar casa darkos
+./portbench rede conectar casa rocknix-2
+# Ligue as duas VMs e inicie a sessão entre elas antes da troca.
+./portbench rede mover casa darkos ap2 --duracao 1
+./portbench agente rede estado casa
+./portbench rede eventos casa
+./portbench rede ponto casa ap2 off
+./portbench rede ponto casa ap2 on
+```
+
+O agente aceita as mesmas operações com `./portbench agente rede`. A duração padrão é 0,5 s e o intervalo
+aceito vai de 0 a 86400 s. Zero troca o ponto sem pausa. O destino precisa estar ligado. Uma troca em curso
+impede desligar o destino ou programar uma queda para a mesma VM. Desligar um ponto suspende os dados dos
+seus clientes até religar o ponto ou movê-los manualmente. DHCP e SSH administrativo continuam. A associação
+dura até o console desconectar. `rede restaurar casa` cancela trocas, liga ambos os pontos e volta todos ao `ap1`.
+
+Em `clientes[]`, `ponto` indica o destino desde o início da troca. Consulte `troca` para a última medição e
+`rede eventos` para a cronologia da sessão. O VR usa um único relógio monotônico para medir os dois intervalos.
+
+* `interrupcao_ms` mede do início da suspensão pela troca até a liberação. Fica nulo durante a troca.
+* `perdidos` conta quadros de dados descartados pelo VR na entrada e na saída da VM durante a troca.
+  Exclui ARP, tráfego administrativo e quadros já enfileirados antes do corte.
+* `recuperacao_aplicacao_ms` mede da liberação até a confirmação da aplicação. Fica nulo sem confirmação.
+  Para instrumentar um cliente como em `tests/ensaio_mesh.py`, envie ao par por UDP na porta 32309
+  `PB09?` seguido de quatro bytes de sequência. Após validar o eco, envie `PB09!` com a mesma sequência
+  pelo mesmo socket ao mesmo destino. Só vale o último pedido observado depois da liberação.
+  O VR confia nessa indicação do cliente. Um jogo sem essa instrumentação requer medição própria.
 
 ## Quedas programadas, eventos e métricas
 

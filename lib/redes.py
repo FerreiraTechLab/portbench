@@ -11,7 +11,8 @@ import time
 import uuid
 from contextlib import contextmanager, ExitStack
 
-CENARIOS = {"domestica": True, "lan-offline": False, "visitantes": True}
+CENARIOS = {"domestica": True, "lan-offline": False, "visitantes": True, "easymesh": True, "casas": False, "cgnat": False,
+            "dual-stack": False, "ipv6": False}
 TRANSICOES = {
     "parada": {"iniciando"},
     "iniciando": {"ativa", "falha", "encerrando"},
@@ -110,7 +111,9 @@ def validar(dados):
             unico(nomes, r["nome"], "nome")
             exigir(r["cenario"] in CENARIOS, "cenário desconhecido", "cenario_invalido")
             cfg = opcoes(r)
-            campos(cfg, "dns isolamento saida")
+            exigir(isinstance(cfg, dict) and {"dns", "isolamento", "saida"} <= cfg.keys()
+                   <= {"dns", "isolamento", "saida", "upnp", "natpmp"}, "opções inválidas")
+            exigir(all(type(cfg.get(k, False)) is bool for k in ("upnp", "natpmp")), "serviço inválido")
             exigir(type(cfg["isolamento"]) is bool and type(cfg["saida"]) is bool, "política inválida")
             if cfg["dns"] != "auto":
                 exigir(isinstance(cfg["dns"], str), "DNS inválido")

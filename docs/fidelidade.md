@@ -51,8 +51,14 @@ mudo. Isso importa: o Dropbear do KNULLI procura o nome de quem conecta, e com o
 
 * Wi-Fi: não há rádio, sinal, latência variável, roaming nem economia de energia da placa. A interface no convidado é
   uma placa cabeada virtual, e um CFW que espera `wlan0` pode se comportar diferente.
+  O [EasyMesh lógico](redes.md#easymesh-lógico) mantém a mesma placa e interrompe a entrega de dados no VR.
+  A troca é manual. Os tempos da sonda dependem também do agendamento das VMs e da frequência dos pedidos.
 * A saída passa pelo SLIRP do QEMU, que faz NAT no espaço do usuário: não é o NAT do roteador de casa nem o CGNAT da
-  operadora. Ainda não há UPnP/NAT-PMP nem hairpin (planejados em [plano-redes.md](plano-redes.md)). Atraso, perda e banda
+  operadora. O [mapeamento](redes.md#mapeamento-de-portas) do VR simula um subconjunto de UPnP IGD, NAT-PMP e PCP.
+  Em [casas e CGNAT](redes.md#casas-e-cgnat), o VR traduz os quadros entre processos locais e as regras
+  de porta ficam na WAN virtual. Nos demais cenários o endereço externo é 127.0.0.1 no PC.
+  O NAT simétrico é um modelo escolhido para a bancada. Outras operadoras podem usar políticas diferentes.
+  A conexão externa opcional pelo PC segue o caminho normal do SLIRP. Atraso, perda e banda
   são simulados no comutador ([redes.md](redes.md#atraso-perda-e-banda)): perda independente por quadro, jitter
   sem reordenação e um buffer fixo, sem as rajadas de perda, a retransmissão da camada de enlace nem a variação de
   sinal de um Wi-Fi real. Os bloqueios seletivos (só DNS, só UDP, só o HTTPS de um domínio, só a

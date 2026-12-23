@@ -178,3 +178,86 @@ entrada com mapeamentos de porta. A reação do KMP a cada bloqueio fica para qu
 `./portbench setup --estado` informa em `redes` se há `ip` e os recursos QEMU `user`, `hubport` e `stream`. A consulta não inicia VMs. O instalador por usuário, RPM e DEB usam a seleção de arquivos de `lib/instalar.sh`. O RPM foi gerado sem instalação e conferido com `rpm -qlp` e `rpm -qpR`. Inclui o diagnóstico, a tela GTK e o exemplo, com dependências iproute e qemu-system-aarch64. O DEB declara iproute2 e qemu-system-arm. Conforme o [registro do E07](plano-redes.md#e07--validação-e-distribuição-do-mvp), o DEB foi gerado em um contêiner Debian trixie e o diagnóstico de rede respondeu com o QEMU 10.0.
 
 A LAN usa sockets Unix e SLIRP sem privilégios adicionais. A instalação de pacotes pelo setup mantém a autorização existente. Se faltar um recurso opcional, consulte o [guia de redes](redes.md) e desligue os consoles antes de desconectar a VM. O retorno ao NAT exige retirar o vínculo explicitamente.
+
+## EasyMesh lógico (E09)
+
+Em 23/12/2026, `python3 tests/ensaio_mesh.py darkos rocknix-2` usou cópias temporárias no QEMU 11.1.3.
+O cliente dArkOS passou do `ap1` ao `ap2` durante uma sessão UDP com o eco no ROCKNIX. Conservou MAC,
+IPv4 `192.168.50.15` e porta UDP 60887. Para uma pausa solicitada de 1 s, o VR mediu 1.000,502 ms de
+interrupção, 10 quadros descartados e mais 66,085 ms até a confirmação da aplicação. O cliente aguardava
+50 ms entre tentativas, com timeout de 50 ms. É uma amostra da sonda nessa bancada. Ao desligar o
+`ap2`, só o cliente associado ficou suspenso e o SSH continuou disponível. Religar o ponto retirou a suspensão.
+
+## Mapeamento de portas (E12)
+
+Em 23/12/2026, o ensaio abaixo executou o `port_mapper.py` original do KMP no dArkOS com Python 3 e
+QEMU 11.1.3. O ensaio usa a infraestrutura de duas cópias temporárias e liga apenas a primeira.
+
+```bash
+python3 tests/ensaio_portas.py darkos rocknix-2 ../KMP/KMP/port_mapper.py
+```
+
+| Configuração | Resultado |
+|---|---|
+| UPnP e descrição malformada antes do IGD válido | KMP escolheu UPnP, abriu e renovou TCP e UDP |
+| Só NAT-PMP | KMP registrou indisponibilidade do UPnP e usou NAT-PMP para TCP e UDP |
+| Serviços desligados | KMP informou os dois métodos indisponíveis, sem regras |
+| Apenas o aparelho externo, serviço inesperado ou XML acima de 1 MiB | Cada caso terminou sem mapeamento |
+
+Nos dois casos positivos houve troca de dados TCP e UDP entre um cliente no PC e o eco da VM.
+O IP externo informado foi 127.0.0.1. Após a remoção, a tabela ficou vazia e a conexão TCP foi recusada.
+O ensaio usa a implementação de mapeamento do KMP com uma aplicação de eco, sem depender de pares públicos.
+PCP, renovação, expiração, conflito de titularidade e portas reservadas têm testes sem VM em `tests/test_portas.py`.
+
+## Casas e CGNAT (E10)
+
+Em 23/12/2026, no QEMU 11.1.3, o ensaio sem disco `python3 tests/ensaio_slirp.py` enviou da mesma
+porta da VM para duas portas de loopback do PC. No UDP o SLIRP conservou a porta 58414 e aceitou
+um datagrama de uma terceira porta. No TCP escolheu 41068 e 33884. Uma conexão nova à primeira porta
+recebeu recusa. A observação vale para destinos no mesmo IP.
+
+Em seguida, duas cópias temporárias, dArkOS trixie 11182026 e muOS 2606, obtiveram o endereço visto
+pelo refletor TCP e UDP. O agente trocou os resultados entre os consoles e coordenou a abertura simultânea.
+A saída pelo PC ficou desligada nas duas redes. O broadcast de descoberta ficou isolado nos dois cenários.
+
+```bash
+python3 tests/ensaio_transito.py darkos muos casas
+python3 tests/ensaio_transito.py darkos muos cgnat
+```
+
+| Cenário | Endereços observados | UDP direto | TCP direto |
+|---|---|---|---|
+| NAT independente | 192.0.2.1 e 192.0.2.2 | Sim, 6,66 e 866,86 ms | Sim, 12,21 e 8,47 ms |
+| CGNAT simétrico | 198.51.100.1 nas duas casas | Sem sessão em 30 tentativas de 100 ms | Sem sessão em 4 s |
+
+Cada tempo vai do início da tentativa até o recebimento dos dados do par, na ordem dArkOS e muOS.
+É uma amostra por console. O início por SSH pode ter defasagem entre os consoles. Sob CGNAT, a porta UDP
+vista pelo servidor mudou de 16384 para 16386 ao contatar o par na primeira casa e de 17408 para 17410
+na segunda. Na WAN doméstica, ambos mantiveram 40000 em IPs distintos. O teste de dois VRs sem discos
+confirmou que a regra NAT-PMP doméstica só permitiu entrada direta no cenário `casas`.
+
+A coordenação pelo nó público real do KMP depende de T13.1. A medição atual usa sondas Python nos CFWs.
+
+## Laboratório KMP (E13)
+
+Em 23/12/2026, duas cópias por rodada, dArkOS trixie 11182026 e muOS 2606, executaram o sincronizador
+do Client e o `kmp-torrentd` 0.2.11 no QEMU 11.1.3. A saída pelo host ficou desligada nas duas redes,
+e o servidor ficou em namespace sem rota externa. Os dois consoles recusaram o head com a raiz oficial
+e ativaram a sequência 3 com a raiz de teste. Os oito downloads passaram na verificação SHA-256.
+
+| Cenário | UPnP | dArkOS | muOS |
+|---|---|---|---|
+| casas | Desligado | 530.744 bytes do nó | 530.744 bytes do nó |
+| casas | Ligado | 530.744 bytes do nó | 235.832 bytes do dArkOS e 294.912 do nó |
+| cgnat | Desligado | 530.744 bytes do nó | 530.744 bytes do nó |
+| cgnat | Ligado | 530.744 bytes do nó | 530.744 bytes do nó |
+
+Na segunda transferência de `casas` com UPnP, o tracker omitiu o seed para favorecer a descoberta direta.
+O muOS encontrou o dArkOS pelo tracker e também obteve o nó pela troca de pares. A contagem usa
+`kmp.getPeerTotals`. Sob CGNAT, as regras domésticas não produziram transferência direta nessa rodada.
+
+As duas amostras de RSS dos serviços do laboratório sob CGNAT foram 85.648 e 87.056 KiB após os downloads.
+A soma pode contar páginas compartilhadas mais de uma vez e exclui os QEMUs. Mantivemos dois consoles.
+O runtime LÖVE estava ausente na cópia do dArkOS. O teste Lua executou a validação do catálogo e
+`love.draw()` com funções gráficas simuladas. A navegação visual no CFW não foi medida.
+[Reprodução e limpeza](laboratorio-kmp.md).

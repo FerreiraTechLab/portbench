@@ -11,6 +11,8 @@ def situacao(r):
         return "Console ligado sem conexão com o roteador"
     if r["estado"] != "ativa":
         return "Rede " + r["estado"]
+    if r.get("transito") and not r["internet_permitida"]:
+        return "Trânsito ativo · sem saída pelo PC"
     if not r["internet_permitida"]:
         return "Queda simulada" if r["saida_padrao"] else "LAN sem internet"
     if r["rotas_disponiveis"] is False:
@@ -203,6 +205,54 @@ class Painel(Adw.Dialog):
                                    description=f'Gateway {r["gateway"]} · DNS {r["dns"]}')
         pagina.add(cab)
         cab.add(diagrama(r))
+        familias = r.get("familias")
+        if familias:
+            cab.add(linha(f'IPv6 · {familias["prefixo"]}', f'DNS {familias["dns"]} · '
+                          f'servidor [{familias["servidor"]}]:7000'))
+            capacidade = ("Saída habilitada" if familias["saida_ipv6"] else
+                          "Sem suporte no QEMU" if not familias["backend"] else
+                          "Sem rota IPv6 no PC" if not familias["rota_host"] else "Saída desativada")
+            cab.add(linha("IPv6 externo", capacidade))
+            for chave, titulo in (("ipv4", "IPv4"), ("ipv6", "IPv6")):
+                ativo = familias[chave]
+                fixo = chave == "ipv4" and r["cenario"] == "ipv6"
+                item = linha(titulo, "Ativo" if ativo else "Só administração" if chave == "ipv4" else "Cortado")
+                if not fixo:
+                    botao = Gtk.Button(label=("Cortar " if ativo else "Restaurar ") + titulo,
+                                       valign=Gtk.Align.CENTER)
+                    args = ["familia", r["rede"], chave, "off" if ativo else "on"]
+                    botao.connect("clicked", lambda _, comando: self.enviar(comando), args)
+                    item.add_suffix(botao)
+                cab.add(item)
+        transito = r.get("transito")
+        externo = "127.0.0.1"
+        if transito:
+            externo = transito["wan"]
+            cab.add(linha(f'Trânsito · NAT {transito["nat"]}',
+                          f'WAN {externo} · saída {transito["publico"]} · servidor '
+                          f'{transito["servidor"]}:{transito["porta"]} · recusados {transito["recusados"]}'))
+            if transito.get("laboratorio"):
+                cab.add(linha("Laboratório KMP · catálogo de teste",
+                              f'{transito["laboratorio"]} · HTTPS 8443 · tracker 6969 · seed 6881'))
+            if transito["traducoes"]:
+                traducoes = Adw.ExpanderRow(title="Traduções observadas")
+                for t in transito["traducoes"]:
+                    salto = f' → {externo}:{t["porta_wan"]}' if externo != transito["publico"] else ""
+                    traducoes.add_row(linha(f'{t["vm"]} · {t["protocolo"]} · {t["interna"]}{salto} → '
+                                            f'{transito["publico"]}:{t["externa"]}',
+                                            f'Destino {t["destino"]}:{t["porta_destino"]}'))
+                cab.add(traducoes)
+        for ponto, ligado in r.get("pontos", {}).items():
+            papel = "controlador" if ponto == "ap1" else "agente"
+            nomes = [v["vm"] for v in r["clientes"] if v.get("ponto") == ponto]
+            estado = "ligado" if ligado else "desligado"
+            item = linha(f"{ponto} · {papel} · {estado}", ", ".join(nomes) or "Sem consoles")
+            if r["estado"] == "ativa":
+                botao = Gtk.Button(label="Desligar ponto" if ligado else "Ligar ponto", valign=Gtk.Align.CENTER)
+                args = ["ponto", r["rede"], ponto, "off" if ligado else "on"]
+                botao.connect("clicked", lambda _, comando: self.enviar(comando), args)
+                item.add_suffix(botao)
+            cab.add(item)
         dhcp = r["dhcp"]
         isolamento = "Consoles isolados" if r["isolamento"] else "Comunicação entre consoles"
         saida = "com internet" if r["saida_padrao"] else "sem internet"
@@ -215,6 +265,20 @@ class Painel(Adw.Dialog):
         editar.connect("clicked", self.editar, r)
         config.add_suffix(editar)
         cab.add(config)
+        srv = r.get("servicos", {})
+        rotulos = [nome for k, nome in (("upnp", "UPnP"), ("natpmp", "NAT-PMP e PCP")) if srv.get(k)]
+        resumo = ", ".join(rotulos) or "Serviços desligados"
+        if srv.get("ssdp", "off") != "off":
+            resumo += " · SSDP simulado " + srv["ssdp"]
+        item = linha("Mapeamento de portas", resumo)
+        if r["estado"] == "ativa":
+            botao = Gtk.Button(label="Configurar", valign=Gtk.Align.CENTER)
+            botao.connect("clicked", self.servicos, r)
+            item.add_suffix(botao)
+        cab.add(item)
+        for m in r.get("mapeamentos", []):
+            cab.add(linha(f'{m["vm"]} · {m["protocolo"]} · {m["metodo"]}',
+                          f'{externo}:{m["externa"]} → {m["ipv4"]}:{m["interna"]} · {m["restante_s"]} s'))
         politica = linha(situacao(r), "A política de internet vale até o último console sair."
                          if r["estado"] == "ativa" else "O roteador inicia com o primeiro console.")
         cab.add(politica)
@@ -254,7 +318,42 @@ class Painel(Adw.Dialog):
                 else:
                     ip = "Reserva " + v["ipv4_reservado"]
                     estado = "Sem conexão" if v["ligada"] else "Desligada" if v["disponivel"] else "Indisponível"
-                grupo.add(linha(v["vm"], f'{v["perfil"] or "Perfil desconhecido"} · {ip} · {estado}'))
+                texto = f'{v["perfil"] or "Perfil desconhecido"} · {ip} · {estado}'
+                if ativo and familias:
+                    texto += "\nIPv6 " + (", ".join(v.get("ipv6", [])) or "ainda não observado")
+                item = linha(v["vm"], texto)
+                if ativo and v.get("ponto"):
+                    destino = "ap2" if v["ponto"] == "ap1" else "ap1"
+                    texto += " · " + v["ponto"]
+                    t = v.get("troca")
+                    em_curso = t and t["interrupcao_ms"] is None
+                    if t:
+                        app = t["recuperacao_aplicacao_ms"]
+                        tempo = "sem confirmação" if app is None else f"{app} ms"
+                        queda = "em curso" if em_curso else f'{t["interrupcao_ms"]} ms'
+                        texto += (f'\nInterrupção {queda} · perdidos {t["perdidos"]}'
+                                  f' · recuperação da aplicação {tempo}')
+                    item.set_subtitle(texto)
+                    botao = Gtk.Button(label=f"Mover para {destino}", valign=Gtk.Align.CENTER,
+                                       sensitive=r["pontos"][destino] and not em_curso)
+                    botao.connect("clicked", self.mover, r, v, destino)
+                    item.add_suffix(botao)
+                grupo.add(item)
+
+    def mover(self, _, r, v, destino):
+        dlg, pagina, mover, _barra = formulario(f'Mover {v["vm"]} para {destino}', "Mover", altura=280)
+        grupo = Adw.PreferencesGroup(description="A VM mantém o IP e o SSH. Use zero para trocar sem pausa.")
+        pagina.add(grupo)
+        duracao = Adw.SpinRow.new_with_range(0, 86400, .1)
+        duracao.set_title("Interrupção (s)")
+        duracao.set_digits(3)
+        duracao.set_value(.5)
+        grupo.add(duracao)
+        mover.connect("clicked", lambda _: self.enviar(
+            ["mover", r["rede"], referencia(v), destino, "--duracao", numero(round(duracao.get_value(), 3))],
+            editor=dlg))
+        dlg.present(self)
+        return dlg
 
     def clonar(self, _, r):
         form = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
@@ -270,6 +369,36 @@ class Painel(Adw.Dialog):
         dlg.connect("response", lambda _, resp: resp == "ok" and
                     self.enviar(["clonar", r["rede"], nome.get_text().strip()]))
         dlg.present(self)
+
+    def servicos(self, _, r):
+        dlg, pagina, salvar, _ = formulario("Mapeamento de portas", "Aplicar", altura=420)
+        local = ("Portas no VR doméstico, atrás do CGNAT." if r["cenario"] == "cgnat" else
+                 "Portas no trânsito virtual." if r["cenario"] == "casas" else "Portas em 127.0.0.1 no PC.")
+        grupo = Adw.PreferencesGroup(description=local + " Desligar um serviço remove seus mapeamentos. "
+                                                "Para mudar o padrão, edite a rede parada.")
+        pagina.add(grupo)
+        cfg = r["servicos"]
+        upnp = Adw.SwitchRow(title="UPnP", active=cfg["upnp"])
+        nat = Adw.SwitchRow(title="NAT-PMP e PCP", active=cfg["natpmp"])
+        modos = ["off", "segundo", "externo", "malformado", "grande", "inesperado"]
+        ssdp = Adw.ComboRow(title="Aparelho SSDP simulado", model=Gtk.StringList.new(
+            ["Desligado", "Segundo IGD", "Fora da LAN", "XML inválido", "XML grande", "Outro serviço"]))
+        ssdp.set_selected(modos.index(cfg["ssdp"]))
+        for campo in (upnp, nat, ssdp):
+            grupo.add(campo)
+
+        def aplicar(_):
+            novos = dict(upnp=upnp.get_active(), natpmp=nat.get_active(), ssdp=modos[ssdp.get_selected()])
+            fila = [["servico", r["rede"], k, v if k == "ssdp" else "on" if v else "off"]
+                    for k, v in novos.items() if cfg[k] != v]
+            if fila:
+                self.enviar(fila, editor=dlg)
+            else:
+                dlg.close()
+
+        salvar.connect("clicked", aplicar)
+        dlg.present(self)
+        return dlg
 
     def editar(self, _, r):
         dlg = Adw.Dialog(title="Editar rede", content_width=540, content_height=590)
@@ -289,7 +418,10 @@ class Painel(Adw.Dialog):
         dns = Adw.EntryRow(title="DNS", text=r["dns_configurado"])
         isolar = Adw.SwitchRow(title="Isolar consoles", active=r["isolamento"])
         saida = Adw.SwitchRow(title="Iniciar com internet", active=r["saida_padrao"])
-        for campo in (inicio, fim, dns, isolar, saida):
+        srv = r.get("servicos", {})
+        upnp = Adw.SwitchRow(title="Iniciar com UPnP", active=srv.get("upnp", False))
+        nat = Adw.SwitchRow(title="Iniciar com NAT-PMP e PCP", active=srv.get("natpmp", False))
+        for campo in (inicio, fim, dns, isolar, saida, upnp, nat):
             grupo.add(campo)
         reservas = []
         if r["vinculos"]:
@@ -309,7 +441,9 @@ class Painel(Adw.Dialog):
             if dns.get_text().strip() != r["dns_configurado"]:
                 args += ["--dns", dns.get_text().strip()]
             for chave, campo, antigo in (("--isolamento", isolar, r["isolamento"]),
-                                         ("--saida", saida, r["saida_padrao"])):
+                                         ("--saida", saida, r["saida_padrao"]),
+                                         ("--upnp", upnp, srv.get("upnp", False)),
+                                         ("--natpmp", nat, srv.get("natpmp", False))):
                 if campo.get_active() != antigo:
                     args += [chave, "on" if campo.get_active() else "off"]
             for v, campo in reservas:

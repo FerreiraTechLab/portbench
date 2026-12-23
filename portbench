@@ -42,15 +42,21 @@
 #                                             a@1000 (segura 1 s), espera:2, pc:f1 (tecla crua do PC)
 #   portbench tela <vm> [arquivo.png]         captura a tela da VM ligada pela interface (tela por D-Bus) num PNG
 #   portbench rede cenarios|listar            cenários e redes virtuais (aceita --json)
-#   portbench rede criar <rede> [--cenario domestica|lan-offline|visitantes] [--subrede IPv4/24]
+#   portbench rede criar <rede> [--cenario domestica|lan-offline|visitantes|easymesh|casas|cgnat|dual-stack|ipv6] [--subrede IPv4/24]
 #   portbench rede clonar <origem> <nova> [--subrede IPv4/24]
-#   portbench rede editar <rede> [--dhcp INÍCIO FIM] [--reserva VM IPv4] [--dns auto|IPv4] [--isolamento on|off] [--saida on|off]
+#   portbench rede editar <rede> [--dhcp INÍCIO FIM] [--reserva VM IPv4] [--dns auto|IPv4] [--isolamento on|off] [--saida on|off] [--upnp on|off] [--natpmp on|off]
 #   portbench rede estado <rede>              clientes, reservas, SSH e política de saída
 #   portbench rede conectar <rede> <vm>       vincula uma VM desligada
 #   portbench rede desconectar <rede> <vm>    volta ao NAT individual
 #   portbench rede enlace <rede> <wan|VM> <envio|recepcao> limpar|[--latencia MS] [--jitter MS] [--perda PCT] [--banda KBIT/S]
 #   portbench rede internet <rede> on|off     permite ou corta a saída da rede ativa
 #   portbench rede bloqueio <rede> dns|udp|entrada|https <domínio> on|off, ou limpar: bloqueios seletivos
+#   portbench rede mover <rede> <VM> ap1|ap2 [--duracao S]   troca de ponto EasyMesh
+#   portbench rede servico <rede> upnp|natpmp on|off
+#   portbench rede servico <rede> ssdp off|segundo|externo|malformado|grande|inesperado
+#   portbench rede laboratorio <pasta-do-KMP>    inicia catálogo, tracker e seed isolados
+#   portbench rede familia <rede> ipv4|ipv6 on|off
+#   portbench rede ponto <rede> ap1|ap2 on|off
 #   portbench rede interromper <rede> internet|<VM> <segundos> [--em S]   queda com restauração automática
 #   portbench rede eventos <rede> [--desde N]   linha do tempo e métricas; rede restaurar <rede>: valores do cenário
 #   portbench rede remover <rede>             somente se a rede estiver vazia e parada
@@ -1114,6 +1120,10 @@ case "$cmd" in
     ;;
 
   rede)
+    if [[ ${1:-} == laboratorio ]]; then
+      shift
+      exec python3 -I "$ROOT/lib/laboratorio.py" "$@"
+    fi
     exec python3 -I "$ROOT/lib/rede_cli.py" "$@"
     ;;
 

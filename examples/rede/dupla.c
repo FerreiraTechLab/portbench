@@ -42,7 +42,21 @@ static int executar(int servidor) {
     dizer("Descoberta UDP e troca TCP confirmadas\n");
     return 0;
 }
+// Eco da sonda de reassociação. Só devolve pedidos, nunca confirmações.
+static int eco(void) {
+    long fd = sys(198,2,2,0);
+    unsigned char dados[10];
+    if (fd < 0 || sys(200,fd,&par,16)) return 12;
+    for (;;) {
+        int tamanho = sizeof(par);
+        long n = chamada(207,fd,(long)dados,sizeof(dados),0,(long)&par,(long)&tamanho);
+        if (n < 0) return 13;
+        if (n == 9 && dados[4] == '?')
+            chamada(206,fd,(long)dados,n,0,(long)&par,16);
+    }
+}
 void inicio(long *pilha) {
+    if (pilha[0] == 2 && *(char *)pilha[2] == 'e') sys(93,eco(),0,0);
     int rc = executar(pilha[0] == 2 && *(char *)pilha[2] == 's');
     sys(93,rc,0,0);
 }

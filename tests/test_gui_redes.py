@@ -106,8 +106,40 @@ class RedesGTK(unittest.TestCase):
             self.assertIn("muos", alerta.get_body())
             alerta.emit("response", "ok")
             enviar.assert_called_once_with(["internet", "casa", "on"])
+        with patch.object(painel, "enviar") as enviar:
+            dlg = painel.servicos(None, ativa)
+            next(w for w in widgets(dlg) if isinstance(w, gui.Adw.SwitchRow)
+                 and w.get_title() == "UPnP").set_active(True)
+            next(w for w in widgets(dlg) if isinstance(w, gui.Gtk.Button)
+                 and w.get_label() == "Aplicar").emit("clicked")
+            enviar.assert_called_once_with([["servico", "casa", "upnp", "on"]], editor=dlg)
+            dlg.close()
         # T08.4: os controles de teste da rede ativa só montam comandos da CLI.
         ref = f"muos@{lib}"
+        transito = dict(wan="100.64.0.1", publico="198.51.100.1", nat="simetrico", servidor="203.0.113.1",
+                        porta=7000, recusados=0, traducoes=[dict(vm="muos", protocolo="UDP", interna=3300,
+                        externa=16384, porta_wan=40000, destino="203.0.113.1", porta_destino=7000)])
+        operadora = dict(ativa, cenario="cgnat", transito=transito)
+        painel.atualizar(dict(janela.state, redes=[operadora]))
+        self.assertIn("Trânsito ativo", gui.redes_gui.situacao(operadora))
+        self.assertTrue(any(isinstance(w, gui.Adw.ExpanderRow) and w.get_title() == "Traduções observadas"
+                            for w in widgets(painel.vista)))
+        familias = dict(ipv4=False, ipv6=True, prefixo="fd42::/64", dns="fd42::3", servidor="fd42::7000",
+                        saida_ipv6=False, backend=True, rota_host=False)
+        painel.atualizar(dict(janela.state, redes=[dict(ativa, cenario="ipv6", familias=familias)]))
+        with patch.object(painel, "enviar") as enviar:
+            next(w for w in widgets(painel.vista) if isinstance(w, gui.Gtk.Button)
+                 and w.get_label() == "Cortar IPv6").emit("clicked")
+            enviar.assert_called_once_with(["familia", "casa", "ipv6", "off"])
+        cliente = dict(v, ponto="ap1")
+        mesh = dict(ativa, cenario="easymesh", pontos=dict(ap1=True, ap2=True),
+                    clientes=[cliente], vinculos=[cliente])
+        painel.atualizar(dict(janela.state, redes=[mesh]))
+        with patch.object(painel, "enviar") as enviar:
+            dlg = painel.mover(None, mesh, cliente, "ap2")
+            next(w for w in widgets(dlg) if isinstance(w, gui.Gtk.Button) and w.get_label() == "Mover").emit("clicked")
+            enviar.assert_called_once_with(["mover", "casa", ref, "ap2", "--duracao", "0.5"], editor=dlg)
+            dlg.close()
         v = dict(v, enlace={"envio": dict(latencia_ms=90, jitter_ms=5, perda_pct=0, banda_kbps=0)})
         ativa = dict(ativa, clientes=[v], vinculos=[v], internet_permitida=True,
                      bloqueios=dict(dns=True, udp=False, entrada=False, https=["example.org"]),
@@ -202,3 +234,5 @@ class RedesGTK(unittest.TestCase):
         with patch.object(janela, "run_job") as executar:
             janela.network.set_selected(0)
             self.assertEqual(executar.call_args.args[2], ["rede", "desconectar", "casa", f"muos@{lib}"])
+        # A consulta periódica ainda pode recriar biblioteca/comum durante a limpeza.
+        esperar(lambda: not janela.refreshing)

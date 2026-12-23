@@ -54,7 +54,16 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 que já foi testado em cada CFW está na [matriz](docs/matriz-redes.md).
 
 - **Cenários.** Sem vínculo, a VM usa o NAT individual do QEMU. `domestica` põe as VMs numa LAN /24 com DHCP e saída
-  pelo PC. `lan-offline` começa sem internet. `visitantes` isola os consoles e preserva a saída pelo PC. Nada muda no roteador, nas rotas ou no firewall do PC.
+  pelo PC. Em `easymesh`, use `rede mover <rede> <vm> ap2 --duracao 0.5` para trocar de ponto e
+  `rede ponto <rede> ap2 off` para suspender o ponto. A recuperação fica nula sem confirmação da aplicação.
+  O mapeamento é opcional. Use `rede servico <rede> upnp on` ou `rede servico <rede> natpmp on` (inclui PCP).
+  Em `rede estado`, confira `servicos` e `mapeamentos`. Em `casas` e `cgnat` o lado externo fica no trânsito virtual.
+  Nos demais cenários fica em 127.0.0.1 no PC. Para testar casas distintas, crie uma rede por casa.
+  Ambas começam sem saída pelo host e alcançam o refletor TCP/UDP em `203.0.113.1`, porta 7000.
+  O [laboratório KMP](docs/laboratorio-kmp.md) é opcional. O campo `transito.laboratorio` indica o servidor.
+  Use a cópia KMP-Lab apenas em VMs de teste. A chave do laboratório nunca substitui a oficial.
+  Consulte `transito.traducoes` no estado. O IP compartilhado é sintético.
+  `lan-offline` começa sem internet. `visitantes` isola os consoles e preserva a saída pelo PC. Nada muda no roteador, nas rotas ou no firewall do PC.
 - **Vínculos.** Confira `rede` em `estado` antes de trocar um vínculo. Editar exige desligadas todas as VMs das redes
   envolvidas (senão `rede_em_uso` ou `vm_ligada`).
 - **Depois de ligar.** Espere `clientes[].ipv4` em `rede estado <rede>` para confirmar o DHCP (o CFW leva 20–40 s).

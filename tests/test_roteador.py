@@ -131,6 +131,69 @@ class Integracao(unittest.TestCase):
             self.assertEqual(resposta[284], tipo)
         return canal
 
+    def test_transito_com_e_sem_operadora(self):
+        for modo in ("casas", "cgnat"):
+            a, b = self.gerente(50), self.gerente(51)
+            for g in (a, b):
+                g.rede["cenario"] = modo
+            x, y = self.ligar(a, 0), self.ligar(b, 1)
+            y.settimeout(.4)
+            def mandar(host, porta):
+                enviar(x, b"\x52\x55" + ip.endereco("192.168.50.2") + A + ip.IP +
+                       ip.ipv4_udp(ip.endereco("192.168.50.25"), ip.endereco(host), 32000, porta, b"teste"))
+            mandar("203.0.113.1", 7000)
+            visto = receber(x)[42:].decode().strip().split(":")
+            self.assertEqual(visto[0], a.comando("estado")["transito"]["publico"])
+            b.comando("servico", valor=dict(nome="natpmp", estado=True))
+            enviar(y, b"\x52\x55" + ip.endereco("192.168.51.2") + B + ip.IP +
+                   ip.ipv4_udp(ip.endereco("192.168.51.19"), ip.endereco("192.168.51.2"), 44123, 5351,
+                               bytes.fromhex("000100007d007d000000003c")))
+            self.assertEqual(receber(y)[42:46], bytes.fromhex("00810000"))
+            destino = b.comando("estado")["transito"]
+            self.assertEqual(destino["publico"] == visto[0], modo == "cgnat")
+            mandar(destino["publico"], 32000)
+            if modo == "casas":
+                self.assertEqual(receber(y)[42:], b"teste")
+            else:
+                with self.assertRaises(socket.timeout):
+                    receber(y)
+            x.close()
+            y.close()
+
+    def test_ipv6_entre_casas(self):
+        g, h = self.gerente(50), self.gerente(51)
+        g.rede["cenario"] = "dual-stack"
+        h.rede["cenario"] = "ipv6"
+        x, y = self.ligar(g, 0), self.ligar(h, 1)
+        ips = []
+        def quadro(mac, src, dst, porta=7000):
+            q = vr.ip6.pacote(vr.ip6.MAC, src, dst, 17, vr.ip6.udp(45000, porta, b"teste"))
+            return q[:6] + mac + q[12:]
+
+        def dados(canal):
+            while True:
+                q = receber(canal)
+                if q[12:14] == vr.ip6.IP6 and q[20] == 17:
+                    return q[62:]
+
+        for gerente, cliente, mac in ((g, x, A), (h, y, B)):
+            f = gerente.comando("estado")["familias"]
+            self.assertTrue(f["backend"])
+            ips.append(vr.ip6.ipaddress.IPv6Network(f["prefixo"])[25].packed)
+            enviar(cliente, quadro(mac, ips[-1], vr.ip6.IPV6(f["servidor"]).packed))
+            self.assertIn(b"]:45000", dados(cliente))
+        enviar(x, quadro(A, ips[0], ips[1], 9000))
+        self.assertEqual(dados(y), b"teste")
+        y.settimeout(.3)
+        h.comando("familia", valor=dict(nome="ipv6", ativa=False))
+        enviar(x, quadro(A, ips[0], ips[1], 9000))
+        with self.assertRaises(socket.timeout):
+            dados(y)
+        h.comando("restaurar")
+        enviar(x, quadro(A, ips[0], ips[1], 9000))
+        self.assertEqual(dados(y), b"teste")
+        self.assertFalse(h.comando("estado")["familias"]["ipv4"])
+
     def test_visitantes(self):
         g = self.gerente(50)
         g.rede["cenario"] = "visitantes"

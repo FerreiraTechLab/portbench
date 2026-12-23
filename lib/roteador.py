@@ -16,14 +16,19 @@ import threading
 import time
 
 if __package__:
-    from . import bloqueios, enlace, eventos, redes, rede_ipv4 as ip
+    from . import bloqueios, enlace, eventos, igd, mesh, portas, redes, transito, rede_ipv4 as ip, rede_ipv6 as ip6
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import bloqueios
     import enlace
     import eventos
+    import igd
+    import mesh
+    import portas
+    import transito
     import redes
     import rede_ipv4 as ip
+    import rede_ipv6 as ip6
 
 
 def linha(dados):
@@ -57,7 +62,8 @@ class Gerente:
                 canal.connect(str(self.controle))
                 canal.sendall(linha(dict(acao=acao, vm=vm, valor=valor)))
                 with canal.makefile("rb") as entrada:
-                    dados = entrada.readline(65536)
+                    # Até 500 eventos com as métricas das trocas podem passar de 64 KiB.
+                    dados = entrada.readline(1024 * 1024 if acao == "eventos" else 65536)
             except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError):
                 return None
             if not dados:
@@ -151,6 +157,7 @@ class Roteador:
         self.clientes = {}
         self.pendentes = {}
         self.pausas = set()
+        self.mesh = mesh.Mesh(self) if rede["cenario"] == "easymesh" else None
         self.concessoes = set()
         self.fim = asyncio.Event()
         self.servidores = []
@@ -160,17 +167,36 @@ class Roteador:
         self.bloqueios = bloqueios.Bloqueios()
         self.geracao_wan = 0
         self.registro = eventos.Registro()
+        self.v6 = None
+        self.transito = transito.Transito(self) if rede["cenario"] in transito.CENARIOS else None
+        self.portas = portas.Portas(self)
+        self.igd = igd.IGD(self.portas)
         self.interrupcoes = {}  # id -> interrupção agendada ou em curso (T08.3)
         self.n_interrupcao = 0
 
     def nome(self, vm):
         return "wan" if vm is None else self.vms[vm]["nome"]
 
+    def familia(self, nome, ativa):
+        redes.exigir(self.v6 and nome in ("ipv4", "ipv6") and type(ativa) is bool, "família inválida")
+        redes.exigir(not (nome == "ipv4" and ativa and self.rede["cenario"] == "ipv6"),
+                     "IPv4 reservado à administração neste cenário")
+        if getattr(self.v6, nome) != ativa:
+            setattr(self.v6, nome, ativa)
+            self.v6.proximo = 0
+            self.v6.fluxos.clear()
+            self.enlaces.esvaziar(None)
+            for k in self.clientes:
+                self.enlaces.esvaziar(k)
+            self.registro.anotar("familia", nome, ativa)
+
     def _internet(self, valor, origem="manual"):
         anterior = self.estado.permitida
         self.estado.internet(valor)
         if anterior != valor:
             self.geracao_wan += 1
+            if self.v6:
+                self.v6.fluxos.clear()
             self.enlaces.esvaziar(None)
             self.registro.anotar("internet", "wan", valor, origem)
 
@@ -181,6 +207,9 @@ class Roteador:
             self.enlaces.esvaziar(vm)
         (self.pausas.add if valor else self.pausas.discard)(vm)
         self.registro.anotar("pausa", self.nome(vm), valor, origem)
+
+    def suspensa(self, vm):
+        return vm in self.pausas or (self.mesh is not None and self.mesh.suspensa(vm))
 
     def interromper(self, vm, duracao, em):
         """Corta a internet (vm=None) ou o cabo de um console por um tempo e restaura o estado de antes."""
@@ -242,6 +271,19 @@ class Roteador:
             if item["handle"]:
                 item["handle"].cancel()
         self.interrupcoes.clear()
+        if self.v6:
+            self.familia("ipv4", self.rede["cenario"] != "ipv6")
+            self.familia("ipv6", True)
+        self.portas.limpar(tudo=True)
+        if self.transito:
+            self.transito.regras.clear()
+            self.transito.domesticas.clear()
+        self.portas = portas.Portas(self)
+        self.igd = igd.IGD(self.portas)
+        if self.mesh:
+            for vm in self.clientes:
+                self.mesh.limpar(vm)
+            self.mesh = mesh.Mesh(self)
         self._internet(self.estado.padrao, "restauracao")
         for vm in list(self.pausas):
             self._pausa(vm, False, "restauracao")
@@ -263,31 +305,58 @@ class Roteador:
             comando = f"hostfwd_add nat {regra}-{self.vms[chave]['ipv4']}:22"
         else:
             comando = f"hostfwd_remove nat {regra}"
-        # O monitor é privado do VR. Não bloquear indefinidamente o comutador.
         try:
-            with socket.socket(socket.AF_UNIX) as canal:
-                canal.settimeout(2)
-                canal.connect(str(self.pasta / "qmp"))
-                with canal.makefile("rb") as f:
-                    json.loads(f.readline())
-                    for pedido in ({"execute": "qmp_capabilities"},
-                                   {"execute": "human-monitor-command",
-                                    "arguments": {"command-line": comando}}):
-                        canal.sendall(linha(pedido))
-                        while True:
-                            resposta = json.loads(f.readline())
-                            if "event" not in resposta:
-                                break
-                        if "error" in resposta:
-                            raise ValueError(resposta["error"]["desc"])
-            msg = resposta["return"].strip()
-            if msg and not (not habilitar and "removed" in msg):
-                raise ValueError(msg)
+            self.monitor(comando, habilitar)
         except (OSError, ValueError) as erro:
             raise redes.ErroRede("erro_ssh", f"porta SSH {porta}: {erro}") from erro
         (self.ssh.add if habilitar else self.ssh.discard)(chave)
 
+    def publicar(self, habilitar, protocolo, externa, endereco, interna):
+        if self.transito:
+            tabela = self.transito.domesticas if self.transito.cgnat else self.transito.regras
+            redes.exigir(not habilitar or (protocolo, externa) not in tabela,
+                         "porta em uso pelo trânsito", "conflito")
+            self.registro.anotar("mapeamento", endereco, dict(ativo=habilitar, protocolo=protocolo,
+                                                             externa=externa, interna=interna, via="transito"))
+            return
+        regra = f"{protocolo.lower()}:127.0.0.1:{externa}"
+        comando = (f"hostfwd_add nat {regra}-{endereco}:{interna}" if habilitar
+                   else f"hostfwd_remove nat {regra}")
+        try:
+            self.monitor(comando, habilitar)
+        except (OSError, ValueError) as erro:
+            raise redes.ErroRede("erro_porta", f"porta {externa}: {erro}") from erro
+        self.registro.anotar("mapeamento", endereco, dict(ativo=habilitar, protocolo=protocolo,
+                                                         externa=externa, interna=interna))
+
+    def monitor(self, comando, habilitar):
+        # O monitor é privado do VR. Não bloquear indefinidamente o comutador.
+        with socket.socket(socket.AF_UNIX) as canal:
+            canal.settimeout(2)
+            canal.connect(str(self.pasta / "qmp"))
+            with canal.makefile("rb") as f:
+                json.loads(f.readline())
+                for pedido in ({"execute": "qmp_capabilities"},
+                               {"execute": "human-monitor-command",
+                                "arguments": {"command-line": comando}}):
+                    canal.sendall(linha(pedido))
+                    while True:
+                        resposta = json.loads(f.readline())
+                        if "event" not in resposta:
+                            break
+                    if "error" in resposta:
+                        raise ValueError(resposta["error"]["desc"])
+        msg = resposta["return"].strip()
+        if msg and not (not habilitar and msg.lower().endswith(" removed")):
+            raise ValueError(msg)
+
     def liberar(self, chave):
+        if self.v6:
+            self.v6.liberar(chave)
+        if self.transito:
+            self.transito.limpar(chave)
+        self.igd.limpar(chave)
+        self.portas.limpar(chave)
         self.pendentes.pop(chave, None)
         reservado = ip.endereco(self.vms[chave]["ipv4"])
         self.filtro.ssh = {fluxo for fluxo in self.filtro.ssh if fluxo[0] != reservado}
@@ -310,9 +379,13 @@ class Roteador:
                 self.filtro.locais = ip.redes_locais(json.loads(saida)) if not proc.returncode else None
             except (OSError, ValueError, TypeError):
                 self.filtro.locais = None
+            if self.v6:
+                await self.v6.rotas()
             await asyncio.sleep(2)
 
     def pedido(self, acao, vm=None, valor=None):
+        if self.mesh and acao in ("interromper", "pausa"):
+            redes.exigir(vm not in self.mesh.timers, "troca em curso", "conflito")
         if acao in ("iniciar", "pausa", "cancelar"):
             redes.exigir(vm in self.vms, "VM sem vínculo")
         if acao == "iniciar":
@@ -325,6 +398,27 @@ class Roteador:
                 self.liberar(vm)
         elif acao == "internet":
             self._internet(valor)
+        elif acao == "familia":
+            redes.campos(valor, "nome ativa")
+            self.familia(**valor)
+        elif acao == "servico":
+            redes.campos(valor, "nome estado")
+            k, estado = valor["nome"], valor["estado"]
+            redes.exigir(k in ("upnp", "natpmp", "ssdp") and
+                         (estado in portas.MODOS if k == "ssdp" else type(estado) is bool), "serviço inválido")
+            self.portas.cfg[k] = estado
+            self.portas.limpar()
+            self.igd.http.clear()
+            self.igd.anuncio = 0
+            self.registro.anotar("servico", k, estado)
+        elif acao in ("mover", "ponto"):
+            redes.exigir(self.mesh is not None, "use o cenário easymesh")
+            if acao == "mover":
+                redes.campos(valor, "ponto duracao")
+                self.mesh.mover(vm, **valor)
+            else:
+                redes.campos(valor, "ponto ativo")
+                self.mesh.configurar(**valor)
         elif acao == "interromper":
             redes.exigir(vm is None or vm in self.vms, "VM sem vínculo", "vinculo_diferente")
             redes.exigir(self.estado.estado == "ativa", "rede inativa", "rede_inativa")
@@ -372,13 +466,20 @@ class Roteador:
                                                          {(self.nome(vm), d): c for (vm, d), c
                                                           in self.enlaces.contagens.items()}))
         return dict(ok=True, **self.estado.resumo(), pid=os.getpid(), qemu=self.qemu.pid, **extra,
+                    familias=self.v6.resumo() if self.v6 else None,
+                    transito=self.transito.resumo() if self.transito else None,
+                    servicos=self.portas.cfg, mapeamentos=self.portas.resumo(),
+                    pontos=self.mesh.pontos if self.mesh else {},
                     interrupcoes=self.resumo_interrupcoes(),
                     enlace_wan=self.enlaces.resumo(None), bloqueios=self.bloqueios.resumo(),
                     enlaces={k: self.enlaces.resumo(k) for k in self.vms},
                     rotas_disponiveis=self.filtro.locais is not None,
                     socket=str(self.socket_vm(vm)) if acao == "iniciar" else None,
                     clientes=[dict(id=k, ssh_porta=self.vms[k]["ssh_porta"] if k in self.ssh else None,
-                                    mac=self.vms[k]["mac"], suspensa=k in self.pausas,
+                                    mac=self.vms[k]["mac"], suspensa=self.suspensa(k),
+                                    ipv6=self.v6.enderecos(k) if self.v6 else [],
+                                    ponto=self.mesh.ponto(k) if self.mesh else None,
+                                    troca=self.mesh.trocas.get(k) if self.mesh else None,
                                     ipv4=self.vms[k]["ipv4"] if k in self.concessoes else None)
                               for k in self.clientes])
 
@@ -410,6 +511,9 @@ class Roteador:
                 q = await quadro(leitor)
                 if q[6:12] != mac:
                     continue
+                if self.v6 and q[12:14] == ip6.IP6:
+                    self.v6.receber(q, chave, escritor)
+                    continue
                 if q[12:14] == ip.ARP:
                     if len(q) < 42 or q[22:28] != mac or q[28:32] not in (reservado, ip.ZERO):
                         continue
@@ -426,15 +530,32 @@ class Roteador:
                         continue
                 else:
                     continue
-                ativa = chave not in self.pausas
+                ativa = not self.suspensa(chave)
+                if self.v6 and ativa and q[12:14] == ip.IP and self.v6.dns4(q, escritor):
+                    continue
+                if self.v6 and not self.v6.ipv4:
+                    # Manter apenas ARP do gateway, DHCP e respostas ao SSH do host.
+                    if self.filtro.permite(q, False):
+                        enviar(self.wan, q)
+                    elif q[12:14] == ip.IP:
+                        resposta = ip.resposta_dns_offline(q, self.filtro.dns)
+                        if resposta:
+                            enviar(escritor, resposta)
+                    continue
+                if ativa and q[12:14] == ip.IP and q[30:34] in (self.filtro.gateway, igd.GRUPO):
+                    for resposta in self.igd.responder(chave, q):
+                        enviar(escritor, resposta)
                 if q[12:14] == ip.ARP or q[30:34] == self.filtro.gateway:
                     # O filtro só deixa passar ARP e o SSH iniciado pelo host no gateway.
-                    if self.filtro.permite(q, False):
+                    if self.filtro.permite(q, False) or (
+                            ativa and self.estado.permitida and self.portas.permite(chave, q, False)):
                         enviar(self.wan, q)
                     if ativa and not self.isolamento and q[12:14] == ip.ARP:
                         self.distribuir(q, chave)
                     continue
                 if not ativa:
+                    if self.mesh:
+                        self.mesh.perder(chave)
                     self.registro.descartar("pausa")
                     continue
                 if not self.estado.permitida or self.bloqueios.dns:
@@ -445,6 +566,8 @@ class Roteador:
                     if resposta:
                         enviar(escritor, resposta)
                         continue
+                if self.mesh:
+                    self.mesh.observar(chave, q)
                 self.registro.contar(chave, "enviados", q)
                 self.enlaces.passar(chave, "envio", q, self.comutar, chave, escritor, self.geracao_wan)
         except (asyncio.IncompleteReadError, ConnectionError, ValueError):
@@ -456,10 +579,18 @@ class Roteador:
             self.liberar(chave)
             self.concessoes.discard(chave)
             self.pausas.discard(chave)
+            if self.mesh:
+                self.mesh.limpar(chave)
             escritor.close()
 
     def comutar(self, q, chave, escritor, geracao):
-        if self.clientes.get(chave) is not escritor or chave in self.pausas:
+        if self.clientes.get(chave) is not escritor or self.suspensa(chave):
+            return
+        if self.transito and q[30:33] in transito.REDES:
+            if transito.valido(q) and self.bloqueios.saida(q, self.filtro.dns)[0]:
+                self.enlaces.passar(None, "envio", q, self.transito.enviar, chave, escritor)
+            else:
+                self.registro.descartar("bloqueio")
             return
         if geracao == self.geracao_wan and self.filtro.permite(q, self.estado.permitida):
             passa, resposta = self.bloqueios.saida(q, self.filtro.dns)
@@ -477,17 +608,17 @@ class Roteador:
     def sair(self, q, chave, escritor, geracao):
         # Rotas e política podem mudar enquanto o quadro aguarda transmissão.
         if (geracao == self.geracao_wan and self.clientes.get(chave) is escritor
-                and chave not in self.pausas and self.filtro.permite(q, self.estado.permitida)
+                and not self.suspensa(chave) and self.filtro.permite(q, self.estado.permitida)
                 and self.bloqueios.saida(q, self.filtro.dns)[0]):
             self.registro.contar("wan", "enviados", q)
             enviar(self.wan, q)
 
     def receber(self, q, chave, destino, geracao):
-        if geracao == self.geracao_wan and self.clientes.get(chave) is destino and chave not in self.pausas:
+        if geracao == self.geracao_wan and self.clientes.get(chave) is destino and not self.suspensa(chave):
             self.enlaces.passar(chave, "recepcao", q, self.entregar, chave, destino, geracao)
 
     def entregar(self, q, chave, destino, geracao):
-        if self.clientes.get(chave) is not destino or chave in self.pausas:
+        if self.clientes.get(chave) is not destino or self.suspensa(chave):
             return
         if geracao is None or (geracao == self.geracao_wan and self.filtro.permite(q, self.estado.permitida, True)
                                and self.bloqueios.retorno(q, self.filtro.dns)):
@@ -500,7 +631,17 @@ class Roteador:
             if chave == origem or (q[:6] != mac and not q[0] & 1):
                 continue
             if origem is None:
-                if not self.filtro.permite(q, self.estado.permitida and chave not in self.pausas, True):
+                if self.v6 and not self.v6.ipv4:
+                    if self.filtro.permite(q, False, True):
+                        enviar(destino, q)
+                    continue
+                if (q[12:14] == ip.IP and q[26:30] == self.filtro.gateway and self.estado.permitida
+                        and not self.suspensa(chave) and self.portas.permite(chave, q, True)):
+                    enviar(destino, q)
+                    continue
+                if not self.filtro.permite(q, self.estado.permitida and not self.suspensa(chave), True):
+                    if self.mesh and chave in self.mesh.timers and self.filtro.permite(q, self.estado.permitida, True):
+                        self.mesh.perder(chave)
                     continue
                 if q[12:14] == ip.ARP or q[26:30] == self.filtro.gateway:
                     enviar(destino, q)
@@ -508,24 +649,30 @@ class Roteador:
                     self.enlaces.passar(None, "recepcao", q, self.receber, chave, destino, self.geracao_wan)
                 else:
                     self.registro.descartar("bloqueio")
-            elif chave not in self.pausas:
+            elif not self.suspensa(chave):
                 if q[12:14] == ip.ARP:
                     enviar(destino, q)
                 else:
                     self.enlaces.passar(chave, "recepcao", q, self.entregar, chave, destino, None)
             elif q[12:14] != ip.ARP:
+                if self.mesh:
+                    self.mesh.perder(chave)
                 self.registro.descartar("pausa")  # o cabo do destino está desligado
 
     async def receber_wan(self, leitor):
         while True:
             q = await quadro(leitor)
+            if self.v6 and q[12:14] == ip6.IP6:
+                self.v6.retorno(q)
+                continue
             if q[12:14] == ip.IP and q[26:30] != self.filtro.gateway:
                 self.registro.contar("wan", "recebidos", q)
             self.distribuir(q)
 
-    async def abrir_qemu(self):
+    async def abrir_qemu(self, tentar_ipv6=True):
         caminho = self.pasta / "wan"
-        net = f"user,id=nat,ipv6=off,net={self.rede['subrede']}"
+        ipv6 = f"ipv4=on,ipv6=on,ipv6-net={self.v6.rede}" if self.v6 and tentar_ipv6 else "ipv6=off"
+        net = f"user,id=nat,{ipv6},net={self.rede['subrede']}"
         # O SLIRP reserva uma janela de 16 endereços, mesmo com um pool menor.
         inicio = self.rede["dhcp"]["inicio"]
         prefixo, ultimo = inicio.rsplit(".", 1)
@@ -540,9 +687,18 @@ class Roteador:
             stdin=subprocess.DEVNULL, preexec_fn=lambda: acompanhar_pai(pid))
         for _ in range(100):
             if self.qemu.returncode is not None:
+                if self.v6 and tentar_ipv6:
+                    # A LAN local e o SSH funcionam mesmo se o SLIRP não aceita IPv6.
+                    for nome in ("qmp", "wan"):
+                        arquivo = self.pasta / nome
+                        if arquivo.is_socket():
+                            arquivo.unlink()
+                    return await self.abrir_qemu(False)
                 raise RuntimeError("QEMU não iniciou")
             try:
                 leitor, self.wan = await asyncio.open_unix_connection(caminho)
+                if self.v6:
+                    self.v6.backend = tentar_ipv6
                 return leitor
             except (FileNotFoundError, ConnectionRefusedError):
                 await asyncio.sleep(.04)
@@ -556,6 +712,10 @@ class Roteador:
         arquivos = [self.pasta / "wan", self.pasta / "qmp"]
         tarefas = []
         try:
+            if self.transito:
+                self.transito.abrir()
+            if self.rede["cenario"] in ip6.CENARIOS:
+                self.v6 = ip6.Rede6(self, enviar)
             leitor = await self.abrir_qemu()
             self.estado.transitar("ativa")
             self.pedido("iniciar", vm, {"rede": self.rede, "ssh": ssh})
@@ -573,6 +733,18 @@ class Roteador:
                         tarefa.result()
                         raise RuntimeError("serviço do roteador encerrou inesperadamente")
                 agora = time.monotonic()
+                self.portas.limpar()
+                if self.transito:
+                    self.transito.limpar()
+                self.igd.limpar()
+                if self.v6:
+                    self.v6.anunciar(agora)
+                if (not self.v6 or self.v6.ipv4) and agora >= self.igd.anuncio:
+                    self.igd.anuncio = agora + 60
+                    for anuncio in self.igd.anuncios():
+                        for k, cliente in self.clientes.items():
+                            if not self.suspensa(k):
+                                enviar(cliente, anuncio)
                 for k, t in list(self.pendentes.items()):
                     if t <= agora:
                         self.liberar(k)
@@ -584,6 +756,8 @@ class Roteador:
                 if item["handle"]:
                     item["handle"].cancel()
             self.enlaces.encerrar()
+            if self.transito:
+                self.transito.fechar()
             for servidor in self.servidores:
                 servidor.close()
             for tarefa in tarefas:

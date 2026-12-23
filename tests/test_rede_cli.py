@@ -43,6 +43,16 @@ class Contrato(unittest.TestCase):
             self.assertTrue(dados["erro"])
         return dados
 
+    def test_servicos(self):
+        self.chamar("criar", "casa")
+        padrao = self.chamar("estado", "casa")
+        self.assertEqual(padrao["servicos"], dict(upnp=False, natpmp=False, ssdp="off"))
+        self.chamar("editar", "casa", "--upnp", "on", "--natpmp", "on", agente=False)
+        self.chamar("clonar", "casa", "copia")
+        self.assertEqual(self.chamar("estado", "copia")["servicos"], dict(upnp=True, natpmp=True, ssdp="off"))
+        self.chamar("servico", "casa", "ssdp", "invalido", codigo=2)
+        self.chamar("servico", "casa", "natpmp", "off", codigo=1)
+
     def test_fluxo(self):
         self.assertEqual(self.chamar("listar")["redes"], [])
         self.assertEqual(self.chamar("cenarios"), self.chamar("cenarios", agente=False))
