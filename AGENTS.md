@@ -26,6 +26,8 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 | `estado [vm]` | lista as VMs: perfil, `ligada`, `tela` (tela por D-Bus disponível), `ssh_porta`, `pasta` |
 | `rede cenarios` e `rede listar` | cenários disponíveis e redes cadastradas |
 | `rede criar <rede> [--cenario domestica\|lan-offline] [--subrede IPv4/24]` | cria uma LAN persistente |
+| `rede clonar <origem> <nova> [--subrede IPv4/24]` | copia as configurações, sem vínculos |
+| `rede editar <rede>` | rede parada, opções `--dhcp INÍCIO FIM`, `--reserva VM IPv4`, `--dns auto` ou IPv4 público, `--isolamento` e `--saida` com on ou off |
 | `rede estado <rede>` | vínculos, clientes ativos, DHCP, SSH e política de saída |
 | `rede conectar <rede> <vm>` | associa uma VM desligada, substituindo o vínculo anterior |
 | `rede desconectar <rede> <vm>` | devolve uma VM desligada ao NAT individual |
@@ -36,7 +38,7 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 | `tela <vm> [png]` | captura agora |
 | `tecla <vm> <passo>...` | aperta botões do controle virtual |
 | `botoes <vm>` | nomes dos botões, a tecla do PC de cada um e os atalhos do CFW (ex.: sair do jogo) |
-| `ssh <vm> '<comando>'` | shell de root na VM; devolve `codigo` e `saida` |
+| `ssh <vm> [--stdin] '<comando>'` | shell de root na VM, devolve `codigo` e `saida`. Com `--stdin`, lê um arquivo redirecionado ou pipe, inclusive binário |
 | `log <vm> <arquivo> [--linhas N]` | as últimas linhas de um arquivo da VM (ex.: o `log.txt` de um port) |
 | `ports <vm>` | os ports instalados e o que está rodando |
 | `rodando <vm>` | o port aberto agora (`"rodando": false` = nenhum) |
@@ -47,7 +49,7 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 que já foi testado em cada CFW está na [matriz](docs/matriz-redes.md).
 
 - **Cenários.** Sem vínculo, a VM usa o NAT individual do QEMU. `domestica` põe as VMs numa LAN /24 com DHCP e saída
-  pelo PC; `lan-offline` é a mesma LAN começando sem internet. Nada muda no roteador, nas rotas ou no firewall do PC.
+  pelo PC. `lan-offline` começa sem internet. `visitantes` isola os consoles e preserva a saída pelo PC. Nada muda no roteador, nas rotas ou no firewall do PC.
 - **Vínculos.** Confira `rede` em `estado` antes de trocar um vínculo. Editar exige desligadas todas as VMs das redes
   envolvidas (senão `rede_em_uso` ou `vm_ligada`).
 - **Depois de ligar.** Espere `clientes[].ipv4` em `rede estado <rede>` para confirmar o DHCP (o CFW leva 20–40 s).

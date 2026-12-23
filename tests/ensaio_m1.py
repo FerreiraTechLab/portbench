@@ -101,7 +101,7 @@ def verificar(pasta, modos):
         raise RuntimeError("roteador ainda ativo")
 
 
-def main(nomes, modos):
+def main(nomes, modos, ensaio=verificar):
     print(subprocess.check_output(["qemu-system-aarch64", "--version"], text=True).splitlines()[0])
     pasta = Path(tempfile.mkdtemp(prefix="pb07-"))
     try:
@@ -113,7 +113,7 @@ def main(nomes, modos):
     try:
         for v in estado():
             print(v["vm"], v["cfw"], flush=True)
-        verificar(pasta, modos)
+        ensaio(pasta, modos)
     finally:
         for v in estado():
             if v["ligada"] and v["vm"] in VMS and Path(v["pasta"]).parent == pasta:

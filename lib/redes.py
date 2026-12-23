@@ -11,7 +11,7 @@ import time
 import uuid
 from contextlib import contextmanager, ExitStack
 
-CENARIOS = {"domestica": True, "lan-offline": False}
+CENARIOS = {"domestica": True, "lan-offline": False, "visitantes": True}
 TRANSICOES = {
     "parada": {"iniciando"},
     "iniciando": {"ativa", "falha", "encerrando"},
@@ -39,12 +39,23 @@ def exigir(condicao, mensagem, codigo="configuracao_invalida"):
         raise ErroRede(codigo, mensagem)
 
 
+def opcoes(r):
+    """Cadastros v1 sem personalização seguem o perfil original."""
+    c = r["cenario"]
+    return r.get("opcoes", dict(dns="auto", isolamento=c == "visitantes", saida=CENARIOS[c]))
+
+
+def dns_dhcp(r):
+    dns = opcoes(r)["dns"]
+    return str(ipaddress.IPv4Network(r["subrede"])[3]) if dns == "auto" else dns
+
+
 class Execucao:
     """Observações efêmeras. Uma troca de política invalida a última medição."""
-    def __init__(self, cenario):
+    def __init__(self, cenario, saida=None):
         exigir(cenario in CENARIOS, "cenário desconhecido", "cenario_invalido")
         self.estado = "parada"
-        self.padrao = CENARIOS[cenario]
+        self.padrao = CENARIOS[cenario] if saida is None else saida
         self.permitida = self.padrao
         self.observada = None
         self.falha = None
@@ -91,12 +102,21 @@ def validar(dados):
     subredes = []
     try:
         for r in dados["redes"]:
-            campos(r, "id nome cenario subrede dhcp vinculos")
+            campos(r, "id nome cenario subrede dhcp vinculos" +
+                   (" opcoes" if isinstance(r, dict) and "opcoes" in r else ""))
             exigir(ID.fullmatch(r["id"]), "ID de rede inválido")
             unico(ids, r["id"], "ID")
             exigir(NOME.fullmatch(r["nome"]), "nome de rede inválido", "nome_invalido")
             unico(nomes, r["nome"], "nome")
             exigir(r["cenario"] in CENARIOS, "cenário desconhecido", "cenario_invalido")
+            cfg = opcoes(r)
+            campos(cfg, "dns isolamento saida")
+            exigir(type(cfg["isolamento"]) is bool and type(cfg["saida"]) is bool, "política inválida")
+            if cfg["dns"] != "auto":
+                exigir(isinstance(cfg["dns"], str), "DNS inválido")
+                dns = ipaddress.IPv4Address(cfg["dns"])
+                exigir(dns.is_global and not dns.is_multicast and not dns.is_reserved,
+                       "use DNS auto ou um endereço IPv4 público")
             net = ipaddress.IPv4Network(r["subrede"])
             exigir(str(net) == r["subrede"] and net.prefixlen == 24 and any(net.subnet_of(p) for p in PRIVADAS),
                    "use uma sub-rede IPv4 privada /24")
@@ -105,7 +125,8 @@ def validar(dados):
             campos(r["dhcp"], "inicio fim")
             inicio, fim = (ipaddress.IPv4Address(r["dhcp"][k]) for k in ("inicio", "fim"))
             exigir(all(isinstance(x, str) for x in r["dhcp"].values()), "endereços DHCP inválidos")
-            exigir(net[15] <= inicio <= fim <= net[30], "faixa DHCP fora dos 16 endereços do SLIRP")
+            exigir(net[4] <= inicio <= fim <= net[254] and int(fim) - int(inicio) < 16,
+                   "use até 16 endereços consecutivos da sub-rede entre .4 e .254")
             exigir(isinstance(r["vinculos"], list), "vínculos devem formar uma lista")
             ips = set()
             for v in r["vinculos"]:
@@ -252,7 +273,7 @@ class Cadastro:
         except OSError as erro:
             raise ErroRede("erro_io", str(erro)) from erro
 
-    def criar(self, nome, cenario="domestica", subrede=None):
+    def criar(self, nome, cenario="domestica", subrede=None, *, origem=None):
         with self.alterar() as dados:
             if subrede is None:
                 usadas = {r["subrede"] for r in dados["redes"]}
@@ -266,8 +287,36 @@ class Cadastro:
                 raise ErroRede("configuracao_invalida", "sub-rede IPv4 inválida") from erro
             nova = dict(id=uuid.uuid4().hex, nome=nome, cenario=cenario, subrede=subrede,
                         dhcp=dict(inicio=str(net[15]), fim=str(net[30])), vinculos=[])
+            if origem is not None:
+                modelo = rede(dados, origem)
+                nova["cenario"] = modelo["cenario"]
+                nova["opcoes"] = opcoes(modelo).copy()
+                nova["dhcp"] = {k: str(net[int(ipaddress.IPv4Address(ip)) % 256])
+                                for k, ip in modelo["dhcp"].items()}
             dados["redes"].append(nova)
         return nova
+
+    def editar(self, nome, ajustes, faixa, reservas, inventario, verificar):
+        """Validar uma única alteração, inclusive permutas de IP entre duas VMs."""
+        with self.alterar() as dados:
+            r = rede(dados, nome)
+            verificar(r)
+            r["opcoes"] = {**opcoes(r), **ajustes}
+            if faixa is not None:
+                r["dhcp"] = dict(inicio=faixa[0], fim=faixa[1])
+            if reservas:
+                atual = inventario()
+                por_id(atual)  # Recusar UUID duplicado em cópias manuais.
+                alvos = {v["id"]: v for v in r["vinculos"]}
+                alteradas = set()
+                for referencia, ipv4 in reservas:
+                    vm = resolver(atual, referencia)
+                    chave = identidade(vm)
+                    exigir(chave in alvos, f"{referencia} não pertence a {nome}", "vinculo_diferente")
+                    exigir(not vm["running"], "desligue a VM antes de editar", "vm_ligada")
+                    unico(alteradas, chave, "reserva")
+                    alvos[chave]["ipv4"] = ipv4
+        return r
 
     def remover(self, nome, verificar=None):
         with self.alterar() as dados:

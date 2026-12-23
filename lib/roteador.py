@@ -16,9 +16,10 @@ import threading
 import time
 
 if __package__:
-    from . import redes, rede_ipv4 as ip
+    from . import enlace, redes, rede_ipv4 as ip
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import enlace
     import redes
     import rede_ipv4 as ip
 
@@ -92,7 +93,7 @@ class Gerente:
                 else:
                     raise redes.ErroRede("ocupado", "o roteador anterior ainda está encerrando")
             if acao in ("estado", "encerrar"):
-                return dict(ok=True, **redes.Execucao(self.rede["cenario"]).resumo(), clientes=[])
+                return dict(ok=True, **redes.Execucao(self.rede["cenario"], redes.opcoes(self.rede)["saida"]).resumo(), clientes=[])
             redes.exigir(acao == "iniciar", "roteador desligado", "rede_inativa")
             for programa in ("qemu-system-aarch64", "ip"):
                 redes.exigir(shutil.which(programa), f"programa ausente: {programa}", "dependencia_ausente")
@@ -139,7 +140,10 @@ def acompanhar_pai(pid):
 class Roteador:
     def __init__(self, pasta, rede):
         self.pasta, self.rede = pasta, rede
-        self.estado = redes.Execucao(rede["cenario"])
+        cfg = redes.opcoes(rede)
+        self.estado = redes.Execucao(rede["cenario"], cfg["saida"])
+        self.isolamento = cfg["isolamento"]
+        self.dns_dhcp = ip.endereco(redes.dns_dhcp(rede))
         self.filtro = ip.Politica(rede)
         self.vms = {v["id"]: v for v in rede["vinculos"]}
         self.clientes = {}
@@ -150,6 +154,8 @@ class Roteador:
         self.servidores = []
         self.qemu = self.wan = None
         self.ssh = set()
+        self.enlaces = enlace.Enlaces()
+        self.geracao_wan = 0
 
     def encaminhar(self, chave, habilitar):
         porta = self.vms[chave]["ssh_porta"]
@@ -221,9 +227,19 @@ class Roteador:
             if vm not in self.clientes:
                 self.liberar(vm)
         elif acao == "internet":
+            anterior = self.estado.permitida
             self.estado.internet(valor)
+            if anterior != valor:
+                self.geracao_wan += 1
+                self.enlaces.esvaziar(None)
+        elif acao == "enlace":
+            redes.exigir(vm is None or vm in self.vms, "VM sem vínculo", "vinculo_diferente")
+            redes.campos(valor, "direcao ajustes")
+            self.enlaces.configurar(vm, valor["direcao"], valor["ajustes"])
         elif acao == "pausa":
             redes.exigir(type(valor) is bool, "pausa exige um booleano")
+            if valor:
+                self.enlaces.esvaziar(vm)
             (self.pausas.add if valor else self.pausas.discard)(vm)
         elif acao == "encerrar":
             redes.exigir(not self.clientes, "há consoles ligados", "rede_em_uso")
@@ -231,6 +247,8 @@ class Roteador:
         else:
             redes.exigir(acao == "estado", "operação desconhecida")
         return dict(ok=True, **self.estado.resumo(), pid=os.getpid(), qemu=self.qemu.pid,
+                    enlace_wan=self.enlaces.resumo(None),
+                    enlaces={k: self.enlaces.resumo(k) for k in self.vms},
                     rotas_disponiveis=self.filtro.locais is not None,
                     socket=str(self.socket_vm(vm)) if acao == "iniciar" else None,
                     clientes=[dict(id=k, ssh_porta=self.vms[k]["ssh_porta"] if k in self.ssh else None,
@@ -270,7 +288,7 @@ class Roteador:
                         continue
                 elif q[12:14] == ip.IP:
                     if q[14:15] == b'\x45' and q[23:24] == b'\x11' and q[34:38] == b'\x00D\x00C':
-                        resposta = ip.resposta_dhcp(q, mac, reservado, self.filtro.gateway)
+                        resposta = ip.resposta_dhcp(q, mac, reservado, self.filtro.gateway, self.dns_dhcp)
                         if resposta:
                             enviar(escritor, resposta)
                             if ip.opcoes(resposta[282:]).get(53) == b"\x05":
@@ -281,24 +299,55 @@ class Roteador:
                 else:
                     continue
                 ativa = chave not in self.pausas
-                if self.filtro.permite(q, ativa and self.estado.permitida):
-                    enviar(self.wan, q)
-                elif ativa and not self.estado.permitida:
+                if q[12:14] == ip.ARP or q[30:34] == self.filtro.gateway:
+                    # O filtro só deixa passar ARP e o SSH iniciado pelo host no gateway.
+                    if self.filtro.permite(q, False):
+                        enviar(self.wan, q)
+                    if ativa and not self.isolamento and q[12:14] == ip.ARP:
+                        self.distribuir(q, chave)
+                    continue
+                if not ativa:
+                    continue
+                if not self.estado.permitida:
                     # Sem internet o DNS da LAN responde na hora em vez de sumir (ver rede_ipv4).
                     resposta = ip.resposta_dns_offline(q, self.filtro.dns)
                     if resposta:
                         enviar(escritor, resposta)
                         continue
-                if ativa:
-                    self.distribuir(q, chave)
+                self.enlaces.passar(chave, "envio", q, self.comutar, chave, escritor, self.geracao_wan)
         except (asyncio.IncompleteReadError, ConnectionError, ValueError):
             pass
         finally:
+            self.enlaces.esvaziar(chave)
             self.clientes.pop(chave)
             self.liberar(chave)
             self.concessoes.discard(chave)
             self.pausas.discard(chave)
             escritor.close()
+
+    def comutar(self, q, chave, escritor, geracao):
+        if self.clientes.get(chave) is not escritor or chave in self.pausas:
+            return
+        if geracao == self.geracao_wan and self.filtro.permite(q, self.estado.permitida):
+            self.enlaces.passar(None, "envio", q, self.sair, chave, escritor, geracao)
+        if not self.isolamento:
+            self.distribuir(q, chave)
+
+    def sair(self, q, chave, escritor, geracao):
+        # Rotas e política podem mudar enquanto o quadro aguarda transmissão.
+        if (geracao == self.geracao_wan and self.clientes.get(chave) is escritor
+                and chave not in self.pausas and self.filtro.permite(q, self.estado.permitida)):
+            enviar(self.wan, q)
+
+    def receber(self, q, chave, destino, geracao):
+        if geracao == self.geracao_wan and self.clientes.get(chave) is destino and chave not in self.pausas:
+            self.enlaces.passar(chave, "recepcao", q, self.entregar, chave, destino, geracao)
+
+    def entregar(self, q, chave, destino, geracao):
+        if self.clientes.get(chave) is not destino or chave in self.pausas:
+            return
+        if geracao is None or (geracao == self.geracao_wan and self.filtro.permite(q, self.estado.permitida, True)):
+            enviar(destino, q)
 
     def distribuir(self, q, origem=None):
         for chave, destino in self.clientes.items():
@@ -308,9 +357,15 @@ class Roteador:
             if origem is None:
                 if not self.filtro.permite(q, self.estado.permitida and chave not in self.pausas, True):
                     continue
-            elif chave in self.pausas:
-                continue
-            enviar(destino, q)
+                if q[12:14] == ip.ARP or q[26:30] == self.filtro.gateway:
+                    enviar(destino, q)
+                else:
+                    self.enlaces.passar(None, "recepcao", q, self.receber, chave, destino, self.geracao_wan)
+            elif chave not in self.pausas:
+                if q[12:14] == ip.ARP:
+                    enviar(destino, q)
+                else:
+                    self.enlaces.passar(chave, "recepcao", q, self.entregar, chave, destino, None)
 
     async def receber_wan(self, leitor):
         while True:
@@ -319,6 +374,10 @@ class Roteador:
     async def abrir_qemu(self):
         caminho = self.pasta / "wan"
         net = f"user,id=nat,ipv6=off,net={self.rede['subrede']}"
+        # O SLIRP reserva uma janela de 16 endereços, mesmo com um pool menor.
+        inicio = self.rede["dhcp"]["inicio"]
+        prefixo, ultimo = inicio.rsplit(".", 1)
+        net += f",dhcpstart={prefixo}.{min(239, int(ultimo))}"
         pid = os.getpid()
         self.qemu = await asyncio.create_subprocess_exec(
             "qemu-system-aarch64", "-M", "none", "-nodefaults", "-display", "none",
@@ -369,6 +428,7 @@ class Roteador:
                     break
                 await asyncio.sleep(.1)
         finally:
+            self.enlaces.encerrar()
             for servidor in self.servidores:
                 servidor.close()
             for tarefa in tarefas:

@@ -71,6 +71,30 @@ class RedesGTK(unittest.TestCase):
         esperar(lambda: janela.network.escolha() == "casa")
         r = next(r for r in painel.dados[0] if r["rede"] == "casa")
         self.assertEqual(r["vinculos"][0]["perfil"], "muos")
+        painel.clonar(None, r)
+        copia = janela.get_visible_dialog()
+        copia.get_extra_child().get_row_at_index(0).set_text("copia")
+        copia.emit("response", "ok")
+        esperar(lambda: len(painel.dados[0]) == 3)
+        self.assertEqual(cli("agente", "rede", "estado", "copia")["vinculos"], [])
+
+        def widgets(pai):
+            yield pai
+            filho = pai.get_first_child()
+            while filho:
+                yield from widgets(filho)
+                filho = filho.get_next_sibling()
+
+        editor = painel.editar(None, r)
+        controles = list(widgets(editor))
+        next(w for w in controles if isinstance(w, gui.Adw.SwitchRow)
+             and w.get_title() == "Isolar consoles").set_active(True)
+        next(w for w in controles if isinstance(w, gui.Adw.EntryRow)
+             and w.get_title() == "muos").set_text("192.168.50.24")
+        next(w for w in controles if isinstance(w, gui.Gtk.Button) and w.get_label() == "Salvar").emit("clicked")
+        esperar(lambda: any(v["isolamento"] for v in painel.dados[0]))
+        editada = cli("agente", "rede", "estado", "casa")
+        self.assertEqual(editada["vinculos"][0]["ipv4_reservado"], "192.168.50.24")
         v = dict(r["vinculos"][0], ligada=True, conectada=True)
         ativa = dict(r, estado="ativa", clientes=[v], vinculos=[v], internet_permitida=False)
         self.assertEqual(gui.redes_gui.situacao(ativa), "Queda simulada")

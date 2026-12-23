@@ -36,7 +36,7 @@ def opcoes(dados):
     return resultado
 
 
-def resposta_dhcp(q, mac, ip, gateway):
+def resposta_dhcp(q, mac, ip, gateway, dns=None):
     """Reserva fixa por porta. Nunca repassar pedidos ao DHCP interno do SLIRP."""
     boot = q[42:]
     if (boot[:3] != b'\x01\x01\x06' or boot[28:34] != mac
@@ -54,7 +54,7 @@ def resposta_dhcp(q, mac, ip, gateway):
     dados += boot[236:240] + bytes([53, 1, resposta, 54, 4]) + gateway
     if resposta != 6:
         dados += (bytes([1, 4, 255, 255, 255, 0, 3, 4]) + gateway +
-                  bytes([6, 4]) + gateway[:3] + b'\x03' + bytes([51, 4]) + struct.pack('!I', 86400))
+                  bytes([6, 4]) + (dns or gateway[:3] + b'\x03') + bytes([51, 4]) + struct.pack('!I', 86400))
     dados = (dados + b'\xff').ljust(300, b'\0')
     udp = struct.pack("!4H", 67, 68, 8 + len(dados), 0) + dados
     cab = struct.pack("!BBHHHBBH4s4s", 69, 0, 20 + len(udp), 0, 0, 64, 17, 0, gateway, TODOS[:4])

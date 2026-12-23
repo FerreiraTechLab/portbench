@@ -145,6 +145,10 @@ desligadas. Não precisa de sudo, e nada muda no roteador, nas rotas ou no firew
 | NAT individual (sem rede) | o padrão: cada VM sozinha, com internet pelo PC |
 | `domestica` | uma LAN como a de casa (DHCP, gateway, DNS), com saída pelo PC |
 | `lan-offline` | a mesma LAN, começando sem internet |
+| `visitantes` | consoles isolados entre si, com saída pelo PC e SSH administrativo |
+
+Na tela Redes, use **Clonar** ou **Editar** para personalizar o DHCP, as reservas, o DNS,
+o isolamento e a saída de internet. Consulte o [guia de configuração](docs/redes.md#clonar-e-editar-uma-rede).
 
 ```bash
 ./portbench rede criar casa --cenario domestica

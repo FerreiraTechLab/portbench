@@ -1,5 +1,6 @@
 """Contratos do VR e integração opcional com dois QEMUs sem discos."""
 from concurrent.futures import ThreadPoolExecutor
+import asyncio
 import os
 from pathlib import Path
 import struct
@@ -10,6 +11,9 @@ import tempfile
 import time
 import unittest
 import uuid
+from unittest.mock import Mock
+
+from ensaio_lpd import BUSCA
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import roteador as vr
@@ -31,6 +35,37 @@ def pedir(mac, reserva):
     return q[:284] + bytes([3, 50, 4]) + reserva + b'\xff'
 
 
+def anuncios():
+    lpd = (b"BT-SEARCH * HTTP/1.1\r\nHost: 239.192.152.143:6771\r\nPort: 6881\r\n"
+           b"Infohash: " + b"a" * 40 + b"\r\ncookie: teste\r\n\r\n\r\n")
+    for grupo, porta, dados in (("239.192.152.143", 6771, lpd), ("239.255.255.250", 1900, BUSCA)):
+        destino = ip.endereco(grupo)
+        mac = bytes.fromhex("01005e") + bytes([destino[1] & 127]) + destino[2:]
+        yield mac + A + ip.IP + ip.ipv4_udp(ip.endereco("192.168.50.25"), destino, 41000, porta, dados)
+
+
+class Multicast(unittest.IsolatedAsyncioTestCase):
+    async def test_sem_envio_ao_host(self):
+        # Observar a escrita na fronteira com o SLIRP, sem abrir sockets físicos.
+        for online in (False, True):
+            r = vr.Roteador(None, rede(50))
+            r.filtro.locais = ()
+            r.estado.permitida = online
+            a, b = r.vms
+            r.pendentes[a] = True
+            r.wan, r.clientes[b] = Mock(), Mock()
+            for canal in (r.wan, r.clientes[b]):
+                canal.is_closing.return_value = False
+                canal.transport.get_write_buffer_size.return_value = 0
+            leitor = asyncio.StreamReader()
+            for q in anuncios():
+                leitor.feed_data(struct.pack("!I", len(q)) + q)
+            leitor.feed_eof()
+            await r.cliente(a, leitor, Mock())
+            self.assertEqual([c.args[0][4:] for c in r.clientes[b].write.call_args_list], list(anuncios()))
+            r.wan.write.assert_not_called()
+
+
 class Politica(unittest.TestCase):
     def test_dhcp(self):
         gateway = ip.endereco("192.168.50.2")
@@ -43,6 +78,11 @@ class Politica(unittest.TestCase):
                 self.assertEqual(opts[3], gateway)
                 self.assertEqual(opts[6], ip.endereco("192.168.50.3"))
         self.assertIsNone(ip.resposta_dhcp(descobrir(B), A, reservado, gateway))
+
+    def test_dns_configurado(self):
+        resposta = ip.resposta_dhcp(descobrir(A), A, ip.endereco("192.168.50.90"),
+                                    ip.endereco("192.168.50.2"), ip.endereco("1.1.1.1"))
+        self.assertEqual(ip.opcoes(resposta[282:])[6], ip.endereco("1.1.1.1"))
 
     def test_troca_de_rotas(self):
         politica = ip.Politica(rede(50))
@@ -91,6 +131,30 @@ class Integracao(unittest.TestCase):
             self.assertEqual(resposta[284], tipo)
         return canal
 
+    def test_visitantes(self):
+        g = self.gerente(50)
+        g.rede["cenario"] = "visitantes"
+        a, b = self.ligar(g, 0), self.ligar(g, 1)
+        b.settimeout(.3)
+        unicast = B + udp(A, b"teste", ip="192.168.50.25")[6:]
+        for q in (*anuncios(), unicast, udp(A, b"teste", ip="192.168.50.25")):
+            enviar(a, q)
+            with self.assertRaises(socket.timeout):
+                receber(b)
+        self.assertTrue(g.comando("estado")["internet_permitida"])
+
+    def test_isolamento_multicast(self):
+        g, h = self.gerente(50), self.gerente(51)
+        a, b, c = self.ligar(g, 0), self.ligar(g, 1), self.ligar(h, 1)
+        c.settimeout(.25)
+        for online in (True, False, True):
+            g.comando("internet", valor=online)
+            for q in anuncios():
+                enviar(a, q)
+                self.assertEqual(receber(b), q)
+                with self.assertRaises(socket.timeout):
+                    receber(c)
+
     def test_duas_redes(self):
         g, h = self.gerente(50), self.gerente(51)
         with ThreadPoolExecutor(2) as pool:
@@ -115,7 +179,7 @@ class Integracao(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("PORTBENCH_TESTE_DNS") == "1", "consulta DNS externa opcional")
     def test_dns_independente(self):
-        def consultar(canal, n, tx):
+        def consultar(canal, n, tx, offline=False):
             dns = ip.endereco(f"192.168.{n}.3")
             msg = struct.pack("!6H", tx, 256, 1, 0, 0, 0) + bytes.fromhex(
                 "07 6578616d706c65 03 6f7267 00 0001 0001")
@@ -137,7 +201,13 @@ class Integracao(unittest.TestCase):
                 resposta = receber(canal)
             self.assertEqual(resposta[26:30], dns)
             self.assertEqual(resposta[42:44], msg[:2])
-            self.assertGreater(int.from_bytes(resposta[48:50], "big"), 0)
+            self.assertTrue(resposta[44] & 0x80)
+            self.assertEqual(resposta[45] & 15, 2 if offline else 0)
+            respostas = int.from_bytes(resposta[48:50], "big")
+            if offline:
+                self.assertEqual(respostas, 0)
+            else:
+                self.assertGreater(respostas, 0)
 
         g, h = self.gerente(53), self.gerente(54)
         a, b = self.ligar(g, 0), self.ligar(h, 0)
@@ -148,8 +218,13 @@ class Integracao(unittest.TestCase):
                 time.sleep(.1)
         consultar(a, 53, 10)
         g.comando("internet", valor=False)
+        # O DNS local continua ativo no corte. Só a pausa simula cabo desconectado.
+        consultar(a, 53, 11, offline=True)
+        cliente = g.rede["vinculos"][0]["id"]
+        g.comando("pausa", cliente, True)
         with self.assertRaises(socket.timeout):
-            consultar(a, 53, 11)
+            consultar(a, 53, 14, offline=True)
+        g.comando("pausa", cliente, False)
         consultar(b, 54, 12)
         g.comando("internet", valor=True)
         consultar(a, 53, 13)

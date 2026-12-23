@@ -40,9 +40,13 @@ O inventário vem de `portbench json`. A seleção aceita nome, nome@pc, nome@ca
 }
 ```
 
-A versão inicial usa sub-redes privadas IPv4 /24. A escolha automática começa em 192.168.50.0/24 e avança até 192.168.255.0/24. Também é possível informar uma /24 privada explicitamente. O gateway usa o endereço .2, o DNS usa .3 e as reservas ficam entre .15 e .30, conforme o arranjo escolhido para SLIRP. O serviço DHCP aplica as reservas por vínculo.
+A versão inicial usa sub-redes privadas IPv4 /24. A escolha automática começa em 192.168.50.0/24 e avança até 192.168.255.0/24. Também é possível informar uma /24 privada explicitamente. O gateway usa o endereço .2, o DNS virtual usa .3 e as reservas começam na faixa .15 a .30. A faixa é editável e admite até 16 IPs consecutivos entre .4 e .254. O serviço DHCP aplica as reservas por vínculo.
 
 Os nomes têm de 1 a 32 letras minúsculas ASCII, números ou hífens e começam por letra ou número. A porta SSH pode ser nula. O cadastro recusa sobreposição entre redes cadastradas, portas ou MACs repetidas, IP duplicado na mesma rede e mais de um vínculo por VM. Homônimas que dividem uma porta SSH não podem ser vinculadas simultaneamente. Verificar portas ocupadas por outros processos e colisões com rotas do host na inicialização do backend, quando o estado efetivo é conhecido.
+
+O campo opcional `opcoes` da rede guarda, por exemplo, `{"dns":"auto","isolamento":true,"saida":true}`.
+Na ausência desse campo valem os padrões do cenário, mantendo a leitura de cadastros v1 antigos.
+A edição verifica a rede parada e valida a faixa e todas as reservas antes da gravação atômica.
 
 ## Contrato para os próximos épicos
 
@@ -56,7 +60,7 @@ Os nomes têm de 1 a 32 letras minúsculas ASCII, números ou hífens e começam
 
 A classe Execucao mantém em memória os estados parada → iniciando → ativa → encerrando → parada. Falhas durante início, execução ou encerramento levam a falha, com motivo obrigatório. A partir dela é possível tentar iniciar ou encerrar. A rede aceita medições apenas quando ativa.
 
-O cenário domestica começa com saída permitida e lan-offline com saída bloqueada. Internet observada aceita verdadeiro, falso e nulo (ainda sem medição válida). Uma mudança de política invalida a medição. Ao parar a rede, volta a valer a política do cenário. Processos, falhas, medições e concessões efetivas não são persistidos no cadastro.
+Os cenários domestica e visitantes começam com saída permitida e lan-offline com saída bloqueada. A opção saida pode substituir esses padrões. Internet observada aceita verdadeiro, falso e nulo (ainda sem medição válida). Uma mudança de política invalida a medição. Ao parar a rede, volta a valer a política do cenário. Processos, falhas, medições e concessões efetivas não são persistidos no cadastro.
 
 ## Concorrência e recuperação
 

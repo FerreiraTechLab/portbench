@@ -4,7 +4,7 @@ Uma VM sem vínculo usa NAT individual. Para testar descoberta de partidas, colo
 
 ## Usar a interface
 
-1. Abra **Redes → Nova rede** na barra lateral. Escolha `domestica` para iniciar com saída pelo host ou `lan-offline` para iniciar sem internet. A CLI escolhe a sub-rede automaticamente.
+1. Abra **Redes → Nova rede** na barra lateral. Escolha `domestica` para iniciar com saída pelo host, `lan-offline` para iniciar sem internet ou `visitantes` para isolar os consoles com saída pelo host. A CLI escolhe a sub-rede automaticamente.
 2. Selecione a rede em **Nova VM** ou nos detalhes da VM desligada. Para trocar de rede ou voltar a **NAT individual**, desligue os consoles das redes envolvidas. Se o vínculo falhar depois da criação da VM, repita só a seleção nos detalhes.
 3. Em **Redes**, abra a rede para ver o roteador virtual, clientes ativos e vínculos offline. Uma reserva de IPv4 pode aparecer antes de o console obter o endereço por DHCP.
 4. Com o roteador ativo, use **Cortar internet** ou **Restaurar internet**. Confira os consoles na confirmação. A mudança vale para toda a LAN até o último console sair. Saída permitida indica a política configurada, sem garantir acesso externo.
@@ -41,6 +41,38 @@ A primeira VM inicia o roteador. Aguarde os IPs aparecerem em estado. A presenç
 ```
 
 O corte afeta todos os clientes de casa. A LAN e o SSH continuam funcionando. Como num roteador de casa com a WAN caída, o DNS da LAN continua respondendo na hora: NXDOMAIN para o reverso de IPs privados e SERVFAIL para os demais nomes. A política volta ao padrão do cenário quando o roteador encerra. O cenário `domestica` começa com saída permitida e `lan-offline` começa com saída bloqueada. Para escolher a faixa na criação, use por exemplo `--subrede 10.30.40.0/24`. O MVP aceita IPv4 privado /24 e até 16 reservas por rede.
+
+## Clonar e editar uma rede
+
+Em **Redes**, abra a rede e use **Clonar** para criar outra LAN com as mesmas configurações.
+O novo cadastro recebe outro ID e uma sub-rede livre. A faixa DHCP mantém os últimos octetos.
+Os vínculos, endereços reservados e MACs ficam na rede original. A cópia usa a política salva,
+mesmo se a origem estiver com uma interrupção temporária.
+
+Para editar, desligue os consoles da rede e escolha **Editar**. A CLI e o agente oferecem
+os mesmos controles. O exemplo parte de uma rede `casa` já criada e pressupõe que a sub-rede
+esteja livre. Vincular `muos` transfere a VM se ela já pertencer a outra rede.
+
+```bash
+./portbench rede clonar casa visita --subrede 192.168.61.0/24
+./portbench rede editar visita --dhcp 192.168.61.100 192.168.61.110 --isolamento on --saida on
+./portbench rede conectar visita muos
+./portbench agente rede editar visita --reserva muos 192.168.61.109 --dns auto
+./portbench rede estado visita
+```
+
+- Para começar diretamente com os consoles isolados e saída permitida, use
+  `./portbench rede criar convidados --cenario visitantes`.
+- A faixa admite até 16 endereços consecutivos entre .4 e .254. Repita `--reserva VM IPv4`
+  para permutar IPs ou mudar a faixa e as reservas em uma operação. Nenhuma alteração é salva
+  se houver IP duplicado ou reserva fora da nova faixa.
+- `--dns auto` anuncia o DNS virtual .3. Um IPv4 público anuncia esse servidor aos convidados
+  via DHCP. A resposta imediata de erro no corte só vale para o DNS virtual. Um servidor
+  externo pode demorar a responder e afetar clientes que fazem consulta reversa no SSH.
+- `--isolamento on` impede a troca direta de quadros entre consoles, inclusive ARP, broadcast
+  e multicast. Mantém DHCP e administração pelo host. Use `off` para liberar a LAN novamente.
+- `--saida off` inicia cada sessão sem internet. `rede internet visita on` permite a saída
+  somente durante a sessão ativa. As edições preservam o nome do cenário de origem.
 
 ## Voltar ao NAT individual
 
@@ -82,6 +114,8 @@ Se nada disso resolver, volte a VM ao NAT individual (seção anterior) para con
 |---|---|
 | id, rede, cenario | Identificador estável, nome e cenário |
 | subrede, gateway, dns, dhcp | Configuração da LAN |
+| isolamento, saida_padrao | Isolamento entre consoles e política de saída persistente |
+| dns_configurado, dns | Escolha salva (auto ou IPv4) e endereço anunciado por DHCP |
 | estado | Estado do roteador. A rede pode estar cadastrada e parada |
 | vinculos | Todas as VMs cadastradas, inclusive de bibliotecas desconectadas |
 | clientes | Vínculos com conexão ao VR neste momento |

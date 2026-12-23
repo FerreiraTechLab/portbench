@@ -11,7 +11,7 @@ Regras, para um agente poder confiar sem ler o código:
     nos comandos normais do portbench, para um humano rodar (ver AGENTS.md).
 
 Subcomandos:
-  rede ajuda                       redes virtuais: cenarios, listar, criar, conectar, desconectar, estado, internet
+  rede ajuda                       redes virtuais: cenarios, listar, criar, clonar, editar, conectar, desconectar, estado, internet, enlace
   estado [vm]                      VMs: perfil, ligada?, tela por D-Bus?, porta SSH, onde está
   ligar <vm> [--sem-menu]          liga com a tela por D-Bus (a interface também a mostra) e espera o QEMU subir
   desligar <vm>                    desliga pelo próprio CFW (como no menu); nunca força
@@ -20,7 +20,7 @@ Subcomandos:
                                    captura quando a imagem parar de mudar por S s (padrão 1), no máximo --max (15)
   tecla <vm> <passo>...            aperta botões (a b x y start select hotkey up l1 r2..., a+b, a@1000, espera:2)
   botoes <vm>                      nomes dos botões, a tecla do PC de cada um e os atalhos do CFW (sair do jogo...)
-  ssh <vm> <comando>               roda um comando de shell na VM (root); devolve código e saída
+  ssh <vm> [--stdin] <comando>               roda um comando de shell na VM (root); devolve código e saída
   log <vm> <arquivo> [--linhas N]  as últimas N linhas (padrão 50) de um arquivo da VM
   ports <vm>                       os ports instalados (os .sh de PORTS_DIR) e o que está rodando
   rodando <vm>                     o port aberto agora (nenhum = "rodando": false)
@@ -53,12 +53,12 @@ def responder(obj, code=0):
     sys.exit(code)
 
 
-def pb(*args, timeout=120, check=False):
+def pb(*args, timeout=120, check=False, entrada=subprocess.DEVNULL):
     """Roda um comando do portbench; devolve (código, saída padrão, saída de erro). errors="replace": um log pode ter
     bytes que não são UTF-8, ou um caractere acentuado cortado ao meio pelo limite da leitura."""
     try:
         p = subprocess.run([PORTBENCH, *args], capture_output=True, text=True, errors="replace", timeout=timeout,
-                           stdin=subprocess.DEVNULL)
+                           stdin=entrada)
     except subprocess.TimeoutExpired:
         raise Falha(f"portbench {args[0]} demorou mais de {timeout} s")
     if check and p.returncode != 0:
@@ -310,6 +310,12 @@ def main():
 
     if cmd in ("ssh", "log"):
         need_on(v)
+        entrada = subprocess.DEVNULL
+        if cmd == "ssh" and args[:1] == ["--stdin"]:
+            if sys.stdin.isatty():
+                raise Falha("use --stdin com arquivo ou pipe")
+            args.pop(0)
+            entrada = sys.stdin.buffer
         if cmd == "log":
             n = int(opt(args, "--linhas", 50, int))
             if not args:
@@ -319,7 +325,7 @@ def main():
             if not args:
                 raise Falha("diga o comando")
             remote = " ".join(args)
-        c, out, err = pb("ssh", vm, remote, timeout=300)
+        c, out, err = pb("ssh", vm, remote, timeout=300, entrada=entrada)
         text = out + (("\n" + err) if err.strip() else "")
         cut = len(text) > MAX_OUT
         responder({"ok": c == 0, "vm": vm, "codigo": c, "saida": text[-MAX_OUT:], "cortado": cut,

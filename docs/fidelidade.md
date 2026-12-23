@@ -41,8 +41,8 @@ Isso define o que um teste nele prova e o que não prova.
 ## Rede virtual
 
 **O que é reproduzido.** Na LAN compartilhada, cada console recebe um IPv4 fixo por DHCP numa /24 privada, com o
-gateway em `.2` e o DNS em `.3`. Broadcast, multicast e sessões TCP/UDP circulam entre os consoles da mesma rede, e só
-entre eles. Em `domestica` a saída usa a conexão do PC; em `lan-offline` começa bloqueada. O corte da internet vale para
+gateway em `.2` e o DNS em `.3` por padrão. Com isolamento desligado, broadcast, multicast e sessões TCP/UDP circulam entre os consoles da mesma rede, e só
+entre eles. O cenário `visitantes` bloqueia a comunicação direta entre consoles. Em `domestica` a saída usa a conexão do PC; em `lan-offline` começa bloqueada. O corte da internet vale para
 a LAN inteira, como a queda da WAN num roteador de casa: a LAN, o DHCP e o SSH administrativo continuam, e o DNS da LAN
 responde na hora com erro (NXDOMAIN para o reverso de IPs privados, SERVFAIL para os outros nomes) em vez de ficar
 mudo. Isso importa: o Dropbear do KNULLI procura o nome de quem conecta, e com o DNS mudo o SSH caía.

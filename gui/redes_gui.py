@@ -12,7 +12,7 @@ def situacao(r):
     if r["estado"] != "ativa":
         return "Rede " + r["estado"]
     if not r["internet_permitida"]:
-        return "Queda simulada" if r["cenario"] == "domestica" else "LAN sem internet"
+        return "Queda simulada" if r["saida_padrao"] else "LAN sem internet"
     if r["rotas_disponiveis"] is False:
         return "Falha ao consultar rotas do host"
     if r["internet_observada"] is False:
@@ -139,6 +139,18 @@ class Painel(Adw.Dialog):
                                    description=f'Gateway {r["gateway"]} · DNS {r["dns"]}')
         pagina.add(cab)
         cab.add(diagrama(r))
+        dhcp = r["dhcp"]
+        isolamento = "Consoles isolados" if r["isolamento"] else "Comunicação entre consoles"
+        saida = "com internet" if r["saida_padrao"] else "sem internet"
+        config = linha(isolamento, f'DHCP {dhcp["inicio"]} a {dhcp["fim"]} · Inicia {saida}')
+        clonar = Gtk.Button(label="Clonar", valign=Gtk.Align.CENTER)
+        clonar.connect("clicked", self.clonar, r)
+        config.add_suffix(clonar)
+        editar = Gtk.Button(label="Editar", valign=Gtk.Align.CENTER, sensitive=r["estado"] == "parada")
+        editar.set_tooltip_text("Desligue os consoles antes de editar")
+        editar.connect("clicked", self.editar, r)
+        config.add_suffix(editar)
+        cab.add(config)
         politica = linha(situacao(r), "A política de internet vale até o último console sair."
                          if r["estado"] == "ativa" else "O roteador inicia com o primeiro console.")
         cab.add(politica)
@@ -161,6 +173,75 @@ class Painel(Adw.Dialog):
                     ip = "Reserva " + v["ipv4_reservado"]
                     estado = "Sem conexão" if v["ligada"] else "Desligada" if v["disponivel"] else "Indisponível"
                 grupo.add(linha(v["vm"], f'{v["perfil"] or "Perfil desconhecido"} · {ip} · {estado}'))
+
+    def clonar(self, _, r):
+        form = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
+        nome = Adw.EntryRow(title="Nome da nova rede")
+        form.append(nome)
+        dlg = Adw.AlertDialog(heading="Clonar rede", extra_child=form,
+                              body="A cópia terá outra sub-rede e manterá as configurações. "
+                                   "Os consoles e suas reservas ficam na rede original.")
+        dlg.add_response("cancel", "Cancelar")
+        dlg.add_response("ok", "Clonar")
+        dlg.set_response_enabled("ok", False)
+        nome.connect("changed", lambda *_: dlg.set_response_enabled("ok", bool(nome.get_text().strip())))
+        dlg.connect("response", lambda _, resp: resp == "ok" and
+                    self.enviar(["clonar", r["rede"], nome.get_text().strip()]))
+        dlg.present(self)
+
+    def editar(self, _, r):
+        dlg = Adw.Dialog(title="Editar rede", content_width=540, content_height=590)
+        vista = Adw.ToolbarView()
+        barra = Adw.HeaderBar()
+        salvar = Gtk.Button(label="Salvar", css_classes=["suggested-action"])
+        barra.pack_end(salvar)
+        vista.add_top_bar(barra)
+        pagina = Adw.PreferencesPage()
+        vista.set_content(pagina)
+        dlg.set_child(vista)
+        grupo = Adw.PreferencesGroup(title=r["subrede"],
+            description="Até 16 IPs consecutivos entre .4 e .254. Use auto para o DNS virtual ou um IPv4 público.")
+        pagina.add(grupo)
+        inicio = Adw.EntryRow(title="Início do DHCP", text=r["dhcp"]["inicio"])
+        fim = Adw.EntryRow(title="Fim do DHCP", text=r["dhcp"]["fim"])
+        dns = Adw.EntryRow(title="DNS", text=r["dns_configurado"])
+        isolar = Adw.SwitchRow(title="Isolar consoles", active=r["isolamento"])
+        saida = Adw.SwitchRow(title="Iniciar com internet", active=r["saida_padrao"])
+        for campo in (inicio, fim, dns, isolar, saida):
+            grupo.add(campo)
+        reservas = []
+        if r["vinculos"]:
+            ips = Adw.PreferencesGroup(title="Reservas", description="Cada IP deve pertencer à faixa DHCP.")
+            pagina.add(ips)
+            for v in r["vinculos"]:
+                campo = Adw.EntryRow(title=v["vm"], use_markup=False, text=v["ipv4_reservado"],
+                                     sensitive=v["disponivel"])
+                ips.add(campo)
+                reservas.append((v, campo))
+
+        def gravar(_):
+            args = ["editar", r["rede"]]
+            faixa = [inicio.get_text().strip(), fim.get_text().strip()]
+            if faixa != [r["dhcp"]["inicio"], r["dhcp"]["fim"]]:
+                args += ["--dhcp", *faixa]
+            if dns.get_text().strip() != r["dns_configurado"]:
+                args += ["--dns", dns.get_text().strip()]
+            for chave, campo, antigo in (("--isolamento", isolar, r["isolamento"]),
+                                         ("--saida", saida, r["saida_padrao"])):
+                if campo.get_active() != antigo:
+                    args += [chave, "on" if campo.get_active() else "off"]
+            for v, campo in reservas:
+                if campo.get_text().strip() != v["ipv4_reservado"]:
+                    ref = v["vm"].partition("@")[0] + "@" + v["biblioteca"]
+                    args += ["--reserva", ref, campo.get_text().strip()]
+            if len(args) > 2:
+                self.enviar(args, editor=dlg)
+            else:
+                dlg.close()
+
+        salvar.connect("clicked", gravar)
+        dlg.present(self)
+        return dlg
 
     def criar(self, *_):
         cenarios = self.dados[1]
@@ -191,11 +272,12 @@ class Painel(Adw.Dialog):
             ["internet", r["rede"], "off" if r["internet_permitida"] else "on"]))
         dlg.present(self)
 
-    def enviar(self, args):
-        self.vista.set_sensitive(False)
+    def enviar(self, args, editor=None):
+        vista = editor.get_child() if editor else self.vista
+        vista.set_sensitive(False)
 
         def pronto(ok, saida):
-            self.vista.set_sensitive(True)
+            vista.set_sensitive(True)
             try:
                 resposta = json.loads(saida)
             except ValueError:
@@ -205,6 +287,8 @@ class Painel(Adw.Dialog):
                                          body=resposta.get("erro") or "Sem resposta da CLI")
                 alerta.add_response("close", "Fechar")
                 alerta.present(self.janela)
+            elif editor:
+                editor.close()
             self.janela.refresh()
 
         self.executar(["rede", *args, "--json"], pronto, merge=False)

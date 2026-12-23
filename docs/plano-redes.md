@@ -10,13 +10,13 @@ Este documento descreve trabalho planejado. Os comandos são propostas. Cada cai
 |---|---|---|
 | M0 • Viabilidade | E01 | Dois convidados trocam dados e continuam gerenciáveis durante uma queda simulada |
 | M1 • MVP | E02 a E07 | Criar a rede pela CLI, conectar duas VMs pela GUI e testar a partida e o LPD pelo agente |
+| M4 • Condições de rede | E08 e E09 | Repetir a partida com bloqueios seletivos, atraso, perda e troca de ponto de acesso |
 | M2 • Mapeamento de portas | E12 | Um cliente pede um mapeamento por UPnP ou NAT-PMP e um aparelho falso responde à busca SSDP |
 | M3 • Redes distintas | E10, E13 e E11 | Hole punching e nó público sob CGNAT, com catálogo e tracker no laboratório offline |
-| M4 • Condições de rede | E08 e E09 | Repetir a partida com bloqueios seletivos, atraso, perda e troca de ponto de acesso |
 
-E02 pode começar com dados simulados durante E01. E03 depende da decisão técnica de E01. E05 e E06 podem preparar seus testes assim que E02 definir os contratos. E12 depende de M1 e do canal de monitor do VR. E10 e E13 podem avançar juntos. E08, E09 e E11 podem avançar em paralelo depois de M3. E11 pode começar pelo dual stack de uma casa antes de E10 terminar.
+E02 pode começar com dados simulados durante E01. E03 depende da decisão técnica de E01. E05 e E06 podem preparar seus testes assim que E02 definir os contratos. A tabela segue a [ordem de execução](#ordem-de-execução) e preserva os identificadores das entregas.
 
-A ordem de M2 em diante segue a [prioridade do KMP](#ordem-sugerida-pelo-kmp): ela troca o que hoje exige os consoles de casa pelo laboratório e testa primeiro o que está mais fraco nas medições.
+A validação de Arch R e AmberELEC continua pendente em T07.3. O desenvolvimento de E08 pode avançar com a dupla muOS e dArkOS já validada em M1. E09 usa as interrupções e métricas de E08 para simular a troca de ponto de acesso. E12 depende do canal de monitor do VR e de T03.6. E10 e E13 podem avançar juntos. E11 pode começar pelo dual stack de uma casa antes de E10 terminar.
 
 ## E01 — Provar a arquitetura e preservar o gerenciamento
 
@@ -56,7 +56,7 @@ A ordem de M2 em diante segue a [prioridade do KMP](#ordem-sugerida-pelo-kmp): e
 - [ ] T03.3 Isolar redes entre si, da LAN física, de redes privadas do host e de serviços locais por padrão. Permitir os serviços explícitos do VR. Testar a troca de conexão do host entre cabo e Wi-Fi.
 - [x] T03.4 Implementar corte e retorno da internet em tempo de execução, incluindo sessões existentes, DNS externo e qualquer família IP disponível. Preservar descoberta e tráfego local.
 - [x] T03.5 Tratar inicialização simultânea, falha parcial e processos encerrados inesperadamente. Identificar recursos por rede e usuário. Limpar apenas recursos próprios, sem alterar regras globais do host.
-- [ ] T03.6 Comprovar a entrega de multicast **entre** as VMs da mesma LAN, além da contenção dentro dela (T03.2). O comutador já repassa multicast aos pares; falta o teste com tráfego real: o Local Peer Discovery do BitTorrent (`239.192.152.143:6771`, usado pelo KMP) e uma busca SSDP (`239.255.255.250:1900`). Conferir que o multicast de uma rede não chega à outra nem ao host.
+- [x] T03.6 Comprovar a entrega de multicast entre VMs da mesma LAN e a contenção na rede de origem. [Ensaio de 23/12 com muOS e dArkOS](matriz-redes.md#multicast-e-descoberta-local-t036) com LPD do KMP (`239.192.152.143:6771`), busca SSDP (`239.255.255.250:1900`), dois roteadores QEMU e verificação da saída para o host.
 
 **Aceite.** Duas redes simultâneas recebem concessões independentes. Cortar a saída de uma preserva a outra e a conexão do host. Após uma falha simulada, a próxima inicialização recupera a rede sem duplicar serviços. Dois clientes KMP na mesma LAN se encontram pelo LPD com a internet cortada, e um anúncio LPD de uma rede não aparece na outra.
 
@@ -108,15 +108,15 @@ Andamento em 22/12 ([matriz](matriz-redes.md)): muOS + dArkOS passaram em tudo. 
 - [ ] T07.3 Executar a matriz abaixo nos seis perfis. Registrar falhas por CFW e passos para reprodução. Conferir que o modo legado funciona sem instalar componentes opcionais.
 - [x] T07.4 Integrar diagnóstico de dependências ao setup por terminal e a `gui/setup_gui.py`. Revisar instalação por usuário, RPM e DEB. Se houver operação privilegiada, limitar seu escopo e documentar autorização e limpeza.
 - [x] T07.5 Documentar em README, guia do agente e `docs/fidelidade.md` os cenários, limites, recuperação de falhas e retorno ao NAT individual.
-- [ ] T07.6 Medir quantas VMs rodam juntas com carga real do KMP: duas a quatro VMs com o `kmp-torrentd` e downloads de centenas de MB. Registrar RAM do host, espaço nos discos qcow2 (crescem com o download), E/S e tempo, separando biblioteca no PC e no pendrive. Usar o resultado como limite recomendado nos cenários de E10 e E13.
+- [x] T07.6 Medir quantas VMs rodam juntas com carga real do KMP: duas a quatro VMs com o `kmp-torrentd` e downloads de centenas de MB. Registrar RAM do host, espaço nos discos qcow2 (crescem com o download), E/S e tempo, separando biblioteca no PC e no pendrive. Ver [resultados e limites recomendados para E10 e E13](carga-kmp.md).
 
 | Teste de M1 | Cobertura | Resultado esperado |
 |---|---|---|
 | Boot, DHCP, DNS, saída e SSH | Cada um dos seis CFWs | NAT individual e LAN compartilhada funcionam |
 | Descoberta e sessão | muOS + dArkOS, ROCKNIX + KNULLI, Arch R + AmberELEC | Cada console atua como cliente e servidor |
 | Queda e retorno | Cada dupla | LAN e agente disponíveis, saída externa acompanha o estado |
-| LPD do KMP | Uma dupla com o `kmp-torrentd` | Os dois clientes se encontram por multicast na LAN, com a internet cortada, e retomam o download depois do retorno |
-| Carga com várias VMs | Duas a quatro VMs com o KMP (T07.6) | Limite medido de RAM, disco e E/S, no PC e no pendrive |
+| LPD do KMP | Uma dupla com o `kmp-torrentd` | Confirmado com muOS e dArkOS. Os clientes se encontraram sem internet e a transferência local terminou após a restauração |
+| Carga com várias VMs | Duas a quatro VMs com o KMP (T07.6) | Medições concluídas no PC e no pendrive com dArkOS. Quatro VMs no pendrive exigiram repetição isolada |
 | Isolamento | Duas redes e host | Sem descoberta cruzada nem acesso involuntário à rede física |
 | Falhas e limpeza | Backend de teste e QEMU | Sem processos órfãos, vínculos perdidos ou alteração da rede física |
 
@@ -126,7 +126,7 @@ Andamento em 22/12 ([matriz](matriz-redes.md)): muOS + dArkOS passaram em tudo. 
 
 **P1.** Depende de M1.
 
-- [ ] T08.1 Permitir clonar um cenário e editar faixa DHCP, reservas, DNS, isolamento entre clientes e política de saída. Incluir o perfil de visitantes com internet e sem comunicação entre consoles.
+- [x] T08.1 Permitir clonar um cenário e editar faixa DHCP, reservas, DNS, isolamento entre clientes e política de saída. Incluir o perfil de visitantes com internet e sem comunicação entre consoles.
 - [ ] T08.5 Bloqueios seletivos na política de saída, aplicados pelo comutador (que já vê cada pacote e aplica o corte geral): só o DNS (UDP e TCP 53, inclusive o DNS virtual); só o HTTPS para um domínio, como o do GitHub (pelo SNI do TLS no início da conexão, conferido contra os IPs resolvidos); só o UDP (trackers UDP, DHT e uTP caem, o TCP segue); só as conexões de entrada (sem mapeamentos de E12 e sem portas abertas, com o SSH administrativo preservado). Para o KMP, cada um mostra uma mensagem diferente e força outro caminho de descoberta: registrar, por bloqueio, o que o cliente mostra e por onde ele se recupera.
 - [ ] T08.2 Aplicar latência, variação de atraso, perda e limite de banda por direção. Definir unidades e separar o efeito no cliente do efeito na saída do VR.
 - [ ] T08.3 Programar interrupções com duração definida e restauração automática. Expor eventos, métricas e opção de voltar aos valores do cenário.
@@ -136,7 +136,7 @@ Andamento em 22/12 ([matriz](matriz-redes.md)): muOS + dArkOS passaram em tudo. 
 
 ## E09 — EasyMesh lógico
 
-**P1.** Depende de M1. Usar E08 para degradar o enlace durante a troca.
+**P1.** Depois de E08. Usar T08.3 para degradar o enlace durante a troca e medir a interrupção.
 
 - [ ] T09.1 Modelar controlador e pontos de acesso lógicos em uma LAN com um único DHCP. Representar a associação de cada VM na topologia.
 - [ ] T09.2 Permitir mover uma VM entre pontos durante uma sessão, com interrupção configurável, preservando MAC e concessão. Simular indisponibilidade de um ponto.
@@ -146,7 +146,9 @@ Andamento em 22/12 ([matriz](matriz-redes.md)): muOS + dArkOS passaram em tudo. 
 
 ## E10 — Múltiplas casas e CGNAT
 
-**P2.** Depende de M1. Vem antes de E08 na [ordem do KMP](#ordem-sugerida-pelo-kmp); E08 entra depois, para degradar os enlaces entre as casas. Os serviços da rede de trânsito ficam em E13.
+**P2.** Depois de E08 e E09. Reutilizar os controles de E08 para degradar os enlaces entre as casas. Os serviços da rede de trânsito ficam em E13.
+
+Pela [medição T07.6](carga-kmp.md), começar com um console em cada casa. No PC, testar um terceiro cliente quando houver memória disponível. No pendrive, manter dois clientes para a rotina.
 
 - [ ] T10.1 Criar uma rede de trânsito isolada entre roteadores e um servidor de teste acessível pelas duas casas. Separar a internet simulada da saída opcional pelo host.
 - [ ] T10.2 Implementar uma camada de NAT da operadora com endereço de saída compartilhado por duas casas e mapeamentos independentes. Usar faixas de laboratório sem copiar endereços reais.
@@ -185,6 +187,8 @@ O VR não é um roteador Linux: é um QEMU com SLIRP (NAT em espaço de usuário
 
 **P2.** Depende de E10 (rede de trânsito e host offline). Pede uma mudança do lado do KMP.
 
+Reservar capacidade para o catálogo, o tracker e o nó público. Partir de dois consoles e medir novamente com esses serviços ativos antes de ampliar. A [medição T07.6](carga-kmp.md) inclui apenas clientes KMP em uma LAN.
+
 Sem internet, o Client não alcança o catálogo no GitHub. Para testar descoberta e download inteiros dentro do laboratório, a rede de trânsito precisa oferecer os serviços que hoje vêm de fora.
 
 - [ ] T13.1 Servidor na rede de trânsito com um espelho do catálogo, um tracker BitTorrent e o `kmp_seed_node.py`, alcançável pelas casas de E10 e iniciado e encerrado com a topologia.
@@ -194,16 +198,12 @@ Sem internet, o Client não alcança o catálogo no GitHub. Para testar descober
 
 **Aceite.** Com o host offline, um Client no modo de teste sincroniza o catálogo do laboratório e baixa um port pelo nó público e por pares. Sem o modo de teste, o mesmo Client recusa o catálogo de teste.
 
-## Ordem sugerida pelo KMP
+## Ordem de execução
 
-Do ponto de vista do KMP, que é quem mais vai usar as redes:
-
-1. **M1**: LPD entre duas VMs (T03.6), corte da internet e retomada do download. Já cobre o que hoje exige os dois consoles de casa.
-2. **M2 / E12**: UPnP e NAT-PMP no VR mais o aparelho SSDP falso. Pouco trabalho, e testa a correção de segurança que acabou de sair no `port_mapper.py`.
-3. **M3 / E10 e E13**: hole punching e nó público sob CGNAT, com catálogo e tracker no laboratório offline. É o ponto mais fraco medido até agora e o mais valioso para o artigo.
-4. **M4 / E08 e E11**: condições adversas (bloqueios seletivos de T08.5, atraso, perda) e IPv6.
-
-Antes de M3, a medição de recursos de T07.6 define quantas VMs com o KMP cabem juntas no PC e no pendrive.
+1. **E08 — Cenários personalizados e condições adversas.** Começar por T08.1. Clonar uma rede doméstica e configurar uma rede de visitantes. Verificar que os consoles continuam com saída e SSH, mas ficam isolados entre si. Depois validar atraso, perda, limites de banda, interrupções e bloqueios seletivos.
+2. **E09 — EasyMesh lógico.** Com dois pontos na mesma LAN, mover uma VM durante uma sessão. Conferir a preservação do IP e medir separadamente a interrupção do enlace e a recuperação da aplicação.
+3. **E12 — Mapeamento de portas.** Testar UPnP, NAT-PMP e as respostas SSDP simuladas com o KMP.
+4. **E10, E13 e E11 — Redes distintas e IPv6.** Testar múltiplas casas, CGNAT e os serviços do laboratório offline. Dimensionar a bancada com os [resultados de T07.6](carga-kmp.md).
 
 ## Roteiro de aceite do MVP
 

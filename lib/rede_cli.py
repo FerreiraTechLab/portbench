@@ -16,11 +16,16 @@ PORTBENCH = Path(__file__).resolve().parents[1] / "portbench"
 USO = {
     "cenarios": "",
     "listar": "",
-    "criar": "<rede> [--cenario domestica|lan-offline] [--subrede IPv4/24]",
+    "criar": "<rede> [--cenario domestica|lan-offline|visitantes] [--subrede IPv4/24]",
+    "clonar": "<origem> <nova> [--subrede IPv4/24]",
+    "editar": "<rede> [--dhcp INÍCIO FIM] [--reserva VM IPv4] [--dns auto|IPv4] "
+              "[--isolamento on|off] [--saida on|off]",
     "estado": "<rede>",
     "conectar": "<rede> <vm>",
     "desconectar": "<rede> <vm>",
     "internet": "<rede> on|off",
+    "enlace": "<rede> <wan|VM> <envio|recepcao> limpar|[--latencia MS] [--jitter MS] "
+              "[--perda PCT] [--banda KBIT/S]",
     "remover": "<rede>",
 }
 
@@ -52,6 +57,7 @@ def resumo(r, encontrados, estado=None):
         vm = encontrados.get(v["id"])
         cliente = ativos.get(v["id"], {})
         vinculos.append(dict(id=v["id"], vm=vm["id"] if vm else v["nome"],
+                             enlace=estado.get("enlaces", {}).get(v["id"], {}),
                              perfil=vm["profile"] if vm else None,
                              biblioteca=vm["lib"] if vm else v["biblioteca"],
                              disponivel=bool(vm and vm["disk"]), ligada=bool(vm and vm["running"]),
@@ -60,8 +66,11 @@ def resumo(r, encontrados, estado=None):
                              ssh_porta=cliente.get("ssh_porta"), ssh_configurada=v["ssh_porta"],
                              ssh_ativo=bool(cliente.get("ssh_porta"))))
     net = ipaddress.IPv4Network(r["subrede"])
-    return dict(id=r["id"], rede=r["nome"], cenario=r["cenario"], subrede=r["subrede"],
-                gateway=str(net[2]), dns=str(net[3]), dhcp=r["dhcp"], estado=estado["estado"],
+    cfg = redes.opcoes(r)
+    return dict(id=r["id"], rede=r["nome"], isolamento=cfg["isolamento"], saida_padrao=cfg["saida"],
+                enlace_wan=estado.get("enlace_wan", {}),
+                dns_configurado=cfg["dns"], cenario=r["cenario"], subrede=r["subrede"],
+                gateway=str(net[2]), dns=redes.dns_dhcp(r), dhcp=r["dhcp"], estado=estado["estado"],
                 internet_permitida=estado["internet_permitida"], internet_observada=estado["internet_observada"],
                 rotas_disponiveis=estado.get("rotas_disponiveis"), falha=estado["falha"],
                 vinculos=vinculos, clientes=[v for v in vinculos if v["conectada"]])
@@ -73,6 +82,62 @@ def redes_das_vms():
             for r, v in redes.vinculos(redes.Cadastro().ler())}
 
 
+def edicao(params, uso):
+    redes.exigir(len(params) >= 3, uso, "uso")
+    _, *resto = params
+    ajustes, faixa, reservas = {}, None, []
+    while resto:
+        chave = resto.pop(0)
+        if chave in ("--dhcp", "--reserva"):
+            redes.exigir(len(resto) >= 2, uso, "uso")
+            par, resto = resto[:2], resto[2:]
+            if chave == "--dhcp":
+                redes.exigir(faixa is None, uso, "uso")
+                faixa = par
+            else:
+                reservas.append(par)
+        else:
+            redes.exigir(chave in ("--dns", "--isolamento", "--saida") and resto, uso, "uso")
+            campo, valor = chave[2:], resto.pop(0)
+            redes.exigir(campo not in ajustes, uso, "uso")
+            if campo != "dns":
+                redes.exigir(valor in ("on", "off"), uso, "uso")
+                valor = valor == "on"
+            ajustes[campo] = valor
+    return ajustes, faixa, reservas
+
+
+def alterar_enlace(params, uso):
+    redes.exigir(len(params) >= 4, uso, "uso")
+    nome, alvo, direcao, *opcoes = params
+    redes.exigir(direcao in roteador.enlace.DIRECOES, uso, "uso")
+    ajustes = {}
+    campos = {"--latencia": "latencia_ms", "--jitter": "jitter_ms",
+              "--perda": "perda_pct", "--banda": "banda_kbps"}
+    if opcoes != ["limpar"]:
+        redes.exigir(len(opcoes) % 2 == 0, uso, "uso")
+        for chave, valor in zip(opcoes[::2], opcoes[1::2]):
+            campo = campos.get(chave)
+            redes.exigir(campo and campo not in ajustes, uso, "uso")
+            try:
+                numero = float(valor.replace(",", ".")) if campo == "perda_pct" else int(valor)
+            except ValueError as erro:
+                raise redes.ErroRede("uso", uso) from erro
+            redes.exigir(0 <= numero <= roteador.enlace.LIMITES[campo], f"valor inválido para {chave}")
+            ajustes[campo] = numero
+    r = redes.rede(redes.Cadastro().ler(), nome)
+    vm = None
+    if alvo != "wan":
+        atual = inventario()
+        redes.por_id(atual)
+        vm = redes.identidade(redes.resolver(atual, alvo))
+        redes.exigir(vm and any(v["id"] == vm for v in r["vinculos"]),
+                     "VM sem vínculo com a rede", "vinculo_diferente")
+    resultado = roteador.Gerente(r).comando("enlace", vm, dict(direcao=direcao, ajustes=ajustes))
+    config = resultado["enlace_wan"] if vm is None else resultado["enlaces"][vm]
+    return dict(rede=nome, alvo=alvo, enlace=config)
+
+
 def executar(args, agente=False, *, inventario_atual=None):
     permitidos = {k: v for k, v in USO.items() if not agente or k != "remover"}
     if not args or args[0] in ("-h", "--help", "ajuda", "help"):
@@ -82,6 +147,19 @@ def executar(args, agente=False, *, inventario_atual=None):
         raise redes.ErroRede("uso", "operação indisponível. Consulte rede ajuda")
     uso = f"uso: rede {acao} {permitidos[acao]}".rstrip()
     c = redes.Cadastro()
+    if acao == "enlace":
+        return alterar_enlace(params, uso)
+    if acao == "clonar":
+        redes.exigir(len(params) == 2 or len(params) == 4 and params[2] == "--subrede", uso, "uso")
+        nova = c.criar(params[1], origem=params[0], subrede=params[3] if len(params) == 4 else None)
+        return dict(rede=nova["nome"], id=nova["id"], cenario=nova["cenario"], subrede=nova["subrede"])
+    if acao == "editar":
+        ajustes, faixa, reservas = edicao(params, uso)
+        r = c.editar(params[0], ajustes, faixa, reservas, inventario, parada)
+        cfg = redes.opcoes(r)
+        return dict(rede=r["nome"], id=r["id"], editada=True, dhcp=r["dhcp"],
+                    dns=redes.dns_dhcp(r), dns_configurado=cfg["dns"],
+                    isolamento=cfg["isolamento"], saida_padrao=cfg["saida"])
     if acao == "criar":
         redes.exigir(len(params) in (1, 3, 5), uso, "uso")
         nome = params[0]
@@ -91,7 +169,7 @@ def executar(args, agente=False, *, inventario_atual=None):
         return dict(rede=nome, id=criada["id"], cenario=criada["cenario"], subrede=criada["subrede"])
     redes.exigir(len(params) == len(permitidos[acao].split()), uso, "uso")
     if acao == "cenarios":
-        return dict(cenarios=[dict(nome=k, internet_permitida=v) for k, v in redes.CENARIOS.items()])
+        return dict(cenarios=[dict(nome=k, internet_permitida=v, isolamento=k == "visitantes") for k, v in redes.CENARIOS.items()])
     if acao == "listar":
         lista = c.ler()["redes"]
         encontrados = redes.por_id(inventario_atual if inventario_atual is not None else inventario()) if any(r["vinculos"] for r in lista) else {}
@@ -130,21 +208,36 @@ def politica(r):
     return "saída permitida" if r["internet_permitida"] else "saída bloqueada"
 
 
+def descrever_enlace(alvo, config):
+    return [f"{alvo} {sentido}  latência {v['latencia_ms']} ms  jitter {v['jitter_ms']} ms  "
+            f"perda {v['perda_pct']}%  banda " +
+            (f"{v['banda_kbps']} kbit/s" if v["banda_kbps"] else "livre")
+            for sentido, v in config.items()]
+
+
 def texto(d):
     if "ajuda" in d:
         return "\n".join("portbench " + linha for linha in d["ajuda"]) + "\nUse --json para automação."
     if "cenarios" in d:
-        return "\n".join(f"{c['nome']}  {politica(c)}" for c in d["cenarios"])
+        return "\n".join(f"{c['nome']}  {politica(c)}" + ("  consoles isolados" if c["isolamento"] else "")
+                         for c in d["cenarios"])
     if "redes" in d:
         return "\n".join(f"{r['rede']}  {r['cenario']}  {r['subrede']}  {r['estado']}  "
                          f"{len(r['clientes'])}/{len(r['vinculos'])} conectadas  {politica(r)}"
                          for r in d["redes"]) or "Nenhuma rede cadastrada."
     nome = d["rede"]
+    if "enlace" in d:
+        return "\n".join(descrever_enlace(d["alvo"], d["enlace"])) or f"{d['alvo']} sem efeitos"
+    if d.get("editada"):
+        return f"Rede {nome} atualizada."
     if "vinculos" in d:
         medicao = {None: "desconhecida", True: "disponível", False: "indisponível"}
         linhas = [f"{nome}  {d['cenario']}  {d['estado']}  {politica(d)}",
                   f"Internet observada: {medicao[d['internet_observada']]}",
-                  f"ID {d['id']}  {d['subrede']}  gateway {d['gateway']}  DNS {d['dns']}"]
+                  f"ID {d['id']}  {d['subrede']}  gateway {d['gateway']}  DNS {d['dns']}",
+                  f"DHCP {d['dhcp']['inicio']} a {d['dhcp']['fim']}  "
+                  f"isolamento {'on' if d['isolamento'] else 'off'}  saída padrão {'on' if d['saida_padrao'] else 'off'}"]
+        linhas.extend(descrever_enlace("WAN", d["enlace_wan"]))
         for v in d["vinculos"]:
             situacao = "conectada" if v["conectada"] else "desligada" if v["disponivel"] else "indisponível"
             if v["ligada"] and not v["conectada"]:
@@ -154,6 +247,7 @@ def texto(d):
             ssh = f"127.0.0.1:{v['ssh_porta']}" if v["ssh_porta"] else "—"
             linhas.append(f"{v['vm']}  {situacao}  {v['mac']}  reserva {v['ipv4_reservado']}  "
                           f"IP {v['ipv4'] or '—'}  SSH {ssh}")
+            linhas.extend(descrever_enlace(v["vm"], v["enlace"]))
         return "\n".join(linhas)
     if "removida" in d:
         return f"Rede {nome} removida."

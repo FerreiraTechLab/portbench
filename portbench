@@ -42,10 +42,13 @@
 #                                             a@1000 (segura 1 s), espera:2, pc:f1 (tecla crua do PC)
 #   portbench tela <vm> [arquivo.png]         captura a tela da VM ligada pela interface (tela por D-Bus) num PNG
 #   portbench rede cenarios|listar            cenários e redes virtuais (aceita --json)
-#   portbench rede criar <rede> [--cenario domestica|lan-offline] [--subrede IPv4/24]
+#   portbench rede criar <rede> [--cenario domestica|lan-offline|visitantes] [--subrede IPv4/24]
+#   portbench rede clonar <origem> <nova> [--subrede IPv4/24]
+#   portbench rede editar <rede> [--dhcp INÍCIO FIM] [--reserva VM IPv4] [--dns auto|IPv4] [--isolamento on|off] [--saida on|off]
 #   portbench rede estado <rede>              clientes, reservas, SSH e política de saída
 #   portbench rede conectar <rede> <vm>       vincula uma VM desligada
 #   portbench rede desconectar <rede> <vm>    volta ao NAT individual
+#   portbench rede enlace <rede> <wan|VM> <envio|recepcao> limpar|[--latencia MS] [--jitter MS] [--perda PCT] [--banda KBIT/S]
 #   portbench rede internet <rede> on|off     permite ou corta a saída da rede ativa
 #   portbench rede remover <rede>             somente se a rede estiver vazia e parada
 #   portbench agente rede ...                 mesmas operações em JSON, exceto remover
