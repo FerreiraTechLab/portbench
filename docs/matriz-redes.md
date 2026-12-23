@@ -296,6 +296,7 @@ a outra quando esgota o próprio prazo.
 | muOS | SLAAC EUI-64 do kernel | **não** | ignorado (`udhcpc` só grava o IPv4) | ✅ no início; falha depois que o muOS troca o DNS por 1.1.1.1 |
 | ROCKNIX | SLAAC com privacidade estável (systemd-networkd) | sim | via systemd-resolved (`127.0.0.53`) | ✅ nas duas famílias |
 | KNULLI | SLAAC EUI-64 do kernel | sim | usado; o ConnMan põe IPv4 ou IPv6 primeiro, conforme o que chegar antes | ✅ |
+| Arch R 3.1.2 | **nenhum** sem ajuste; com `accept_ra=2` na `eth0`, SLAAC EUI-64 | sim | via systemd-resolved (`127.0.0.53`) | ✅ depois do ajuste |
 
 - **muOS sem link-local.** O muOS não tem endereço `fe80::` na `eth0`, nem a rota `fe80::/64`. Ele não consegue
   responder a quem fala com ele por link-local: uma busca multicast enviada do link-local do outro console fica sem
@@ -311,8 +312,14 @@ a outra quando esgota o próprio prazo.
   o DNS IPv6 forçado no topo do `resolv.conf`: 8 de 8 tentativas falharam. Como no IPv4 (seção do KNULLI acima), o VR
   agora responde ao DNS da LAN mesmo com a família cortada. Depois disso, 8 de 8 passaram, e o ensaio completo
   passou com o DNS IPv6 primeiro.
+- **Arch R ignora os anúncios.** O `/etc/sysctl.d/99-archr-networking.conf` liga `forwarding` e põe `accept_ra = 2` só
+  em `all` e `default`. A `eth0` da VM já existe quando ele roda e fica com `accept_ra = 1`, e com `forwarding` ligado o
+  kernel descarta os anúncios: sem SLAAC, o console fica só com o link-local. Com
+  `sysctl -w net.ipv6.conf.eth0.accept_ra=2`, o endereço aparece no anúncio seguinte, e o nome do laboratório resolve
+  e conecta. No aparelho, o Wi-Fi provavelmente surge depois do sysctl e herda o `2`, o que não foi verificado. O
+  ensaio completo na Arch R ficou pendente deste ajuste.
 - **KNULLI e a bateria.** Nas cópias do ensaio, o `batteryplus` do KNULLI mostrou 4% a 8%. Não afetou a rede, mas
   a 0% na tela o próprio KNULLI desliga ([knulli.md](knulli.md#bateria)).
 
-Ainda sem validação: Arch R e AmberELEC (sem VMs neste PC) e o PC sem IPv6 nativo, caso em que a etapa externa do
+Ainda sem validação: o ensaio completo na Arch R, o AmberELEC (sem VM neste PC) e o PC sem IPv6 nativo, caso em que a etapa externa do
 ensaio é pulada e `familias.saida_ipv6` fica falso.

@@ -121,3 +121,16 @@ QEMU espera cada ouvinte da tela confirmar o quadro. Fechar a interface destravo
 
 * `archr-battery-guard` com a bateria virtual em nível baixo.
 * Calibrar `BENCH_REF_*` e a curva da bateria no R36S/R36H.
+
+## IPv6 nas redes virtuais
+
+A Arch R não pega endereço IPv6 nos cenários `dual-stack` e `ipv6` sem ajuste. O
+`/etc/sysctl.d/99-archr-networking.conf` liga `net.ipv6.conf.all.forwarding` e põe `accept_ra = 2` só em `all` e
+`default`. A `eth0` da VM já existe quando o sysctl roda e fica com `accept_ra = 1`; com `forwarding` ligado, o kernel
+ignora os anúncios do roteador. Para testar IPv6, rode na VM ligada:
+
+```bash
+./portbench agente ssh archr 'sysctl -w net.ipv6.conf.eth0.accept_ra=2'
+```
+
+O endereço aparece no próximo anúncio (até 10 s). Os resultados estão na [matriz](matriz-redes.md#dual-stack-e-ipv6-e11).
