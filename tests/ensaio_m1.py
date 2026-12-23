@@ -141,4 +141,7 @@ if __name__ == "__main__":
             print("VM ou biblioteca ausente, confira agente estado")
         print("Falha", type(erro).__name__, dados.get("vm", ""), dados.get("codigo", ""),
               dados.get("codigo_erro", ""), getattr(erro, "returncode", ""))
+        if dados.get("erro"):
+            # a resposta do agente traz o motivo; sem ele, uma falha ao ligar não diz nada
+            print("Motivo:", dados["erro"])
         sys.exit(1)

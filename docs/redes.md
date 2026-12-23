@@ -40,7 +40,7 @@ A primeira VM inicia o roteador. Aguarde os IPs aparecerem em estado. A presenç
 ./portbench rede internet casa on
 ```
 
-O corte afeta todos os clientes de casa. A LAN e o SSH continuam funcionando. A política volta ao padrão do cenário quando o roteador encerra. O cenário `domestica` começa com saída permitida e `lan-offline` começa com saída bloqueada. Para escolher a faixa na criação, use por exemplo `--subrede 10.30.40.0/24`. O MVP aceita IPv4 privado /24 e até 16 reservas por rede.
+O corte afeta todos os clientes de casa. A LAN e o SSH continuam funcionando. Como num roteador de casa com a WAN caída, o DNS da LAN continua respondendo na hora: NXDOMAIN para o reverso de IPs privados e SERVFAIL para os demais nomes. A política volta ao padrão do cenário quando o roteador encerra. O cenário `domestica` começa com saída permitida e `lan-offline` começa com saída bloqueada. Para escolher a faixa na criação, use por exemplo `--subrede 10.30.40.0/24`. O MVP aceita IPv4 privado /24 e até 16 reservas por rede.
 
 ## Voltar ao NAT individual
 
@@ -55,6 +55,24 @@ O corte afeta todos os clientes de casa. A LAN e o SSH continuam funcionando. A 
 O último desligamento libera o roteador. A configuração fica salva até a remoção explícita. Para editar vínculos, desligue a VM e aguarde a parada das redes envolvidas. Conectar uma VM já vinculada a outra rede transfere o vínculo. Se quiser preservar a configuração anterior de um teste, registre primeiro a rede original.
 
 Repetir uma conexão na mesma rede mantém MAC e reserva. Desconectar uma VM já sem vínculo mantém o NAT individual. Indicar a rede errada ao desconectar gera erro. Criar uma rede já existente retorna conflito e conserva a original. Somente a CLI permite remover uma rede vazia e parada. A remoção não apaga VMs, imagens ou snapshots.
+
+## Quando algo falha
+
+As respostas JSON trazem `codigo_erro` e `erro`. O `<id>` da rede aparece em `./portbench rede estado <rede>`.
+
+| Sintoma | O que fazer |
+|---|---|
+| `dependencia_ausente` ao ligar, ou `redes` incompleto em `./portbench setup --estado` | Instale o que falta pelo setup (`ip` e o QEMU com `user`, `hubport` e `stream`). Enquanto isso, a VM funciona no NAT individual. |
+| `falha_inicio` ou `erro_vr` | O roteador não subiu ou parou. O motivo (por exemplo, uma porta SSH ocupada por outro programa) fica em `$XDG_RUNTIME_DIR/pbvr-$(id -u)/<id>/log`. Corrija e ligue a VM de novo; um roteador que falhou pode ser iniciado outra vez. |
+| `ocupado` | O roteador anterior ainda está encerrando. Espere alguns segundos e repita. |
+| `rede_em_uso` ou `vm_ligada` | Desligue todas as VMs das redes envolvidas antes de editar vínculos. |
+| `ipv4` nulo em `clientes` | O CFW ainda não pediu o endereço (leva 20–40 s depois de ligar). Se não vier, confira a rede no console da VM. |
+| VM "ligada sem conexão ao VR" | O roteador caiu com a VM ligada. A VM não reconecta sozinha: desligue-a e ligue de novo. Sem SSH, o desligamento usa o botão virtual. |
+| `rotas_disponiveis` falso | O roteador não conseguiu ler as rotas do PC e fechou a saída. A LAN e o SSH continuam. Confira `ip -j -4 route show table all`. |
+| Saída permitida, mas sem internet | A política não garante conectividade. Confira a internet do PC e teste de dentro da VM com `curl`. |
+| No corte, o `curl` dá 6 (nome) ou 28 (IP) | Esperado: o DNS da LAN responde com erro na hora e a saída fica bloqueada. |
+
+Se nada disso resolver, volte a VM ao NAT individual (seção anterior) para continuar testando o port sem a LAN.
 
 ## Automação
 

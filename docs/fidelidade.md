@@ -40,9 +40,28 @@ Isso define o que um teste nele prova e o que não prova.
 
 ## Rede virtual
 
-A LAN compartilhada reproduz DHCP, descoberta local e sessões IPv4 entre consoles. Em `domestica` a saída usa
-o host. Em `lan-offline` a saída começa bloqueada. O corte preserva a LAN e o SSH administrativo. A simulação
-não mede sinal, latência de Wi-Fi, roaming EasyMesh ou o comportamento do firewall de um roteador físico.
-Uma falha na leitura das rotas fecha a saída. Consulte `portbench setup --estado` e o estado da rede.
-Para recuperar o NAT individual, desligue os consoles e retire o vínculo em Redes nos detalhes da VM.
-Veja a [matriz de validação](matriz-redes.md).
+**O que é reproduzido.** Na LAN compartilhada, cada console recebe um IPv4 fixo por DHCP numa /24 privada, com o
+gateway em `.2` e o DNS em `.3`. Broadcast, multicast e sessões TCP/UDP circulam entre os consoles da mesma rede, e só
+entre eles. Em `domestica` a saída usa a conexão do PC; em `lan-offline` começa bloqueada. O corte da internet vale para
+a LAN inteira, como a queda da WAN num roteador de casa: a LAN, o DHCP e o SSH administrativo continuam, e o DNS da LAN
+responde na hora com erro (NXDOMAIN para o reverso de IPs privados, SERVFAIL para os outros nomes) em vez de ficar
+mudo. Isso importa: o Dropbear do KNULLI procura o nome de quem conecta, e com o DNS mudo o SSH caía.
+
+**O que é diferente do aparelho.**
+
+* Wi-Fi: não há rádio, sinal, latência variável, roaming nem economia de energia da placa. A interface no convidado é
+  uma placa cabeada virtual, e um CFW que espera `wlan0` pode se comportar diferente.
+* A saída passa pelo SLIRP do QEMU, que faz NAT no espaço do usuário: não é o NAT do roteador de casa nem o CGNAT da
+  operadora. Ainda não há UPnP/NAT-PMP, hairpin, nem simulação de atraso, perda ou bloqueios seletivos (planejados em
+  [plano-redes.md](plano-redes.md)).
+* Só TCP e UDP saem. ICMP para fora (ping, traceroute), IPv6, fragmentos e opções IPv4 são descartados; entre consoles,
+  o ping funciona.
+* O kernel do convidado é o genérico da VM, então o comportamento fino de sockets (buffers, temporizações, opções)
+  pode diferir do kernel do aparelho.
+* O isolamento é para convidados de confiança: a saída bloqueia os endereços locais do PC, mas não substitui um
+  firewall, e não cobre todas as VPNs com prefixos públicos.
+
+**Recuperação.** Uma falha na leitura das rotas do PC fecha a saída; consulte `portbench setup --estado` e
+`portbench rede estado <rede>`. Os sintomas e as saídas estão em [redes.md](redes.md#quando-algo-falha). Para voltar
+ao NAT individual, desligue os consoles e retire o vínculo (`portbench rede desconectar <rede> <vm>` ou nos detalhes da
+VM). Os CFWs já validados estão na [matriz](matriz-redes.md).

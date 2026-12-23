@@ -43,14 +43,28 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 | `abrir <vm> <port> [--espera S]` | abre o port como o frontend do CFW abriria e diz se ficou `rodando`, se `saiu` (com o código) e o fim do `log.txt` |
 | `fechar <vm>` | fecha o port como o CFW fecha e confere que fechou |
 
-**Redes virtuais.** Use `./portbench agente rede ajuda`. Em `estado`, confira `rede` antes de trocar um vínculo.
-A edição exige as redes envolvidas paradas. Em `rede estado <rede>`, espere `clientes[].ipv4` para confirmar o DHCP.
-`internet_permitida` expressa a política. `internet_observada` nula significa que ainda não há medição.
-O corte preserva a LAN e o SSH. Use `domestica` para saída pelo host e `lan-offline` para iniciar sem internet.
-Confira `internet_permitida` e `rotas_disponiveis` separadamente. A política de saída não comprova conectividade.
-Se o VR falhar, confira `./portbench setup --estado`. Para voltar ao NAT individual, com as VMs desligadas,
-use `./portbench agente rede desconectar <rede> <vm>`. Veja a [matriz IPv4](docs/matriz-redes.md).
- O agente não remove redes. Veja [docs/redes.md](docs/redes.md).
+**Redes virtuais.** `./portbench agente rede ajuda` lista as operações; o guia é [docs/redes.md](docs/redes.md) e o
+que já foi testado em cada CFW está na [matriz](docs/matriz-redes.md).
+
+- **Cenários.** Sem vínculo, a VM usa o NAT individual do QEMU. `domestica` põe as VMs numa LAN /24 com DHCP e saída
+  pelo PC; `lan-offline` é a mesma LAN começando sem internet. Nada muda no roteador, nas rotas ou no firewall do PC.
+- **Vínculos.** Confira `rede` em `estado` antes de trocar um vínculo. Editar exige desligadas todas as VMs das redes
+  envolvidas (senão `rede_em_uso` ou `vm_ligada`).
+- **Depois de ligar.** Espere `clientes[].ipv4` em `rede estado <rede>` para confirmar o DHCP (o CFW leva 20–40 s).
+- **Estado da saída.** `internet_permitida` é só a política. `rotas_disponiveis` diz se o VR leu as rotas do PC (sem
+  leitura, ele fecha a saída). `internet_observada` nula quer dizer que nada foi medido. Nenhum deles prova que há
+  internet: teste com `ssh <vm> 'curl -4 -s -o /dev/null --max-time 7 https://1.1.1.1/; echo $?'`.
+- **Corte** (`rede internet <rede> off`). LAN, DHCP e SSH continuam. O DNS da LAN responde na hora com erro, como um
+  roteador de casa sem WAN: `curl` dá 6 para um nome e 28 para um IP ou para um nome que já estava em cache. É o
+  esperado, não um defeito.
+- **Limites.** Só IPv4, até 16 VMs por rede. Ping entre consoles funciona; para fora, não (só TCP e UDP saem). Não há
+  IPv6, atraso nem perda simulados.
+- **Falhas.** Leia `codigo_erro` e `erro`. Com `dependencia_ausente`, confira `./portbench setup --estado`. Com
+  `falha_inicio` ou `erro_vr`, o log do VR fica em `$XDG_RUNTIME_DIR/pbvr-<uid>/<id da rede>/log`; ligue de novo.
+  `ocupado` quer dizer que o VR anterior ainda está encerrando: espere. Uma VM "ligada sem conexão ao VR" perdeu a
+  rede e não reconecta sozinha: `agente desligar` e `agente ligar`.
+- **Voltar ao NAT individual.** Com as VMs desligadas, `./portbench agente rede desconectar <rede> <vm>`. O agente não
+  remove redes; `rede remover` fica com o usuário.
 
 **Prefira o estado à tela.** Cada captura é uma imagem que o modelo precisa ler (lento e caro); `ports`, `rodando`,
 `abrir`, `fechar` e `log` respondem em JSON pelo SSH. Capture a tela só para ver o jogo ou para navegar por um menu que

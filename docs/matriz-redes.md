@@ -20,14 +20,34 @@ O ensaio encerra as cópias pelo agente e remove apenas a biblioteca temporária
 
 ## Cobertura de firmware
 
-| Perfil | NAT individual | LAN compartilhada | Dupla prevista |
+Ensaios de 22 e 23/12/2026 com `tests/ensaio_m1.py`. "LAN" = boot, DHCP com o IP reservado, SSH, descoberta UDP e troca TCP
+nos dois sentidos (cada console como servidor e como cliente), com a saída ligada, cortada e religada.
+
+| Perfil | NAT individual | LAN compartilhada | Dupla |
 |---|---|---|---|
-| muOS | Pendente | Pendente | dArkOS |
-| dArkOS trixie 11182026 | Em teste | DHCP e SSH confirmados | muOS pendente |
-| ROCKNIX 20261101 | Em teste | DHCP e SSH confirmados | KNULLI pendente |
-| KNULLI | Pendente | Pendente | ROCKNIX |
-| Arch R | Pendente | Pendente | AmberELEC |
-| AmberELEC | Pendente | Pendente | Arch R |
+| muOS 2606 | ✅ boot, SSH, HTTPS por IP e por nome | ✅ completa; no corte, LAN ✅ e saída bloqueada (curl 28) | dArkOS ✅ |
+| dArkOS trixie 11182026 | ✅ | ✅ completa | muOS ✅ |
+| ROCKNIX 20261101 | ✅ | ✅ completa | KNULLI ✅ |
+| KNULLI Scarab 20260511 | ✅ | ✅ completa (no corte, nomes externos falham na hora: curl 6) | ROCKNIX ✅ |
+| Arch R | Pendente | Pendente | AmberELEC: VMs ausentes neste PC |
+| AmberELEC | Pendente | Pendente | Arch R: VMs ausentes neste PC |
+
+### KNULLI: o SSH caía no corte da internet (corrigido em 23/12)
+
+Nos ensaios de 22/12, logo depois do corte, o SSH do KNULLI dava "Connection timed out during banner exchange" e só
+voltava quando a internet era religada. O registro de `eth0`, rotas e ConnMan no console serial mostrou que a rede do
+convidado não mudava (mesmo IP, mesma rota, ConnMan "online") e que cada tentativa chegava a criar um processo do
+Dropbear. O ROCKNIX, na mesma rede, não era afetado.
+
+Causa: o Dropbear do KNULLI procura o nome do cliente (`192.168.50.2`, o gateway) antes de mandar o banner. Com a saída
+cortada, o VR descartava as consultas ao DNS da LAN (`.3`), e a consulta ficava presa até o cliente desistir. Pôr o
+gateway no `/etc/hosts` do KNULLI fez o SSH passar 6/6 no corte, o que confirmou a causa.
+
+Um roteador doméstico com a WAN caída não fica mudo: o DNS dele responde na hora. Agora o VR faz o mesmo no corte
+(`resposta_dns_offline` em `lib/rede_ipv4.py`): NXDOMAIN para o reverso de IPs privados e SERVFAIL para os outros
+nomes. Por isso, no corte, o KNULLI vê `curl 6` (nome não resolvido) em vez de esperar; o ROCKNIX ainda mostra `curl
+28` para `example.org` porque o nome já estava no cache local dele. Um cliente "pausado" continua sem resposta
+nenhuma, como cabo desligado. Com isso o ensaio de 23/12 passou completo.
 
 ## Distribuição e recuperação
 

@@ -65,6 +65,61 @@ def resposta_dhcp(q, mac, ip, gateway):
     return TODOS + b'\x52\x55' + gateway + IP + cab + udp
 
 
+def ipv4_udp(origem, destino, porta_origem, porta_destino, dados):
+    """Cabeçalho IPv4 + UDP sem opções; o UDP vai sem soma, que o IPv4 permite."""
+    udp = struct.pack("!4H", porta_origem, porta_destino, 8 + len(dados), 0) + dados
+    cab = struct.pack("!BBHHHBBH4s4s", 69, 0, 20 + len(udp), 0, 0, 64, 17, 0, origem, destino)
+    soma = sum(struct.unpack("!10H", cab))
+    while soma >> 16:
+        soma = (soma & 65535) + (soma >> 16)
+    return cab[:10] + struct.pack("!H", 65535 - soma) + cab[12:] + udp
+
+
+def _reverso_privado(rotulos):
+    # "2.50.168.192.in-addr.arpa" (ou só o começo da zona) aponta para um IPv4 da casa.
+    if len(rotulos) < 3 or [r.lower() for r in rotulos[-2:]] != [b"in-addr", b"arpa"]:
+        return False
+    octetos = rotulos[:-2][::-1]
+    if not 1 <= len(octetos) <= 4 or not all(o.isdigit() and int(o) < 256 for o in octetos):
+        return False
+    rede = ipaddress.IPv4Network(".".join(o.decode() for o in octetos + [b"0"] * (4 - len(octetos)))
+                                 + f"/{8 * len(octetos)}", strict=False)
+    return rede.is_private
+
+
+def resposta_dns_offline(q, dns):
+    """Resposta do DNS da LAN (.3) com a internet cortada, como um roteador doméstico sem WAN.
+
+    O roteador de casa continua respondendo na hora: NXDOMAIN para o reverso de IPs privados e
+    SERVFAIL para o resto. Descartar a consulta faz quem resolve nomes travar até o tempo limite;
+    o Dropbear do KNULLI, por exemplo, procura o nome do cliente antes do banner e o SSH caía.
+    """
+    if (len(q) < 54 or q[12:15] != IP + b"\x45" or q[23] != 17 or q[30:34] != dns
+            or q[36:38] != b"\x005" or int.from_bytes(q[20:22], "big") & 0x3fff):
+        return None
+    tamanho = int.from_bytes(q[38:40], "big")
+    pedido = q[42:34 + tamanho]
+    if tamanho < 20 or len(pedido) != tamanho - 8 or pedido[2] & 0x80 or pedido[4:6] != b"\0\1":
+        return None
+    rotulos, i = [], 12
+    while i < len(pedido) and pedido[i]:
+        n = pedido[i]
+        if n & 0xc0 or i + 1 + n > len(pedido):
+            return None  # consulta não usa compressão; o resto é lixo
+        rotulos.append(pedido[i + 1:i + 1 + n])
+        i += 1 + n
+    if i + 5 > len(pedido):
+        return None
+    pergunta = pedido[12:i + 5]
+    opcode = pedido[2] >> 3 & 15
+    tipo = int.from_bytes(pedido[i + 1:i + 3], "big")
+    rcode = 4 if opcode else 3 if tipo == 12 and _reverso_privado(rotulos) else 2
+    cabecalho = (pedido[:2] + bytes([0x80 | pedido[2] & 0x79, 0x80 | rcode])
+                 + b"\0\1" + bytes(6))
+    return (q[6:12] + b"\x52\x55" + dns + IP
+            + ipv4_udp(dns, q[26:30], 53, int.from_bytes(q[34:36], "big"), cabecalho + pergunta))
+
+
 class Politica:
     def __init__(self, rede):
         self.gateway = ipaddress.IPv4Network(rede["subrede"])[2].packed

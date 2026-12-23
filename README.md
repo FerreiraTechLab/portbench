@@ -136,25 +136,39 @@ sudo tune2fs -m 0 /dev/sdX             # opcional: libera os 5% que o ext4 reser
 
 ## Redes virtuais
 
-O cenário `domestica` usa a saída do host e `lan-offline` inicia sem internet. Consulte
-`./portbench setup --estado` para conferir os recursos do QEMU. Se a LAN falhar, desligue os
-consoles e volte ao NAT individual nos detalhes da VM. Consulte a [matriz do MVP](docs/matriz-redes.md)
-para ver os perfis testados e os limites do ensaio IPv4.
+Sem configuração, cada VM tem o NAT individual do QEMU: sai para a internet pelo PC, mas não enxerga as outras. Para
+testar o que depende da rede local (descoberta de partidas, LPD, troca entre consoles), crie uma rede e associe as VMs
+desligadas. Não precisa de sudo, e nada muda no roteador, nas rotas ou no firewall do PC.
 
-Na interface, abra **Redes → Nova rede**. Escolha a rede ao criar uma VM ou nos detalhes da VM desligada.
-Abra a rede para ver os consoles conectados e simular uma queda de internet.
-
-Para testar multiplayer entre VMs, crie uma LAN e associe os consoles desligados. Sem vínculo, cada VM conserva o NAT individual.
+| Cenário | Para quê |
+|---|---|
+| NAT individual (sem rede) | o padrão: cada VM sozinha, com internet pelo PC |
+| `domestica` | uma LAN como a de casa (DHCP, gateway, DNS), com saída pelo PC |
+| `lan-offline` | a mesma LAN, começando sem internet |
 
 ```bash
 ./portbench rede criar casa --cenario domestica
 ./portbench rede conectar casa muos
 ./portbench rede conectar casa darkos
-./portbench rede estado casa
+./portbench agente ligar muos; ./portbench agente ligar darkos
+./portbench rede estado casa              # espere o IP de cada console aparecer
+./portbench rede internet casa off        # simula a queda; a LAN e o SSH continuam
+./portbench rede internet casa on
 ```
 
-Com as VMs ligadas, `./portbench rede internet casa off` corta a saída da LAN e mantém o SSH.
-Use `on` para restaurar. Veja [redes na interface, CLI e agente](docs/redes.md) para o ciclo completo, comandos JSON e retorno ao NAT individual.
+Na interface, abra **Redes → Nova rede**, escolha a rede ao criar a VM ou nos detalhes da VM desligada, e abra a rede
+para ver os consoles e cortar ou restaurar a internet.
+
+**Limites.** Só IPv4, numa faixa privada /24, com até 16 VMs por rede. O ping funciona entre consoles, mas não para
+fora (só TCP e UDP saem). Ainda não há IPv6, atraso, perda nem UPnP. O isolamento é para testes, não um firewall. Os
+CFWs já testados estão na [matriz](docs/matriz-redes.md), e o que a rede virtual não reproduz, em
+[fidelidade](docs/fidelidade.md#rede-virtual).
+
+**Quando falha.** `./portbench setup --estado` mostra em `redes` se faltam recursos do QEMU, e `./portbench rede estado
+casa` mostra o estado do roteador. A tabela de sintomas está em [docs/redes.md](docs/redes.md#quando-algo-falha).
+
+**Voltar ao NAT individual.** Desligue os consoles e use `./portbench rede desconectar casa muos` (ou escolha **NAT
+individual** nos detalhes da VM). A rede continua cadastrada até `./portbench rede remover casa`.
 
 ## Uso
 

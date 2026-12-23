@@ -283,6 +283,12 @@ class Roteador:
                 ativa = chave not in self.pausas
                 if self.filtro.permite(q, ativa and self.estado.permitida):
                     enviar(self.wan, q)
+                elif ativa and not self.estado.permitida:
+                    # Sem internet o DNS da LAN responde na hora em vez de sumir (ver rede_ipv4).
+                    resposta = ip.resposta_dns_offline(q, self.filtro.dns)
+                    if resposta:
+                        enviar(escritor, resposta)
+                        continue
                 if ativa:
                     self.distribuir(q, chave)
         except (asyncio.IncompleteReadError, ConnectionError, ValueError):
