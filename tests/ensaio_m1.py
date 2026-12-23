@@ -1,5 +1,4 @@
 """Matriz opcional em duas cópias. Registra só perfis, versões e resultados."""
-import base64
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -25,6 +24,14 @@ def ssh(vm, comando):
         print(vm, "SSH 255, nova tentativa", flush=True)
         time.sleep(3)
         return agente("ssh", vm, comando)["saida"].strip()
+
+
+def enviar_arquivo(vm, origem, destino):
+    proc = subprocess.run([ROOT / "portbench", "agente", "ssh", vm, "--stdin",
+                           f"cat >{destino} && chmod 700 {destino}"],
+                          stdin=open(origem, "rb"), capture_output=True, text=True, timeout=120)
+    if proc.returncode:
+        raise RuntimeError(proc.stdout or proc.stderr)
 
 
 def dupla(servidor, cliente):
@@ -77,14 +84,14 @@ def verificar(pasta, modos):
     exe = pasta / "dupla"
     subprocess.run(["aarch64-linux-gnu-gcc", "-Os", "-static", "-nostdlib", "-s",
                     "-Wl,-z,max-page-size=4096", ROOT / "examples/rede/dupla.c", "-o", exe], check=True)
-    dados = base64.b64encode(exe.read_bytes()).decode()
     print("LAN domestica", flush=True)
     rede("criar", "dupla")
     for vm in VMS:
         rede("conectar", "dupla", vm)
     for vm in VMS:
         iniciar(vm)
-        ssh(vm, f"echo {dados} | base64 -d >/tmp/dupla && chmod 700 /tmp/dupla")
+        # Pela entrada padrão do agente: nem todo CFW tem base64 (a AmberELEC não tem).
+        enviar_arquivo(vm, exe, "/tmp/dupla")
     clientes = rede("estado", "dupla")["clientes"]
     if len(clientes) != 2 or not all(v["ipv4"] == v["ipv4_reservado"] for v in clientes):
         raise RuntimeError("DHCP incompleto")
