@@ -27,7 +27,11 @@ O diretório privado é `$XDG_RUNTIME_DIR/pbvr-<uid>/<id>`, com alternativa em /
 - Cada vínculo tem um canal. O comutador confere MAC e IP de origem. Broadcast e multicast circulam apenas entre pares da mesma rede. Cada destino possui um limite de fila para impedir que um leitor lento paralise a LAN.
 - Com isolamento, o VR suprime o repasse direto de quadros entre portas de clientes. O acesso ao gateway e os fluxos administrativos continuam passando pelo filtro da WAN.
 - A saída admite TCP e UDP para IPv4 global, com exceção dos endereços locais e prefixos diretamente conectados do host. O gateway aceita as respostas dos fluxos administrativos iniciados pelo host. O DNS virtual do SLIRP só é alcançado com internet habilitada. No corte, o próprio comutador responde às consultas UDP ao `.3`: NXDOMAIN para o reverso de IPs privados e SERVFAIL para o resto, como um roteador doméstico sem WAN (`resposta_dns_offline`). O corte aplica o filtro nos dois sentidos, inclusive a sessões existentes. Uma conexão TCP pode retomar por retransmissão.
-- A tabela IPv4 é consultada com `ip -j -4 route show table all` a cada dois segundos. Sem leitura válida, a saída fica bloqueada. IPv6 externo, fragmentação, opções IPv4 e ICMP externo ficam fora desta etapa.
+- A tabela IPv4 é consultada com `ip -j -4 route show table all` a cada dois segundos. Sem leitura válida, a saída fica bloqueada. Fragmentação, opções IPv4 e ICMP externo ficam fora desta etapa. O IPv6 dos cenários `dual-stack` e `ipv6` (E11)
+fica em `lib/rede_ipv6.py`: anúncio de roteador com RDNSS, vizinhança para os endereços do VR, refletor e DNS
+próprios, repasse entre consoles e entre casas, e saída pelo SLIRP (`ipv6-net` com o prefixo da casa) só com rota
+IPv6 padrão no PC, lida com `ip -j -6 route show table all`. Se o QEMU recusar o IPv6, o VR sobe só com IPv4 e o
+estado mostra `backend` falso.
 - Trata-se de isolamento para testes com convidados de confiança. Há uma janela de atualização das rotas. A política não cobre todos os casos de VPN com prefixos públicos remotos nem substitui um firewall de segurança. O VR só reserva a porta de uma VM quando ela solicita SSH no boot. Mudanças no cadastro ativo exigem reiniciar a rede.
 
 ## Como validar

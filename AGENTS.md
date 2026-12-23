@@ -32,6 +32,7 @@ terminal nem destrói algo, então pode rodar sem pedir licença ao usuário (co
 | `rede conectar <rede> <vm>` | associa uma VM desligada, substituindo o vínculo anterior |
 | `rede desconectar <rede> <vm>` | devolve uma VM desligada ao NAT individual |
 | `rede internet <rede> on\|off` | altera a saída da rede ativa para todos os seus clientes |
+| `rede familia <rede> ipv4\|ipv6 on\|off` | em `dual-stack` e `ipv6`, corta ou devolve uma família para os jogos (o SSH continua) |
 | `rede enlace <rede> <wan\|VM> <envio\|recepcao> limpar` ou `--latencia MS --jitter MS --perda PCT --banda KBIT/S` | atraso, perda e banda num sentido, na rede ativa |
 | `rede interromper <rede> internet\|<VM> <segundos> [--em S]` | queda da internet ou do cabo de um console, com restauração automática |
 | `rede eventos <rede> [--desde N]` | linha do tempo (com `t` em segundos) e métricas de tráfego e descartes |
@@ -64,6 +65,10 @@ que já foi testado em cada CFW está na [matriz](docs/matriz-redes.md).
   Use a cópia KMP-Lab apenas em VMs de teste. A chave do laboratório nunca substitui a oficial.
   Consulte `transito.traducoes` no estado. O IP compartilhado é sintético.
   `lan-offline` começa sem internet. `visitantes` isola os consoles e preserva a saída pelo PC. Nada muda no roteador, nas rotas ou no firewall do PC.
+  `dual-stack` e `ipv6` são casas do trânsito com IPv6 de laboratório (SLAAC, sem DHCPv6); em `ipv6` o IPv4 fica só
+  para a administração. Espere o endereço em `clientes[].ipv6`. O servidor de teste é `familias.servidor`, porta 7000
+  (TCP e UDP), e o nome `teste.portbench.test`. A saída IPv6 externa só existe com `familias.saida_ipv6` verdadeiro
+  ([guia](docs/redes.md#dual-stack-e-ipv6)). No muOS, use o endereço: ele troca o DNS por 1.1.1.1 e não tem link-local.
 - **Vínculos.** Confira `rede` em `estado` antes de trocar um vínculo. Editar exige desligadas todas as VMs das redes
   envolvidas (senão `rede_em_uso` ou `vm_ligada`).
 - **Depois de ligar.** Espere `clientes[].ipv4` em `rede estado <rede>` para confirmar o DHCP (o CFW leva 20–40 s).
@@ -79,8 +84,9 @@ que já foi testado em cada CFW está na [matriz](docs/matriz-redes.md).
 - **Quedas programadas** (`rede interromper`). Para medir a recuperação de um port, compare o `t` dos eventos do
   corte e da restauração com o `log.txt` do port. Durante o cabo desligado, o SSH administrativo continua. Ao
   terminar um teste, `rede restaurar` devolve a rede ao cenário.
-- **Limites.** Só IPv4, até 16 VMs por rede. Ping entre consoles funciona; para fora, não (só TCP e UDP saem). Não há
-  IPv6. Atraso, perda e banda por VM ou na WAN: `rede enlace` ([docs/redes.md](docs/redes.md#atraso-perda-e-banda)).
+- **Limites.** IPv4 em todos os cenários; IPv6 só em `dual-stack` e `ipv6`. Até 16 VMs por rede. Ping entre consoles
+  funciona; para fora, não (só TCP e UDP saem). Atraso, perda e banda por VM ou na WAN: `rede enlace`
+  ([docs/redes.md](docs/redes.md#atraso-perda-e-banda)).
 - **Falhas.** Leia `codigo_erro` e `erro`. Com `dependencia_ausente`, confira `./portbench setup --estado`. Com
   `falha_inicio` ou `erro_vr`, o log do VR fica em `$XDG_RUNTIME_DIR/pbvr-<uid>/<id da rede>/log`; ligue de novo.
   `ocupado` quer dizer que o VR anterior ainda está encerrando: espere. Uma VM "ligada sem conexão ao VR" perdeu a

@@ -77,7 +77,15 @@ def ipv4_udp(origem, destino, porta_origem, porta_destino, dados):
 
 def _reverso_privado(rotulos):
     # "2.50.168.192.in-addr.arpa" (ou só o começo da zona) aponta para um IPv4 da casa.
-    if len(rotulos) < 3 or [r.lower() for r in rotulos[-2:]] != [b"in-addr", b"arpa"]:
+    fim = [r.lower() for r in rotulos[-2:]]
+    if len(rotulos) >= 3 and fim == [b"ip6", b"arpa"]:
+        # IPv6: um nibble por rótulo, do fim para o começo. ULA (fc00::/7) e link-local (fe80::/10).
+        nibbles = [r.decode().lower() for r in rotulos[:-2][::-1]]
+        if not all(len(n) == 1 and n in "0123456789abcdef" for n in nibbles) or len(nibbles) < 3:
+            return False
+        valor = int("".join(nibbles[:3]), 16)
+        return valor >> 5 == 0xfc >> 1 or valor >> 2 == 0xfe8 >> 2
+    if len(rotulos) < 3 or fim != [b"in-addr", b"arpa"]:
         return False
     octetos = rotulos[:-2][::-1]
     if not 1 <= len(octetos) <= 4 or not all(o.isdigit() and int(o) < 256 for o in octetos):
@@ -101,7 +109,18 @@ def resposta_dns_offline(q, dns, apenas_reverso=False):
         return None
     tamanho = int.from_bytes(q[38:40], "big")
     pedido = q[42:34 + tamanho]
-    if tamanho < 20 or len(pedido) != tamanho - 8 or pedido[2] & 0x80 or pedido[4:6] != b"\0\1":
+    if tamanho < 20 or len(pedido) != tamanho - 8:
+        return None
+    dados = dns_offline(pedido, apenas_reverso)
+    if dados is None:
+        return None
+    return (q[6:12] + b"\x52\x55" + dns + IP
+            + ipv4_udp(dns, q[26:30], 53, int.from_bytes(q[34:36], "big"), dados))
+
+
+def dns_offline(pedido, apenas_reverso=False):
+    """A mensagem DNS de resposta (cabeçalho e pergunta) de resposta_dns_offline, para IPv4 e IPv6."""
+    if len(pedido) < 12 or pedido[2] & 0x80 or pedido[4:6] != b"\0\1":
         return None
     rotulos, i = [], 12
     while i < len(pedido) and pedido[i]:
@@ -121,8 +140,7 @@ def resposta_dns_offline(q, dns, apenas_reverso=False):
     rcode = 4 if opcode else 3 if reverso else 2
     cabecalho = (pedido[:2] + bytes([0x80 | pedido[2] & 0x79, 0x80 | rcode])
                  + b"\0\1" + bytes(6))
-    return (q[6:12] + b"\x52\x55" + dns + IP
-            + ipv4_udp(dns, q[26:30], 53, int.from_bytes(q[34:36], "big"), cabecalho + pergunta))
+    return cabecalho + pergunta
 
 
 class Politica:

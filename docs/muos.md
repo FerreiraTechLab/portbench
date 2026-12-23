@@ -140,3 +140,15 @@ tem o mesmo efeito de confirmar "Instalar"**, e é o que `profiles/muos/autoinst
 Logo depois do boot o menu ainda está subindo. O `port.sh abrir` espera por ele (até 60 s) antes de gravar o pedido:
 lançar direto nesse momento fazia o menu subir por cima do port e, às vezes, abrir o port uma segunda vez (fechar um
 deixava o outro). Ele também confere que o menu saiu, porque recém-iniciado ele pode perder o sinal.
+
+## Rede: DNS e IPv6
+
+- **O muOS troca o DNS.** Algum tempo depois de conectar, ou depois de mudanças na rede, ele reescreve
+  `/tmp/resolv.conf` (para onde aponta `/etc/resolv.conf`) com `nameserver 1.1.1.1`, o DNS configurado no próprio
+  CFW. O DNS recebido por DHCP deixa de valer: o DNS personalizado de uma rede editada (T08.1), as respostas do DNS da
+  LAN no corte da internet e o nome `teste.portbench.test`. No cenário `ipv6`, o 1.1.1.1 não é alcançável e nenhum
+  nome resolve; use os endereços que `rede estado` mostra.
+- **Sem link-local.** A `eth0` do muOS só tem o endereço global do SLAAC, sem `fe80::` nem a rota `fe80::/64`. Ele não
+  responde a quem fala com ele por link-local (por exemplo, uma busca multicast enviada do link-local de outro
+  console). Ele também não usa o DNS IPv6 do anúncio (o `udhcpc` só grava o IPv4). Detalhes na
+  [matriz](matriz-redes.md#dual-stack-e-ipv6-e11).

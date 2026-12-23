@@ -166,12 +166,16 @@ Pela [medição T07.6](carga-kmp.md), começar com um console em cada casa. No P
 
 ## E11 — Dual stack e IPv6 exclusivo
 
+[Guia](redes.md#dual-stack-e-ipv6) e [resultados da matriz](matriz-redes.md#dual-stack-e-ipv6-e11). Validado em 23/12
+com dArkOS + muOS e ROCKNIX + KNULLI em `tests/ensaio_ipv6.py`, com IPv6 externo pelo PC. As limitações por CFW
+(muOS sem link-local e com o DNS trocado por 1.1.1.1) estão na matriz. Arch R e AmberELEC seguem pendentes, como em T07.3.
+
 **P2.** Depende de M1. Integrar com E10 para testes entre casas.
 
-- [ ] T11.1 Implementar prefixos IPv6 de laboratório por LAN, anúncios de roteador, DNS e regras de isolamento equivalentes às de IPv4. Identificar limitações de cada CFW.
-- [ ] T11.2 Criar cenários dual stack e IPv6 exclusivo com servidor local de teste. Tratar saída IPv6 externa como capacidade detectada no host e no backend.
-- [ ] T11.3 Exibir endereços e conectividade por família nas três interfaces. Simular perda de uma família e medir a reação da aplicação.
-- [ ] T11.4 Repetir isolamento, corte total, reconexão e descoberta com IPv6. Verificar que o gerenciamento continua independente da família usada pelo jogo.
+- [x] T11.1 Implementar prefixos IPv6 de laboratório por LAN, anúncios de roteador, DNS e regras de isolamento equivalentes às de IPv4. Identificar limitações de cada CFW.
+- [x] T11.2 Criar cenários dual stack e IPv6 exclusivo com servidor local de teste. Tratar saída IPv6 externa como capacidade detectada no host e no backend.
+- [x] T11.3 Exibir endereços e conectividade por família nas três interfaces. Simular perda de uma família e medir a reação da aplicação.
+- [x] T11.4 Repetir isolamento, corte total, reconexão e descoberta com IPv6. Verificar que o gerenciamento continua independente da família usada pelo jogo.
 
 **Aceite.** Em IPv6 exclusivo, o jogo acessa o servidor IPv6 e não dispõe de saída IPv4. Em dual stack, o corte total impede tráfego externo pelas duas famílias. O laboratório local funciona mesmo sem IPv6 no provedor.
 

@@ -261,3 +261,58 @@ A soma pode contar páginas compartilhadas mais de uma vez e exclui os QEMUs. Ma
 O runtime LÖVE estava ausente na cópia do dArkOS. O teste Lua executou a validação do catálogo e
 `love.draw()` com funções gráficas simuladas. A navegação visual no CFW não foi medida.
 [Reprodução e limpeza](laboratorio-kmp.md).
+
+## Dual stack e IPv6 (E11)
+
+Ensaios de 23/12/2026 com `tests/ensaio_ipv6.py <vm1> <vm2>` (QEMU 11.1.3, PC com IPv6 nativo), em cópias de
+dArkOS trixie 11182026 + muOS 2606 e de ROCKNIX 20261101 + KNULLI Scarab 20260511. O primeiro console fica numa casa
+`dual-stack`, o segundo numa casa `ipv6`. Depois os dois vão para a mesma LAN `dual-stack` e, por fim, para a mesma
+LAN com isolamento. As sondas são Python no convidado: o refletor do laboratório (TCP e UDP na porta 7000, prazo de
+0,6 s), Cloudflare na porta 443 (`2606:4700:4700::1111` e `1.1.1.1`) e um par servidor/cliente com busca multicast
+em `ff02::7d` e TCP.
+
+| Verificação | dArkOS + muOS | ROCKNIX + KNULLI |
+|---|---|---|
+| Linha de base: refletor nas famílias do cenário | ✅ | ✅ |
+| Corte de uma família: só ela cai, e volta ao religar | ✅ | ✅ |
+| Reação de um cliente que tenta IPv6 e depois IPv4 (2 s por tentativa) | IPv6 em 0,02 s; sem IPv6, IPv4 em 2,03 s | IPv6 em 0,03 s; sem IPv6, IPv4 em 2,03 s |
+| TCP IPv6 entre casas, multicast fica na casa | ✅ | ✅ |
+| Internet ligada: IPv6 externo; IPv4 externo só em `dual-stack` | ✅ | ✅ |
+| Corte total: as duas famílias caem; refletor, SSH e contagem `corte` ok | ✅ | ✅ |
+| Reconexão da internet | ✅ | ✅ |
+| Mesma LAN: descoberta multicast IPv6 e TCP nos dois sentidos | ✅ | ✅ |
+| Cabo desligado 12 s: sem descoberta, SSH ok; volta depois | ✅ | ✅ |
+| Isolamento: sem tráfego IPv6 entre consoles; refletor e SSH ok | ✅ | ✅ |
+
+O SSH administrativo usou o IPv4 do gateway em todas as etapas, inclusive com o IPv6 ou o IPv4 dos jogos cortado. O
+corte de uma família é um descarte silencioso, como uma queda da operadora: quem tenta as duas famílias só passa para
+a outra quando esgota o próprio prazo.
+
+### Limitações de cada CFW
+
+| CFW | Endereço IPv6 | Link-local | DNS do anúncio (RDNSS) | `teste.portbench.test` |
+|---|---|---|---|---|
+| dArkOS | SLAAC com privacidade estável (NetworkManager) | sim | usado, depois do DNS IPv4 | ✅ nas duas famílias |
+| muOS | SLAAC EUI-64 do kernel | **não** | ignorado (`udhcpc` só grava o IPv4) | ✅ no início; falha depois que o muOS troca o DNS por 1.1.1.1 |
+| ROCKNIX | SLAAC com privacidade estável (systemd-networkd) | sim | via systemd-resolved (`127.0.0.53`) | ✅ nas duas famílias |
+| KNULLI | SLAAC EUI-64 do kernel | sim | usado; o ConnMan põe IPv4 ou IPv6 primeiro, conforme o que chegar antes | ✅ |
+
+- **muOS sem link-local.** O muOS não tem endereço `fe80::` na `eth0`, nem a rota `fe80::/64`. Ele não consegue
+  responder a quem fala com ele por link-local: uma busca multicast enviada do link-local do outro console fica sem
+  resposta. Num roteador real seria igual. O ensaio faz a busca a partir do endereço global, como um jogo que
+  escolhe a interface. Com o muOS como cliente, a busca já sai pelo endereço global.
+- **muOS e o DNS.** Algum tempo depois de ligar, ou depois de mudanças na rede, o muOS reescreve `/tmp/resolv.conf`
+  com `nameserver 1.1.1.1`, ignorando o DNS do DHCP. No cenário `ipv6`, o 1.1.1.1 não é alcançável e nenhum nome
+  resolve; use o endereço de `familias.servidor`. O mesmo vale para o DNS personalizado de T08.1 e para o DNS da LAN
+  no corte da internet: o muOS deixa de usá-los.
+- **KNULLI: o SSH caía com o IPv6 cortado (corrigido em 23/12).** Quando o ConnMan põe o DNS IPv6 do VR em primeiro
+  lugar, o Dropbear consulta o reverso do cliente por ele. Com a família IPv6 cortada, o VR descartava a consulta, e
+  o SSH esgotava o prazo no banner. Um desligamento pedido nesse estado ficava preso. Reproduzido de propósito, com
+  o DNS IPv6 forçado no topo do `resolv.conf`: 8 de 8 tentativas falharam. Como no IPv4 (seção do KNULLI acima), o VR
+  agora responde ao DNS da LAN mesmo com a família cortada. Depois disso, 8 de 8 passaram, e o ensaio completo
+  passou com o DNS IPv6 primeiro.
+- **KNULLI e a bateria.** Nas cópias do ensaio, o `batteryplus` do KNULLI mostrou 4% a 8%. Não afetou a rede, mas
+  a 0% na tela o próprio KNULLI desliga ([knulli.md](knulli.md#bateria)).
+
+Ainda sem validação: Arch R e AmberELEC (sem VMs neste PC) e o PC sem IPv6 nativo, caso em que a etapa externa do
+ensaio é pulada e `familias.saida_ipv6` fica falso.

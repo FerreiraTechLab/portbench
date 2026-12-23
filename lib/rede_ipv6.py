@@ -119,7 +119,10 @@ class Rede6:
         return False
 
     def receber(self, q, vm, escritor):
-        if len(q) < 62 or q[14] >> 4 != 6 or self.vr.suspensa(vm):
+        if len(q) < 62 or q[14] >> 4 != 6:
+            return
+        if self.vr.suspensa(vm):
+            self.vr.registro.descartar("pausa")
             return
         n = int.from_bytes(q[18:20], "big")
         proto, origem, destino = q[20], q[22:38], q[38:54]
@@ -151,7 +154,15 @@ class Rede6:
             na = bytes.fromhex("88000000e0000000") + alvo + b"\x02\x01" + MAC
             self.enviar(escritor, pacote(q[6:12], alvo, origem, 58, na, 255))
             return
-        if not self.ipv6 or (proto == 58 and d[0] not in (128, 129, 135, 136)):
+        if not self.ipv6:
+            # Como um roteador de casa sem o IPv6 da operadora: o DNS da LAN ainda responde na hora.
+            # Calado, ele travaria quem resolve nomes (o Dropbear do KNULLI consulta o reverso antes do banner).
+            if proto == 17 and destino == self.dns and d[2:4] == b"\0\x35":
+                self.responder_dns(q, d, False)
+            else:
+                self.vr.registro.descartar("familia")  # família cortada: mede a perda vista pela aplicação
+            return
+        if proto == 58 and d[0] not in (128, 129, 135, 136):
             return
         if proto == 6 and (n < 20 or not 20 <= (d[12] >> 4) * 4 <= n):
             return
@@ -169,15 +180,18 @@ class Rede6:
             resposta = None
             if proto == 58 and d[0] == 128:
                 resposta = b"\x81" + d[1:]
-            elif destino == self.dns and proto == 17 and b == 53 and not self.vr.bloqueios.dns:
-                valor = self.resolver(d[8:])
+            elif destino == self.dns and proto == 17 and b == 53:
+                valor = None if self.vr.bloqueios.dns else self.resolver(d[8:])
                 if valor is not None:
                     resposta = udp(b, a, valor)
-                elif self.externa():
+                elif self.externa() and not self.vr.bloqueios.dns:
                     self.sair(q, vm)
                     return
                 else:
-                    resposta = udp(b, a, d[8:10] + b"\x81\x82" + bytes(8))
+                    # Sem saída: NXDOMAIN no reverso privado e SERVFAIL no resto. Com o bloqueio de DNS
+                    # (T08.5), só o reverso privado, como no IPv4.
+                    self.responder_dns(q, d, self.vr.bloqueios.dns)
+                    return
             elif destino == self.servidor and b == 7000:
                 texto = f"[{IPV6(origem)}]:{a}\n".encode()
                 if proto == 17 and not self.vr.bloqueios.udp:
@@ -207,8 +221,24 @@ class Rede6:
             i = int.from_bytes(destino[6:8], "big") - 1
             if 0 <= i < 48 and i != self.vr.transito.indice:
                 self.vr.enlaces.passar(None, "envio", q, self.outra_casa, i, vm)
-        elif self.externa() and self.global_permitido(destino):
-            self.vr.enlaces.passar(None, "envio", q, self.sair, vm)
+        elif self.global_permitido(destino):
+            if self.externa():
+                self.vr.enlaces.passar(None, "envio", q, self.sair, vm)
+            elif not self.vr.estado.permitida:
+                self.vr.registro.descartar("corte")  # sairia pelo IPv6 do PC se a internet estivesse ligada
+
+    def responder_dns(self, q, d, apenas_reverso):
+        valor = ip.dns_offline(d[8:], apenas_reverso)
+        if valor is None:
+            self.vr.registro.descartar("bloqueio" if apenas_reverso else "familia")
+            return
+        a, b = struct.unpack("!HH", d[:4])
+        resposta = pacote(q[6:12], q[38:54], q[22:38], 17, udp(b, a, valor))
+        vm = self.donos.get(q[22:38])
+        if self.ipv6:
+            self.entregar(resposta, vm)  # passa pelo enlace do console, como as outras respostas do VR
+        elif vm in self.vr.clientes:
+            self.enviar(self.vr.clientes[vm], resposta)
 
     def global_permitido(self, addr):
         remoto = IPV6(addr)

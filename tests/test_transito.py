@@ -22,6 +22,8 @@ class Transito(unittest.TestCase):
         net.wan = f"100.64.0.{i+1}" if net.cgnat else net.publico
         net.prefixo = "teste"
         net.canal = Mock()
+        if modo in vr.ip6.CENARIOS:
+            r.v6 = vr.ip6.Rede6(r, vr.enviar)  # o VR cria ao iniciar; sem ele o filtro por família não age
         return r, vm
 
     def test_duas_camadas(self):
@@ -53,8 +55,10 @@ class Transito(unittest.TestCase):
             r.clientes[vm].write.assert_not_called()
             r.bloqueios.udp = False
             net.receber(q)
-            self.assertEqual(r.clientes[vm].write.called, modo == "casas")
-            if modo == "casas":
+            # Em dual-stack a casa tem IPv4 público como em casas; em ipv6 o IPv4 é só administração.
+            publico = modo in ("casas", "dual-stack")
+            self.assertEqual(r.clientes[vm].write.called, publico)
+            if publico:
                 entregue = r.clientes[vm].write.call_args.args[0][4:]
                 self.assertEqual(socket.inet_ntoa(entregue[30:34]), r.vms[vm]["ipv4"])
                 self.assertEqual(int.from_bytes(entregue[36:38], "big"), 3300)

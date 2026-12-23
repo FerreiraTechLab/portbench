@@ -26,7 +26,7 @@ Isso define o que um teste nele prova e o que não prova.
 | Áudio | placa do aparelho | virtio-snd | dArkOS: o `dmix` não toca no virtio-snd; na VM a saída vai direto para a placa e dois programas não tocam ao mesmo tempo |
 | CPU | ARM real | ARM emulado (TCG) num PC x86 | **desempenho não representa o aparelho** |
 | Controle | gpio/adc do aparelho | teclado do PC via uinput | só os códigos de evento mudam; quem lê evdev cru (ex.: `muinput`) não reconhece |
-| Rede | Wi-Fi | NAT individual ou LAN compartilhada com SLIRP | IPv4 virtual, sem rádio, roaming ou medição do CGNAT da operadora |
+| Rede | Wi-Fi | NAT individual ou LAN compartilhada com SLIRP | IPv4 virtual (IPv6 de laboratório em `dual-stack` e `ipv6`), sem rádio, roaming ou medição do CGNAT da operadora |
 | Interface | muX e outros frontends | não roda | testa-se o port, não o menu do CFW |
 | Bateria | PMIC do aparelho (axp2202 no H700, rk817 no RK3326) | `test_power` do kernel, guiado por `guest/battery.sh` | carga, tensão (pela curva do perfil) e carregador são simulados; consumo real não |
 | Botão de energia | tecla do PMIC | `gpio-keys` do QEMU, ligado ao nó que o CFW lê | suspender na VM não economiza nada: só exercita o caminho de suspender e voltar do CFW |
@@ -63,8 +63,13 @@ mudo. Isso importa: o Dropbear do KNULLI procura o nome de quem conecta, e com o
   sem reordenação e um buffer fixo, sem as rajadas de perda, a retransmissão da camada de enlace nem a variação de
   sinal de um Wi-Fi real. Os bloqueios seletivos (só DNS, só UDP, só o HTTPS de um domínio, só a
   entrada) existem, mas o de HTTPS olha só o SNI: um cliente com ECH ou sem SNI só é barrado pelo IP resolvido.
-* Só TCP e UDP saem. ICMP para fora (ping, traceroute), IPv6, fragmentos e opções IPv4 são descartados; entre consoles,
-  o ping funciona.
+* Só TCP e UDP saem. ICMP para fora (ping, traceroute), fragmentos e opções IPv4 são descartados; entre consoles,
+  o ping funciona. Fora de `dual-stack` e `ipv6`, o IPv6 também é descartado.
+* No IPv6 (`dual-stack` e `ipv6`), o prefixo é de laboratório (`fd42:7062::/32`), sem DHCPv6 nem delegação de prefixo
+  da operadora. A saída IPv6 externa depende de o PC ter IPv6. No cenário `ipv6`, o console ainda recebe um IPv4 por
+  DHCP para a administração; os jogos o veem, mas o VR descarta o tráfego deles por IPv4. Numa rede só IPv6 de
+  verdade, não haveria IPv4 nenhum, e uma conexão IPv4 falharia na hora em vez de esgotar o prazo. O bloqueio de
+  HTTPS por domínio não confere o nome no IPv6 e derruba todo HTTPS por IPv6.
 * O kernel do convidado é o genérico da VM, então o comportamento fino de sockets (buffers, temporizações, opções)
   pode diferir do kernel do aparelho.
 * O isolamento é para convidados de confiança: a saída bloqueia os endereços locais do PC, mas não substitui um

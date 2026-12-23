@@ -76,3 +76,44 @@ class IPv6(unittest.TestCase):
             self.r.wan.write.reset_mock()
             self.enviar(destino, v6.udp(4400, 4401, b"teste"))
             self.assertEqual(self.r.wan.write.called, ativa)
+
+    def test_descartes(self):
+        """Corte total, cabo e família cortada aparecem nas métricas com motivos distintos."""
+        destino = v6.IPV6("2606:4700:4700::1111").packed
+        self.v.backend = self.v.rota = True
+        self.r._internet(False)
+        self.enviar(destino, v6.udp(4400, 443, b"x"))
+        self.r.familia("ipv6", False)
+        self.enviar(destino, v6.udp(4400, 443, b"x"))
+        self.r.familia("ipv6", True)
+        self.r._pausa(self.a, True)
+        self.enviar(destino, v6.udp(4400, 443, b"x"))
+        self.assertEqual(self.r.registro.descartes, dict(corte=1, familia=1, pausa=1))
+        self.r.wan.write.assert_not_called()
+
+    def consulta(self, nome, tipo):
+        rotulos = b"".join(bytes([len(r)]) + r for r in nome.encode().split(b".")) + b"\0"
+        self.x.write.reset_mock()
+        self.enviar(self.v.dns, v6.udp(4000, 53, struct.pack("!6H", 7, 256, 1, 0, 0, 0) + rotulos
+                                       + struct.pack("!HH", tipo, 1)))
+        if not self.x.write.called:
+            return None
+        return self.x.write.call_args.args[0][4:][62:][3] & 15  # rcode da resposta
+
+    def test_dns_responde_sem_familia(self):
+        """Família IPv6 cortada: o DNS da LAN ainda responde na hora (o Dropbear do KNULLI travava)."""
+        reverso4 = "2.51.168.192.in-addr.arpa"
+        reverso6 = ".".join(reversed("fd42706200020000" + "0" * 15 + "1")) + ".ip6.arpa"
+        self.r.familia("ipv6", False)
+        self.assertEqual(self.consulta(reverso4, 12), 3)        # NXDOMAIN, reverso privado
+        self.assertEqual(self.consulta(reverso6, 12), 3)        # ULA também é privado
+        self.assertEqual(self.consulta("example.org", 28), 2)   # SERVFAIL
+        self.r.familia("ipv6", True)
+        self.r.bloqueios.dns = True
+        self.assertEqual(self.consulta(reverso4, 12), 3)
+        self.assertIsNone(self.consulta("example.org", 28))     # o bloqueio cala o resto
+        self.assertIsNone(self.consulta("teste.portbench.test", 28))
+        self.r.bloqueios.dns = False
+        self.assertEqual(self.consulta("example.org", 28), 2)   # sem saída externa: SERVFAIL
+        self.assertEqual(self.r.registro.descartes, dict(bloqueio=2))
+        self.r.wan.write.assert_not_called()

@@ -149,6 +149,8 @@ desligadas. Não precisa de sudo, e nada muda no roteador, nas rotas ou no firew
 | `casas` | [uma LAN por casa](docs/redes.md#casas-e-cgnat), com IPv4 externo de laboratório próprio |
 | `cgnat` | duas ou mais casas compartilhando o IPv4 da operadora simulada |
 | `visitantes` | consoles isolados entre si, com saída pelo PC e SSH administrativo |
+| `dual-stack` | [uma casa com IPv4 e IPv6](docs/redes.md#dual-stack-e-ipv6) de laboratório e servidor de teste nas duas famílias |
+| `ipv6` | uma casa só IPv6 para os jogos (o IPv4 fica para a administração) |
 
 Para executar o [laboratório offline do KMP](docs/laboratorio-kmp.md) com duas casas, use
 `./portbench rede laboratorio ../KMP`. O catálogo assinado, o tracker e o nó de seed ficam na rede de trânsito.
@@ -174,9 +176,9 @@ derruba só uma parte da saída ([bloqueios seletivos](docs/redes.md#bloqueios-s
 `./portbench rede interromper casa internet 30` simula uma queda com volta automática
 ([quedas programadas](docs/redes.md#quedas-programadas-eventos-e-métricas)).
 
-**Limites.** Só IPv4, numa faixa privada /24, com até 16 VMs por rede. O ping funciona entre consoles, mas não para
+**Limites.** IPv4 numa faixa privada /24, com até 16 VMs por rede; IPv6 só nos cenários `dual-stack` e `ipv6`. O ping funciona entre consoles, mas não para
 fora (só TCP e UDP saem). O [mapeamento de portas](docs/redes.md#mapeamento-de-portas) por UPnP, NAT-PMP e PCP
-é opcional. As portas ficam no trânsito virtual em `casas` e `cgnat`, e no loopback do PC nos demais cenários. Ainda não há IPv6. Atraso, perda e banda por console ou na saída da casa ficam em `rede enlace`
+é opcional. As portas ficam no trânsito virtual em `casas` e `cgnat`, e no loopback do PC nos demais cenários. Atraso, perda e banda por console ou na saída da casa ficam em `rede enlace`
 ([docs/redes.md](docs/redes.md#atraso-perda-e-banda)). O isolamento é para testes, não um firewall. Os
 CFWs já testados estão na [matriz](docs/matriz-redes.md), e o que a rede virtual não reproduz, em
 [fidelidade](docs/fidelidade.md#rede-virtual).

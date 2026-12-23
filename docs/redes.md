@@ -4,7 +4,7 @@ Uma VM sem vínculo usa NAT individual. Para testar descoberta de partidas, colo
 
 ## Usar a interface
 
-1. Abra **Redes → Nova rede** na barra lateral. Escolha `domestica` para iniciar com saída pelo host, `lan-offline` para iniciar sem internet ou `visitantes` para isolar os consoles com saída pelo host. Escolha `easymesh` para testar a troca entre dois pontos. A CLI escolhe a sub-rede automaticamente.
+1. Abra **Redes → Nova rede** na barra lateral. Escolha `domestica` para iniciar com saída pelo host, `lan-offline` para iniciar sem internet ou `visitantes` para isolar os consoles com saída pelo host. Escolha `easymesh` para testar a troca entre dois pontos, `casas` ou `cgnat` para casas distintas e `dual-stack` ou `ipv6` para testar IPv6. Com IPv6, os detalhes da rede mostram o prefixo, a saída IPv6 externa e os botões **Cortar IPv4** e **Cortar IPv6**. A CLI escolhe a sub-rede automaticamente.
 2. Selecione a rede em **Nova VM** ou nos detalhes da VM desligada. Para trocar de rede ou voltar a **NAT individual**, desligue os consoles das redes envolvidas. Se o vínculo falhar depois da criação da VM, repita só a seleção nos detalhes.
 3. Em **Redes**, abra a rede para ver o roteador virtual, clientes ativos e vínculos offline. Uma reserva de IPv4 pode aparecer antes de o console obter o endereço por DHCP.
 4. Com o roteador ativo, use **Cortar internet** ou **Restaurar internet**. Confira os consoles na confirmação. A mudança vale para toda a LAN até o último console sair. Saída permitida indica a política configurada, sem garantir acesso externo.
@@ -159,7 +159,8 @@ Conferir os vínculos atuais antes de conectar evita substituir uma associação
 ./portbench rede estado verde
 ```
 
-O trânsito conecta automaticamente as redes desses dois cenários no mesmo cadastro e diretório de execução.
+O trânsito conecta automaticamente as redes desses dois cenários, e as de `dual-stack` e `ipv6`
+([Dual stack e IPv6](#dual-stack-e-ipv6)), no mesmo cadastro e diretório de execução.
 As demais redes ficam fora. Os VRs usam sockets Unix privados. Cada casa tem DHCP, LAN e firewall próprios.
 Broadcast e multicast ficam na casa de origem. A saída pelo PC começa desligada e pode ser habilitada por
 casa com `rede internet azul on`. O refletor continua acessível com essa saída desligada.
@@ -198,6 +199,67 @@ o endereço de saída. Os consoles usam suas próprias pilhas TCP para as sessõ
 Em `casas` e `cgnat`, o [laboratório do KMP](laboratorio-kmp.md) acrescenta serviços em 203.0.113.2.
 A GUI e `rede estado` exibem o endereço enquanto o servidor está ativo.
 No agente, consulte `transito.laboratorio`. O refletor de 203.0.113.1 continua independente.
+
+## Dual stack e IPv6
+
+Os cenários `dual-stack` e `ipv6` acrescentam IPv6 a uma casa. Eles fazem parte do trânsito, como `casas`:
+cada rede tem um console por casa, e as casas se alcançam entre si. A saída pelo PC começa desligada.
+
+```bash
+./portbench rede criar azul --cenario dual-stack
+./portbench rede criar verde --cenario ipv6
+./portbench rede conectar azul darkos
+./portbench rede conectar verde muos
+# Depois de ligar as VMs
+./portbench agente rede estado azul      # familias e clientes[].ipv6
+```
+
+| | `dual-stack` | `ipv6` |
+|---|---|---|
+| IPv4 do jogo | IPv4 individual no trânsito, como em `casas` | Nenhum: o IPv4 fica só para a administração |
+| IPv6 | prefixo de laboratório `fd42:7062:0:N::/64` | o mesmo |
+| `teste.portbench.test` | 203.0.113.1 e o servidor IPv6 | só o servidor IPv6 |
+
+- **Endereços.** O VR anuncia o prefixo a cada 10 s, com o gateway em `fe80::2` e o DNS em `::3` (opção RDNSS).
+  Os consoles se configuram sozinhos (SLAAC), sem DHCPv6. `N` segue a ordem de ativação da casa no trânsito. O
+  estado mostra o prefixo, o DNS e o servidor em `familias`, e os endereços vistos de cada console em
+  `clientes[].ipv6`.
+- **Servidor de teste.** Em `[prefixo]::7000`, porta 7000, um refletor TCP e UDP responde com o `[endereço]:porta`
+  que viu. Ele funciona sem internet e sem IPv6 no PC. O nome `teste.portbench.test` resolve pelo DNS da LAN, tanto
+  pelo IPv4 quanto pelo IPv6.
+- **Entre casas.** Não há NAT no IPv6: um console alcança o endereço global do outro diretamente. Conexões que
+  chegam de outra casa passam, a menos que haja isolamento ou `rede bloqueio <rede> entrada on`. Multicast fica
+  na casa de origem.
+- **IPv6 externo.** A saída IPv6 pelo PC é uma capacidade detectada. São três condições, e `familias.saida_ipv6`
+  só fica verdadeiro com as três: o PC tem rota IPv6 padrão (`rota_host`), o QEMU aceitou o IPv6 no SLIRP
+  (`backend`) e a internet da rede está ligada. Só saem destinos globais (`2000::/3`) fora das redes locais do PC.
+  Sem IPv6 no provedor, o laboratório continua funcionando.
+- **Administração.** O SSH usa sempre o IPv4 do gateway, nos dois cenários e com qualquer família cortada.
+
+**Cortar uma família.** `rede familia <rede> ipv4|ipv6 on|off` (ou os botões **Cortar IPv4** e **Cortar IPv6** nos
+detalhes da rede) simula a perda de uma família: o tráfego dela some sem aviso, como numa queda da operadora. Um
+cliente que tenta as duas famílias só passa para a outra quando esgota o próprio prazo. No ensaio, com 2 s por
+tentativa, a conexão chegou pelo IPv4 em 2,03 s. Mesmo com a família cortada, o DNS da LAN continua respondendo na
+hora (NXDOMAIN para o reverso de endereços privados e SERVFAIL para o resto), como um roteador doméstico. No cenário
+`ipv6`, o IPv4 não pode ser religado. `rede restaurar` volta às duas famílias do cenário.
+
+**Corte total e bloqueios.** `rede internet <rede> off` derruba a saída externa das duas famílias. A LAN, o servidor
+de teste, o tráfego entre casas e o SSH continuam. Os bloqueios de [T08.5](#bloqueios-seletivos) também valem no IPv6:
+
+| Bloqueio | Efeito no IPv6 |
+|---|---|
+| `dns` | O DNS em `::3` só responde o reverso privado, como no IPv4 |
+| `udp` | Todo UDP cai, exceto o DNS da LAN |
+| `https <domínio>` | O IPv6 não confere o nome do site: **todo** HTTPS por IPv6 cai, e o cliente volta ao IPv4, onde o filtro por domínio vale |
+| `entrada` | Conexões TCP novas vindas de outra casa caem |
+
+Em `rede eventos`, os descartes `familia` contam o que caiu por uma família cortada, `corte` o que sairia pela
+internet desligada e `pausa` o que caiu com o cabo desligado. Os limites conhecidos de cada CFW estão na
+[matriz](matriz-redes.md#dual-stack-e-ipv6-e11).
+
+Limites: só o prefixo de laboratório (sem delegação de prefixo nem DHCPv6) e até 12 endereços por console. Cabeçalhos
+de extensão e fragmentos IPv6 são descartados. O ping (ICMPv6) funciona entre consoles e para os endereços do VR, mas
+não para fora.
 
 ## Mapeamento de portas
 

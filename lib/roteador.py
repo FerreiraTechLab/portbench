@@ -541,6 +541,8 @@ class Roteador:
                         resposta = ip.resposta_dns_offline(q, self.filtro.dns)
                         if resposta:
                             enviar(escritor, resposta)
+                        else:
+                            self.registro.descartar("familia")
                     continue
                 if ativa and q[12:14] == ip.IP and q[30:34] in (self.filtro.gateway, igd.GRUPO):
                     for resposta in self.igd.responder(chave, q):
