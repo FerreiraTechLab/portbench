@@ -1,6 +1,7 @@
 # Matriz de redes virtuais do M1
 
-Ensaios de 22 e 23/12/2026 em Fedora 45, QEMU 11.1.3. Resultados parciais. A aprovação do MVP depende das combinações pendentes.
+Ensaios de 22 a 24/12/2026 em Fedora 45, QEMU 11.1.3. A matriz do M1 (T07.3) passou nos seis perfis. A única
+combinação ainda sem validação é o KNULLI com o bloqueio de DNS ([T08.5](#bloqueios-seletivos-t085)).
 
 ## Reprodução
 
