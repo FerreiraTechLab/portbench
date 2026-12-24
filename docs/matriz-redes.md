@@ -51,6 +51,30 @@ nomes. Por isso, no corte, o KNULLI vê `curl 6` (nome não resolvido) em vez de
 28` para `example.org` porque o nome já estava no cache local dele. Um cliente "pausado" continua sem resposta
 nenhuma, como cabo desligado. Com isso o ensaio de 23/12 passou completo.
 
+## Troca da conexão do PC (T03.3)
+
+Em 24/12/2026, `tests/ensaio_troca_host.py darkos rocknix-2` (dArkOS trixie 11182026 e ROCKNIX 20261101, LAN
+`domestica`, QEMU 11.1.3). O PC tinha cabo (`enp63s0`, métrica 100) e Wi-Fi (`wlp62s0`, métrica 600) na mesma rede
+doméstica, além do Tailscale. A pessoa trocou a conexão à mão; o ensaio detectou cada estado pelas rotas padrão do PC,
+avisou o passo seguinte por notificação e conferiu cada estado depois de 15 s. Cada console abria uma conexão TCP
+nova com 1.1.1.1:443 a cada segundo durante todo o ensaio.
+
+| Estado do PC | Conexões novas que falharam | SSH | Isolamento | VR leu as rotas |
+|---|---|---|---|---|
+| Cabo e Wi-Fi (início) | 0 | ✅ | ✅ | ✅ |
+| Só Wi-Fi (cabo tirado) | 0 | ✅ | ✅ | ✅ |
+| Cabo e Wi-Fi (cabo de volta) | 0 | ✅ | ✅ | ✅ |
+| Só cabo (Wi-Fi desligado) | 0 | ✅ | ✅ | ✅ |
+| Cabo e Wi-Fi (Wi-Fi de volta) | 0 | ✅ | ✅ | ✅ |
+
+O isolamento foi conferido com serviços que escutam de verdade: o SSH do PC pelo IP do cabo e pelo do Wi-Fi, o
+roteador doméstico (porta 80), um serviço do Tailscale e o CUPS e o SSH do loopback do PC vistos pelo gateway do
+SLIRP. Todas as tentativas expiraram, nos dois consoles e nos cinco estados.
+
+Limite do ensaio: as duas interfaces estavam no mesmo roteador, então o IP público não mudou. Numa troca entre
+redes diferentes (por exemplo, do Wi-Fi de casa para o celular), as conexões já abertas pelo SLIRP caem, como as de
+qualquer programa do PC; as novas saem pela rota nova.
+
 ## Multicast e descoberta local (T03.6)
 
 Em 23/12/2026, duas cópias temporárias de muOS 2606 e dArkOS trixie 11182026 usaram o

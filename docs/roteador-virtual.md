@@ -45,7 +45,7 @@ A primeira chamada testa DHCP e troca simulada de rotas sem QEMU. A segunda incl
 
 Para repetir o ensaio com os dois firmwares, usar o [roteiro do E01](rede-qemu.md#como-repetir) com `python3 tests/ensaio_rede.py --vr darkos rocknix-2`. Iniciar ambos os clientes dentro dos 60 segundos de reserva. Nesse modo a ponte de teste traduz os arquivos online, pausa1 e pausa2 em comandos do gerente. A medição por arquivo medir pertence somente ao protótipo anterior.
 
-No Fedora, dArkOS e ROCKNIX obtiveram .15 e .16 via DHCP e responderam por SSH. A sonda confirmou resolução DNS, HTTPS, pausa individual, descoberta UDP durante o corte geral e retomada do mesmo socket TLS. Com o VR offline, HTTPS pelo cabo e pelo Wi-Fi do host retornou 200 nas duas interfaces. A substituição das rotas foi simulada no teste da política. A troca física da rota padrão durante uma sessão ainda não foi exercitada.
+No Fedora, dArkOS e ROCKNIX obtiveram .15 e .16 via DHCP e responderam por SSH. A sonda confirmou resolução DNS, HTTPS, pausa individual, descoberta UDP durante o corte geral e retomada do mesmo socket TLS. Com o VR offline, HTTPS pelo cabo e pelo Wi-Fi do host retornou 200 nas duas interfaces. A substituição das rotas foi simulada no teste da política, e a troca física entre cabo e Wi-Fi com o VR ligado foi exercitada em 24/12 com `tests/ensaio_troca_host.py` ([matriz](matriz-redes.md#troca-da-conexão-do-pc-t033)).
 
 ## Boot e administração (E04)
 

@@ -49,11 +49,11 @@ A matriz de T07.3 passou nos seis perfis em 24/12. O desenvolvimento de E08 pode
 
 **P0.** Depende de E01 e E02.
 
-[Backend e testes do E03](roteador-virtual.md). Critérios de aceite observados em duas redes simultâneas e no ensaio com dArkOS e ROCKNIX. Em T03.3, a troca de rotas foi simulada e as duas interfaces físicas foram verificadas separadamente. Resta observar uma troca real da rota padrão com o VR ligado. A integração automática ao boot normal pertence ao E04.
+[Backend e testes do E03](roteador-virtual.md). Critérios de aceite observados em duas redes simultâneas e no ensaio com dArkOS e ROCKNIX. Em T03.3, a troca real da conexão do PC (cabo → Wi-Fi → cabo e Wi-Fi → só cabo → cabo e Wi-Fi) foi feita com o VR ligado em 24/12, sem perda de conexões novas e sem quebra do isolamento ([matriz](matriz-redes.md#troca-da-conexão-do-pc-t033)). A integração automática ao boot normal pertence ao E04.
 
 - [X] T03.1 Implementar o backend escolhido com operações de iniciar, consultar, suspender a saída, restaurar e encerrar. Iniciar a rede com a primeira VM e liberar recursos após a última sair, mantendo sua configuração.
 - [X] T03.2 Entregar LAN compartilhada com DHCPv4, gateway, DNS e NAT de saída. Atribuir MAC estável por vínculo e oferecer reservas de IP. Conter DHCP, broadcast e multicast dentro de cada LAN.
-- [ ] T03.3 Isolar redes entre si, da LAN física, de redes privadas do host e de serviços locais por padrão. Permitir os serviços explícitos do VR. Testar a troca de conexão do host entre cabo e Wi-Fi.
+- [x] T03.3 Isolar redes entre si, da LAN física, de redes privadas do host e de serviços locais por padrão. Permitir os serviços explícitos do VR. Testar a troca de conexão do host entre cabo e Wi-Fi.
 - [X] T03.4 Implementar corte e retorno da internet em tempo de execução, incluindo sessões existentes, DNS externo e qualquer família IP disponível. Preservar descoberta e tráfego local.
 - [X] T03.5 Tratar inicialização simultânea, falha parcial e processos encerrados inesperadamente. Identificar recursos por rede e usuário. Limpar apenas recursos próprios, sem alterar regras globais do host.
 - [X] T03.6 Comprovar a entrega de multicast entre VMs da mesma LAN e a contenção na rede de origem. [Ensaio de 23/12 com muOS e dArkOS](matriz-redes.md#multicast-e-descoberta-local-t036) com LPD do KMP (`239.192.152.143:6771`), busca SSDP (`239.255.255.250:1900`), dois roteadores QEMU e verificação da saída para o host.
