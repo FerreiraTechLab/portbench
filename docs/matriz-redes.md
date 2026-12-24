@@ -193,9 +193,23 @@ conferida com o `dupla` (descoberta UDP e troca TCP entre os dois consoles). Os 
 | `entrada` | 0 | 0 | 0 | ok | ✅ | ✅ nada muda para o console (ainda sem mapeamentos do E12) |
 | `limpar` depois de `dns` + `udp` | 0 | 0 | 0 | ok | — | ✅ volta à linha de base com a rede ativa |
 
-Cada bloqueio foi desfeito sem reiniciar a rede, e o SSH administrativo funcionou em todas as etapas. Ainda não
-testado: KNULLI com o bloqueio de DNS (o reverso privado deve manter o SSH), um ClientHello sem SNI e o bloqueio de
-entrada com mapeamentos de porta. A reação do KMP a cada bloqueio fica para quando ele estiver nas VMs.
+Cada bloqueio foi desfeito sem reiniciar a rede, e o SSH administrativo funcionou em todas as etapas.
+
+Complemento de 24/12/2026 com `python3 tests/ensaio_bloqueios_extra.py darkos rocknix-2` (só o dArkOS é ligado):
+
+| Caso | Medido | Resultado |
+|---|---|---|
+| `https github.com` e `curl -k` ao IP resolvido do GitHub (ClientHello sem SNI) | 35 em 1,8 s (RST) | ✅ cai na hora |
+| mesmo bloqueio, sem SNI a `1.1.1.1` e com SNI a `example.org` | 0 e 0 | ✅ passam |
+| bloqueio desfeito, sem SNI ao IP do GitHub | 0 | ✅ volta |
+| `rede servico natpmp on` e mapeamento TCP e UDP pedido pelo console (opcodes 1 e 2) | os dois em `mapeamentos` | ✅ |
+| conexão de fora pelo `127.0.0.1` do PC, sem bloqueio | TCP e UDP chegam | ✅ |
+| `entrada` on | TCP novo cai, UDP chega, o console sai e o SSH responde; `descartes` `bloqueio: 2` | ✅ como documentado: só TCP novo |
+| `entrada` off | TCP volta | ✅ |
+
+Ainda não testado: KNULLI com o bloqueio de DNS (o reverso privado deve manter o SSH); fica para quando o pendrive
+estiver no PC. A reação do KMP a cada bloqueio não é medida aqui: a bancada entrega os bloqueios, e o comportamento
+do cliente fica com quem testa o KMP.
 
 ## Distribuição e recuperação
 
