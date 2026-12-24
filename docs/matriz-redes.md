@@ -14,7 +14,7 @@ python3 tests/ensaio_m1.py archr amberelec
 
 As VMs podem estar em bibliotecas diferentes. Se uma biblioteca não aparecer no inventário, use o caminho absoluto, como `muos@/caminho/da/biblioteca`. Mantenha as duas bibliotecas montadas durante o ensaio.
 
-Acrescente `nat` ou `lan` para executar só uma etapa. O teste inicia cópias temporárias pelo agente e usa curl no convidado para HTTPS por IP e por nome. O teste LAN também exige base64 e timeout no convidado e aarch64-linux-gnu-gcc no host. O compilador só é necessário para a [demonstração](../examples/rede/dupla.c). O roteador virtual e o NAT individual funcionam sem ele.
+Acrescente `nat` ou `lan` para executar só uma etapa. O teste inicia cópias temporárias pelo agente e usa curl no convidado para HTTPS por IP e por nome. O teste LAN também exige timeout no convidado e aarch64-linux-gnu-gcc no host. O binário da demonstração vai pela entrada padrão do `agente ssh --stdin` (a AmberELEC não tem base64). O compilador só é necessário para a [demonstração](../examples/rede/dupla.c). O roteador virtual e o NAT individual funcionam sem ele.
 
 Na LAN `domestica`, o servidor escuta na porta 32309. O cliente envia um broadcast UDP e usa o endereço da resposta para abrir a sessão TCP. Ambos conferem a mensagem de retorno. O terminal mostra a confirmação por sentido. O ensaio troca os papéis e repete o ciclo com a saída cortada e restaurada. As sondas usam 1.1.1.1 e example.org. Um erro de certificado ou a ausência de curl exige investigação separada. O corte deve manter o SSH e as partidas locais.
 
@@ -22,7 +22,7 @@ O ensaio encerra as cópias pelo agente e remove apenas a biblioteca temporária
 
 ## Cobertura de firmware
 
-Ensaios de 22 e 23/12/2026 com `tests/ensaio_m1.py`. "LAN" = boot, DHCP com o IP reservado, SSH, descoberta UDP e troca TCP
+Ensaios de 22, 23 e 24/12/2026 com `tests/ensaio_m1.py`. "LAN" = boot, DHCP com o IP reservado, SSH, descoberta UDP e troca TCP
 nos dois sentidos (cada console como servidor e como cliente), com a saída ligada, cortada e religada.
 
 | Perfil | NAT individual | LAN compartilhada | Dupla |
@@ -31,8 +31,8 @@ nos dois sentidos (cada console como servidor e como cliente), com a saída liga
 | dArkOS trixie 11182026 | ✅ | ✅ completa | muOS ✅ |
 | ROCKNIX 20261101 | ✅ | ✅ completa | KNULLI ✅ |
 | KNULLI Scarab 20260511 | ✅ | ✅ completa (no corte, nomes externos falham na hora: curl 6) | ROCKNIX ✅ |
-| Arch R | Pendente | Pendente | AmberELEC: VMs ausentes neste PC |
-| AmberELEC | Pendente | Pendente | Arch R: VMs ausentes neste PC |
+| Arch R 3.1.2 20261127 | ✅ | ✅ completa; no corte, saída bloqueada (curl 28) | AmberELEC ✅ |
+| AmberELEC 20230203 | ✅ | ✅ completa (no corte, nomes externos falham na hora: curl 6) | Arch R ✅ |
 
 ### KNULLI: o SSH caía no corte da internet (corrigido em 23/12)
 

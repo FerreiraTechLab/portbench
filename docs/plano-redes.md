@@ -16,7 +16,7 @@ Este documento descreve trabalho planejado. Os comandos são propostas. Cada cai
 
 E02 pode começar com dados simulados durante E01. E03 depende da decisão técnica de E01. E05 e E06 podem preparar seus testes assim que E02 definir os contratos. A tabela segue a [ordem de execução](#ordem-de-execução) e preserva os identificadores das entregas.
 
-A validação de Arch R e AmberELEC continua pendente em T07.3. O desenvolvimento de E08 pode avançar com a dupla muOS e dArkOS já validada em M1. E09 usa as interrupções e métricas de E08 para simular a troca de ponto de acesso. E12 depende do canal de monitor do VR e de T03.6. E10 e E13 podem avançar juntos. E11 pode começar pelo dual stack de uma casa antes de E10 terminar.
+A matriz de T07.3 passou nos seis perfis em 24/12. O desenvolvimento de E08 pode avançar com a dupla muOS e dArkOS já validada em M1. E09 usa as interrupções e métricas de E08 para simular a troca de ponto de acesso. E12 depende do canal de monitor do VR e de T03.6. E10 e E13 podem avançar juntos. E11 pode começar pelo dual stack de uma casa antes de E10 terminar.
 
 ## E01 — Provar a arquitetura e preservar o gerenciamento
 
@@ -101,11 +101,11 @@ A validação de Arch R e AmberELEC continua pendente em T07.3. O desenvolviment
 
 **P0.** Depende de E03 a E06. Preparar os testes durante cada épico.
 
-Andamento em 22/12 ([matriz](matriz-redes.md)): muOS + dArkOS passaram em tudo. ROCKNIX + KNULLI também passaram em 23/12, depois que o VR passou a responder o DNS da LAN no corte (o Dropbear do KNULLI travava na consulta reversa). Arch R e AmberELEC ainda não têm VMs neste PC. O DEB foi gerado num container Debian trixie e o diagnóstico de rede respondeu com o QEMU 10.0 de lá.
+Andamento em 22/12 ([matriz](matriz-redes.md)): muOS + dArkOS passaram em tudo. ROCKNIX + KNULLI também passaram em 23/12, depois que o VR passou a responder o DNS da LAN no corte (o Dropbear do KNULLI travava na consulta reversa). Arch R + AmberELEC passaram em 24/12, depois que o ensaio passou a enviar o binário da demonstração sem base64 (ausente na AmberELEC). O DEB foi gerado num container Debian trixie e o diagnóstico de rede respondeu com o QEMU 10.0 de lá.
 
 - [X] T07.1 Criar testes locais com backend simulado e um teste de integração opcional com duas VMs descartáveis. Registrar versão, cenário, resultados e logs sem dados da rede doméstica real.
 - [X] T07.2 Criar uma demonstração de descoberta UDP e troca TCP entre dois consoles, com confirmação visível. Repetir com internet desligada e após reconexão.
-- [ ] T07.3 Executar a matriz abaixo nos seis perfis. Registrar falhas por CFW e passos para reprodução. Conferir que o modo legado funciona sem instalar componentes opcionais.
+- [x] T07.3 Executar a matriz abaixo nos seis perfis. Registrar falhas por CFW e passos para reprodução. Conferir que o modo legado funciona sem instalar componentes opcionais.
 - [X] T07.4 Integrar diagnóstico de dependências ao setup por terminal e a `gui/setup_gui.py`. Revisar instalação por usuário, RPM e DEB. Se houver operação privilegiada, limitar seu escopo e documentar autorização e limpeza.
 - [X] T07.5 Documentar em README, guia do agente e `docs/fidelidade.md` os cenários, limites, recuperação de falhas e retorno ao NAT individual.
 - [X] T07.6 Medir quantas VMs rodam juntas com carga real do KMP: duas a quatro VMs com o `kmp-torrentd` e downloads de centenas de MB. Registrar RAM do host, espaço nos discos qcow2 (crescem com o download), E/S e tempo, separando biblioteca no PC e no pendrive. Ver [resultados e limites recomendados para E10 e E13](carga-kmp.md).
@@ -167,8 +167,10 @@ Pela [medição T07.6](carga-kmp.md), começar com um console em cada casa. No P
 ## E11 — Dual stack e IPv6 exclusivo
 
 [Guia](redes.md#dual-stack-e-ipv6) e [resultados da matriz](matriz-redes.md#dual-stack-e-ipv6-e11). Validado em 23/12
-com dArkOS + muOS e ROCKNIX + KNULLI em `tests/ensaio_ipv6.py`, com IPv6 externo pelo PC. As limitações por CFW
-(muOS sem link-local e com o DNS trocado por 1.1.1.1) estão na matriz. Arch R e AmberELEC seguem pendentes, como em T07.3.
+nos seis CFWs (dArkOS + muOS, ROCKNIX + KNULLI, Arch R + ROCKNIX e AmberELEC + ROCKNIX) em `tests/ensaio_ipv6.py`,
+com IPv6 externo pelo PC. As limitações por CFW estão na matriz: muOS sem link-local e com o DNS trocado por 1.1.1.1;
+Arch R, que ignorava os anúncios, ganhou `accept_ra=2` no perfil; a AmberELEC desliga o IPv6 no ConnMan e precisa de
+`connmanctl config <serviço> --ipv6 auto`.
 
 **P2.** Depende de M1. Integrar com E10 para testes entre casas.
 
