@@ -129,7 +129,10 @@ Desde 29/12/2026 elas estão em `kernel/virt.config` (todas embutidas). Com o ke
 seguida, com sucesso: `Module rfkill failed to start: -2` (sem `/dev/rfkill`, o `CONFIG_RFKILL` era módulo, e o
 portbench não instala módulos), e o daemon inteiro encerra ("D-Bus disconnected, quitting" é só o caminho de saída).
 Como saía com 0, o `Restart=on-failure` já não repetia, e o laço tinha acabado. O `RFKILL` embutido entrou em seguida
-(57 opções em `=y` no `olddefconfig`); com ele, o `iwd` deve ficar ativo e parado sem placa, como num aparelho sem rede.
+(`v0.1.0-teste5`, `ce4e7b9faa45`). Com ele, o `rfkill` passou e o `iwd` parou no passo seguinte: `Failed to obtain
+nl80211` e `Module frame_xchg failed to start: -5`, porque o `CFG80211` também era módulo (o "Found nl80211 interface"
+do `-d` enganava). O `CFG80211` embutido entrou depois (58 opções em `=y` no `olddefconfig`, identidade
+`f3ef43aa92ac`); com ele, o `iwd` deve ficar ativo e parado sem placa, como num aparelho sem rede.
 Vale para VMs já criadas no próximo boot, depois de baixar o kernel de uma release com a identidade nova; não precisa
 provisionar de novo.
 
