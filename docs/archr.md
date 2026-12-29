@@ -117,6 +117,18 @@ Com a interface do portbench aberta e a VM fora de vista, as trocas de quadro do
 `Atomic commit failed: Device or resource busy` e a imagem parou (as teclas chegavam, a captura não mudava). O
 QEMU espera cada ouvinte da tela confirmar o quadro. Fechar a interface destravou na hora. Ver o `AGENTS.md`.
 
+## iwd (Wi-Fi) e o kernel
+
+O `iwd.service` do Arch R falhava em todo boot: o `iwd` pede ao kernel criptografia pela API de sockets (`AF_ALG`) e
+pelo `keyctl` (`CONFIG_CRYPTO_USER_API_HASH`, `_SKCIPHER`, `CONFIG_KEY_DH_OPERATIONS`, AES, DES, MD5, SHA1/256/512,
+HMAC, CMAC, CBC, ECB), e o kernel genérico não tinha. Ele saía com 1 antes de procurar placa Wi-Fi, o systemd tentava
+5 vezes (`Restart=on-failure`) e cada falha disparava o `archr-error-report`. O aparelho tem essas opções.
+
+Desde 29/12/2026 elas estão em `kernel/virt.config` (todas embutidas; conferido que o `olddefconfig` mantém as 56
+opções em `=y`). Com o kernel novo, o `iwd` deve subir e ficar parado sem placa, como num aparelho sem rede. Vale para
+VMs já criadas no próximo boot, depois de `portbench kernel` (ou de baixar um kernel de uma release com a identidade
+nova); não precisa provisionar de novo.
+
 ## Pendências
 
 * `archr-battery-guard` com a bateria virtual em nível baixo.
