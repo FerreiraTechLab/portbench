@@ -9,8 +9,9 @@ try:
     import gi
     gi.require_version("Gtk", "4.0")
 except (ImportError, ValueError):
-    sys.exit("portbench: o assistente precisa de GTK4 e PyGObject. No Fedora, instale "
-             "python3-gobject e gtk4 ou rode ./portbench setup pelo terminal.")
+    sys.exit("portbench: o assistente precisa de GTK4 e PyGObject. Instale python3-gobject e gtk4 (Fedora), "
+             "python3-gi e gir1.2-gtk-4.0 (Debian e Ubuntu) ou python-gobject e gtk4 (Arch), "
+             "ou rode ./portbench setup pelo terminal.")
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
 import desktop  # noqa: E402
@@ -133,7 +134,7 @@ class SetupWindow(ApplicationWindow):
         count = len(state["pacotes"])
         if count:
             text = f"{count} pacotes serão instalados" if count > 1 else "1 pacote será instalado"
-            rows.append(("package-x-generic-symbolic", "Pacotes do sistema", text + ". O Fedora pedirá autorização."))
+            rows.append(("package-x-generic-symbolic", "Pacotes do sistema", text + ". O sistema pedirá autorização."))
         if state["componentes"]:
             names = {"kernel": "Kernel", "overlay": "overlay comum"}
             text = " e ".join(names[c] for c in state["componentes"])

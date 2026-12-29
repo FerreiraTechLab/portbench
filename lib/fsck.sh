@@ -41,7 +41,7 @@ for p in "$NBD"p*; do
         rc=0; fsck.exfat -y "$p" || rc=$?
         [ "$rc" -lt 4 ] || bad=1
       else
-        echo "== ${p##*/} (exfat): sem fsck.exfat no PC (sudo dnf install exfatprogs), pulando"
+        echo "== ${p##*/} (exfat): sem fsck.exfat no PC (instale o pacote exfatprogs), pulando"
       fi ;;
     "") ;;   # partição crua (ex.: boot e env do muOS)
     *) echo "== ${p##*/} ($t): sem checagem para este tipo, pulando" ;;

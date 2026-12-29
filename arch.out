@@ -1,0 +1,7 @@
+Trying to pull docker.io/library/archlinux:latest...
+Getting image source signatures
+Copying blob sha256:0a0da0168956340ee97e67f9baeda0f107cdb376f315740a5a334402fcc70fbc
+Copying blob sha256:fc2a2c0be02e516e2da7af90b275466269a48ccee116e219a778c2bb98f64467
+Copying config sha256:d8db7b866b804eeb8f9ea00497403aee74b0492a35faa6ec8c873d03586716f5
+Writing manifest to image destination
+Error: statfs /home/wesleiferreira/Documentos/GitHub/portbench/arch.sh: no such file or directory
