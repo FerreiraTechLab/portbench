@@ -91,21 +91,23 @@ fi
 if [ -n "$SDLV" ]; then
   pb_stage "Baixando o SDL $SDLV${KNULLI:+ e os patches do KNULLI}"
   cd /tmp
-  curl -fsSL -o sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDLV/SDL2-$SDLV.tar.gz"
+  curl -fsSL --retry 5 --retry-all-errors -o sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDLV/SDL2-$SDLV.tar.gz"
   sh /work/conferir.sh "SDL2-$SDLV.tar.gz" sdl.tar.gz
   tar xf sdl.tar.gz
   if [ -n "$KNULLI" ]; then
-    # os patches na ordem do buildroot (nome, em C); o do Raspberry Pi só mexe no configure do vídeo rpi
+    # a lista vem de fontes.sha256 (fixada pelo commit, com o SHA-256 de cada patch), não da API do GitHub: sem
+    # login, ela limita as consultas por IP e, no CI, os runners dividem IPs (falhava com 429). O patch do Raspberry
+    # Pi, que só mexe no configure do vídeo rpi, não está na lista. Aplicados na ordem do buildroot (nome, em C).
     mkdir -p sdl-patches
     D=board/batocera/patches/sdl2
-    curl -fsSL "https://api.github.com/repos/knulli-cfw/distribution/contents/$D?ref=$KNULLI" \
-      | python3 -c 'import json,sys; print("\n".join(f["name"] for f in json.load(sys.stdin) if f["name"].endswith(".patch")))' \
-      > sdl-patches.txt
-    [ -s sdl-patches.txt ] || { echo "ERRO: não consegui listar os patches do SDL do KNULLI"; exit 1; }
+    awk -v p="knulli-sdl2-$KNULLI/" '$1 !~ /^#/ && index($2, p) == 1 { print substr($2, length(p) + 1) }' \
+      /work/fontes.sha256 > sdl-patches.txt
+    [ -s sdl-patches.txt ] || { echo "ERRO: sem a lista dos patches do SDL do KNULLI $KNULLI em overlay/fontes.sha256"; exit 1; }
     while read -r f; do
-      curl -fsSL -o "sdl-patches/$f" "https://raw.githubusercontent.com/knulli-cfw/distribution/$KNULLI/$D/$f"
+      curl -fsSL --retry 5 --retry-all-errors -o "sdl-patches/$f" \
+        "https://raw.githubusercontent.com/knulli-cfw/distribution/$KNULLI/$D/$f"
+      sh /work/conferir.sh "knulli-sdl2-$KNULLI/$f" "sdl-patches/$f"
     done < sdl-patches.txt
-    rm -f sdl-patches/sdl2-0001-pi-specific-libraries.patch
     for f in $(cd sdl-patches && LC_ALL=C ls *.patch); do
       patch -d "SDL2-$SDLV" -p1 -s --forward < "sdl-patches/$f" || { echo "ERRO: patch do SDL não aplicou: $f"; exit 1; }
     done

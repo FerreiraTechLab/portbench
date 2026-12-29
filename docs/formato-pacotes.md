@@ -60,6 +60,11 @@ valores de `overlay/fontes.sha256`, que também entram na identidade). Os do Mes
 O SDL não publica hash, então os dele foram calculados dos tarballs da release. Uma versão nova precisa da sua linha
 em `fontes.sha256`, ou o build para.
 
+Os patches do SDL do KNULLI também estão em `fontes.sha256`, como `knulli-sdl2-<commit>/<patch>`: a lista vem dali, e
+cada patch é conferido pelo SHA-256. O build não consulta a API do GitHub, que limita as consultas sem login por IP; no
+CI, os runners dividem IPs e a listagem falhava com 429. Trocar o commit no `OVERLAY_EXTRA` do perfil pede as linhas do
+commit novo.
+
 ## Arquivo do pacote
 
 * Nome: `portbench-<componente>-<identidade>.tar.zst`, ex.: `portbench-kernel-3f9a1c0b2e4d.tar.zst`,
