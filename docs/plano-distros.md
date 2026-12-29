@@ -16,7 +16,7 @@ usa de fato (módulos do QEMU, `qemu-nbd`, `sgdisk`, `sfdisk`, `pkexec`).
 | `qemu-img`, `qemu-nbd` | `qemu-img` | `qemu-utils` | `qemu-img` |
 | Tela por D-Bus (`ui-dbus.so`) | `qemu-ui-dbus` | `qemu-system-modules-opengl` | `qemu-ui-dbus` |
 | Janela GTK e OpenGL (`ui-gtk.so`, `ui-opengl.so`) | `qemu-ui-gtk`, `qemu-ui-opengl` | `qemu-system-gui`, `qemu-system-modules-opengl` | `qemu-ui-gtk`, `qemu-ui-opengl` |
-| virtio-gpu com virgl (`hw-display-virtio-gpu-*gl.so`) | `qemu-device-display-virtio-gpu-gl`, `-pci-gl` | `qemu-system-modules-opengl` | `qemu-hw-display-virtio-gpu-gl`, `-pci-gl` |
+| virtio-gpu com virgl (`hw-display-virtio-gpu-*gl.so`) | `qemu-device-display-virtio-gpu-gl`, `-pci-gl` | `qemu-system-modules-opengl` | `qemu-hw-display-virtio-gpu`, `-pci`, `-gl` e `-pci-gl` (os `-gl` não puxam o base) |
 | Som (`audio-pipewire.so`) | `qemu-audio-pipewire` | `qemu-system-gui` | `qemu-audio-pipewire` |
 | virglrenderer | `virglrenderer` | `libvirglrenderer1` | `virglrenderer` |
 | `sgdisk` / `sfdisk` | `gdisk` / `util-linux` | `gdisk` / `fdisk` | `gptfdisk` / `util-linux` |
@@ -55,25 +55,44 @@ portbench manda rodar `dnf` num sistema sem `dnf`.
 
 ## Épico 2 Setup por família de pacotes
 
-- [ ] Reorganizar `lib/setup.sh` em famílias (`dnf`, `apt`, `pacman`), cada uma com a lista de pacotes, o comando que
+- [x] Reorganizar `lib/setup.sh` em famílias (`dnf`, `apt`, `pacman`), cada uma com a lista de pacotes, o comando que
   confere o que está instalado (`rpm -q`, `dpkg-query -W`, `pacman -Q`) e o comando que instala. Detectar a família por
   `ID` e `ID_LIKE` do `/etc/os-release`, para que derivadas (Linux Mint, Pop!_OS, Manjaro, EndeavourOS, CachyOS,
   Nobara) caiam na família certa.
-- [ ] Usar os nomes do levantamento acima. Manter a lista do Fedora como está (`setup_pacotes_fedora` também gera o
+  *Feito em 29/12.* `setup_familia` lê `ID` e depois `ID_LIKE`. RHEL e clones (que dizem `ID_LIKE=fedora`, mas não
+  têm os módulos do QEMU) e o SteamOS (raiz somente leitura) ficam sem família. No apt, só conta o estado `ii`, porque
+  o `dpkg-query -W` também acha um pacote removido com a configuração. No pacman, `pacman -T` aceita os `provides`.
+  Num sistema ostree (Silverblue, Bazzite), o setup não instala nada e indica o `rpm-ostree install`.
+- [x] Usar os nomes do levantamento acima. Manter a lista do Fedora como está (`setup_pacotes_fedora` também gera o
   `Requires` do RPM).
-- [ ] Instalar com `sudo` no terminal e `pkexec` no assistente, como no Fedora: `apt-get install -y` (depois de
+  *Achado no contêiner:* no Arch, os módulos `-gl` não puxam o virtio-gpu base. Sem `qemu-hw-display-virtio-gpu` e
+  `qemu-hw-display-virtio-gpu-pci`, o `virtio-gpu-gl-pci` não existe; os dois entraram na lista. O apt e o pacman
+  também pedem `dbus-daemon`/`dbus` e `procps`, que o Fedora sempre tem.
+- [x] Instalar com `sudo` no terminal e `pkexec` no assistente, como no Fedora: `apt-get install -y` (depois de
   `apt-get update`) e `pacman -S --needed --noconfirm`. Nunca rodar `pacman -Sy` sem `-u` (atualização parcial quebra o
   Arch): usar `pacman -Syu --needed` ou pedir ao usuário que atualize antes.
-- [ ] `setup --build` nas três famílias: compilador cruzado (`gcc-aarch64-linux-gnu` no Ubuntu,
+  *Escolha:* `pacman -S --needed` sem `-y`, com as versões da base já sincronizada, as mesmas do resto do sistema.
+  Assim o setup não atualiza o sistema inteiro por conta própria. Se a base estiver velha (404), a mensagem pede um
+  `sudo pacman -Syu`. O apt roda com `DEBIAN_FRONTEND=noninteractive`, porque o pkexec não tem terminal.
+- [x] `setup --build` nas três famílias: compilador cruzado (`gcc-aarch64-linux-gnu` no Ubuntu,
   `aarch64-linux-gnu-gcc` no Arch), `podman` e o QEMU de usuário para o build do overlay (`qemu-user` e
   `qemu-user-binfmt` no Ubuntu 26.04, onde `qemu-user-static` não existe mais; `qemu-user-static` e
   `qemu-user-static-binfmt` no Arch).
-- [ ] `setup --estado` informa a família detectada e os pacotes que faltam com os nomes daquela distro. Uma distro
+  *Conferido* no Ubuntu 26.04, no Debian 13 e no Arch: a lista instala, o `aarch64-linux-gnu-gcc` responde e o binfmt
+  do aarch64 fica em `/usr/lib/binfmt.d`. No Ubuntu, o `qemu-aarch64` é estático, com as flags `OPF` que o podman
+  precisa.
+- [x] `setup --estado` informa a família detectada e os pacotes que faltam com os nomes daquela distro. Uma distro
   desconhecida responde `disponivel: false` com a lista do que a bancada precisa (programas e módulos do QEMU), para o
   usuário instalar à mão.
-- [ ] Testes sem root: `os-release` e gerenciadores falsos para as três famílias e para derivadas. Teste em contêiner
+  *Campos novos:* `familia`, `motivo` e `necessarios`. O assistente mostra o motivo e a lista em "Ver o que a bancada
+  usa".
+- [x] Testes sem root: `os-release` e gerenciadores falsos para as três famílias e para derivadas. Teste em contêiner
   (podman, sem root): `portbench setup --estado` dentro de `ubuntu:26.04` e `archlinux` lista os pacotes certos, e a
   instalação dentro do contêiner deixa `--estado` sem pendências.
+  *Feito:* [tests/test_setup.py](../tests/test_setup.py), com 17 distros e derivadas. Nos contêineres, o `--estado`
+  listou 27 pacotes no Ubuntu e 24 no Arch e ficou sem pendências depois de instalar. Depois disso, `-display help`
+  mostra `dbus` e `gtk`, existem `virtio-gpu-gl-pci` e o áudio `pipewire`, e o GTK 4, a libadwaita e a VTE importam
+  pelo PyGObject. O contêiner precisa de `python3` antes, porque o `--estado` usa Python; um desktop já o tem.
 
 **Aceite.** Em contêineres Ubuntu 26.04 e Arch, o setup instala tudo o que a bancada usa e `setup --estado` fica sem
 pendências. Uma derivada é reconhecida pela família.

@@ -201,8 +201,10 @@ class SetupWindow(ApplicationWindow):
                 self.show_details("Ver detalhes", output, expanded=True)
                 return
             if not state["disponivel"]:
+                reason = state.get("motivo") or "a preparação automática atende Fedora, Debian, Ubuntu, Arch e derivadas"
                 self.heading("Preparação indisponível", f"Sistema detectado: {state['sistema']}. "
-                             "Use o setup no Fedora ou instale o DEB no Debian/Ubuntu.", "dialog-warning-symbolic")
+                             f"{reason[0].upper()}{reason[1:]}.", "dialog-warning-symbolic")
+                self.show_details("Ver o que a bancada usa", "\n".join(state.get("necessarios") or []))
                 return
             packages = state["pacotes"]
             components = state["componentes"]

@@ -82,8 +82,8 @@ os overlays precisa de `./portbench setup --build`; veja [Compilar](#compilar-no
 | Sistema | Instalação e trabalho de portabilidade |
 |---|---|
 | Fedora | Instalação pelo assistente ou pela CLI com DNF. |
-| Ubuntu | Validar primeiro no 26.04 LTS. Mapear pacotes do APT e conferir `libmks`, QEMU com D-Bus, virgl, PipeWire e o módulo `nbd` em uma instalação limpa. [Pacotes do Ubuntu](https://packages.ubuntu.com/resolute-updates/arm64/qemu-system-gui/filelist) |
-| Arch Linux | Mapear pacotes do Pacman e testar junto com o QEMU e seus módulos. Definir como distribuir `libmks` caso seja necessário empacotá-lo à parte. [Pacotes QEMU no Arch](https://archlinux.org/packages/extra/x86_64/qemu/) |
+| Debian e Ubuntu | O `setup` instala os pacotes com o APT (Debian 13, Ubuntu 26.04 e derivadas). Testado só em contêiner; a interface ainda precisa da `libmks`, que essas distros não empacotam ([plano](docs/plano-distros.md)). |
+| Arch Linux | O `setup` instala os pacotes com o pacman (Arch e derivadas), sem atualizar o sistema. Testado só em contêiner; mesma pendência da `libmks` ([plano](docs/plano-distros.md)). |
 | Windows | Investigar WSL 2 com WSLg. Validar `nbd`, montagem, autorização e tela virgl por D-Bus antes de disponibilizar. [Aplicativos gráficos no WSL](https://learn.microsoft.com/windows/wsl/tutorials/gui-apps) |
 | macOS | Investigar um hospedeiro Linux em VM. Um porte nativo precisaria substituir o provisionamento que usa `/dev/nbd` e adaptar a integração gráfica. [QEMU NBD](https://www.qemu.org/docs/master/tools/qemu-nbd.html) |
 

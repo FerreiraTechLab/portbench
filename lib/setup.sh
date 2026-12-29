@@ -1,6 +1,9 @@
 #!/bin/bash
 # Preparação do host. A CLI e o assistente GTK usam a mesma lista e o mesmo fluxo de instalação.
+# Três famílias de pacotes (docs/plano-distros.md): dnf (Fedora), apt (Debian, Ubuntu) e pacman (Arch), cada uma com
+# os nomes da sua distro. As derivadas caem na família pelo ID_LIKE do os-release.
 
+# Também gera o Requires do RPM (dist/linux/empacotar.sh).
 setup_pacotes_fedora() {
   printf '%s\n' qemu-img gdisk lzop e2fsprogs dosfstools exfatprogs util-linux python3 openssh-clients xz gzip zstd \
     cpio parted btrfs-progs kmod iproute file tar curl \
@@ -9,27 +12,144 @@ setup_pacotes_fedora() {
     python3-gobject gtk4 libadwaita vte291-gtk4 libmks qemu-ui-dbus polkit
 }
 
+setup_pacotes_dnf() { setup_pacotes_fedora; }
+
+# Debian 13, Ubuntu 26.04 e derivadas. Os módulos do QEMU vêm agrupados: qemu-system-modules-opengl traz a tela por
+# D-Bus e o virtio-gpu com virgl; qemu-system-gui traz a janela GTK e o som. A libmks não é empacotada (Épico 3).
+setup_pacotes_apt() {
+  printf '%s\n' qemu-utils gdisk fdisk lzop e2fsprogs dosfstools exfatprogs util-linux python3 openssh-client \
+    xz-utils gzip zstd cpio parted btrfs-progs kmod iproute2 file tar curl procps dbus-daemon \
+    qemu-system-arm qemu-system-gui qemu-system-modules-opengl libvirglrenderer1 \
+    python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 pkexec polkitd
+}
+
+# Arch e derivadas. Os módulos do QEMU vêm separados, como no Fedora, mas os -gl não puxam o virtio-gpu base: sem
+# qemu-hw-display-virtio-gpu e -pci, o virtio-gpu-gl-pci não existe. Sem libmks (Épico 3).
+setup_pacotes_pacman() {
+  printf '%s\n' qemu-img gptfdisk lzop e2fsprogs dosfstools exfatprogs util-linux python openssh xz gzip zstd \
+    cpio parted btrfs-progs kmod iproute2 file tar curl procps-ng dbus \
+    qemu-system-aarch64 qemu-ui-gtk qemu-ui-opengl qemu-ui-dbus virglrenderer \
+    qemu-hw-display-virtio-gpu qemu-hw-display-virtio-gpu-pci \
+    qemu-hw-display-virtio-gpu-gl qemu-hw-display-virtio-gpu-pci-gl qemu-audio-pipewire \
+    python-gobject gtk4 libadwaita vte4 polkit
+}
+
+# O que o "setup --build" acrescenta: compilar o kernel (compilador cruzado) e o overlay (podman e QEMU de usuário).
+setup_pacotes_build() {
+  case $1 in
+    dnf) printf '%s\n' git gcc gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make bc bison flex perl \
+           openssl-devel elfutils-libelf-devel podman qemu-user-static ;;
+    # no Ubuntu 26.04 o qemu-user já é estático e o qemu-user-binfmt registra o binfmt (o qemu-user-static saiu)
+    apt) printf '%s\n' git gcc gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make bc bison flex perl \
+           libssl-dev libelf-dev podman qemu-user qemu-user-binfmt ;;
+    pacman) printf '%s\n' git gcc aarch64-linux-gnu-gcc aarch64-linux-gnu-binutils make bc bison flex perl \
+              openssl libelf podman qemu-user-static qemu-user-static-binfmt ;;
+  esac
+}
+
+# Para quem está numa distro sem família: o que instalar à mão, pelo que a bancada usa de fato.
+setup_necessarios() {
+  printf '%s\n' \
+    "qemu-system-aarch64 com os módulos ui-dbus, ui-opengl, ui-gtk, virtio-gpu-gl, virtio-gpu-pci-gl e audio-pipewire" \
+    "virglrenderer" "qemu-img e qemu-nbd" "sgdisk (gdisk) e sfdisk (util-linux)" \
+    "lzop, xz, gzip, zstd, cpio, tar, file e curl" "e2fsprogs, dosfstools, exfatprogs, btrfs-progs e parted" \
+    "kmod, iproute2, procps, ssh (cliente) e dbus-daemon" "python3" \
+    "para a interface: PyGObject, GTK 4, libadwaita, VTE para GTK 4 e pkexec (polkit)"
+}
+
+# A família pelo os-release (arquivo no 1º argumento): escreve dnf, apt ou pacman; nada se a distro não tem família.
+setup_familia() {
+  local arquivo=${1:-/etc/os-release} id like palavra
+  [ -r "$arquivo" ] || return 0
+  id=$( . "$arquivo"; printf '%s' "${ID:-}" )
+  like=$( . "$arquivo"; printf '%s' "${ID_LIKE:-}" )
+  case $id in
+    # RHEL e clones dizem ID_LIKE=fedora, mas não têm os módulos do QEMU que a bancada usa; o SteamOS diz arch, mas a
+    # raiz é somente leitura e o pacman não instala nada que dure
+    rhel|centos|almalinux|rocky|ol|steamos) return 0 ;;
+  esac
+  for palavra in $id $like; do
+    case $palavra in
+      fedora) echo dnf; return ;;
+      debian|ubuntu) echo apt; return ;;
+      arch|archlinux) echo pacman; return ;;
+    esac
+  done
+}
+
+# O gerenciador da família está mesmo aqui? (um os-release de derivada não garante)
+setup_gerenciador_ok() {
+  case $1 in
+    dnf) command -v dnf >/dev/null && command -v rpm >/dev/null ;;
+    apt) command -v apt-get >/dev/null && command -v dpkg-query >/dev/null ;;
+    pacman) command -v pacman >/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
+# Escreve, um por linha, os pacotes da lista que não estão instalados.
+setup_faltando() {
+  local familia=$1 pacote estado
+  shift
+  case $familia in
+    dnf) for pacote; do rpm -q -- "$pacote" >/dev/null 2>&1 || printf '%s\n' "$pacote"; done ;;
+    apt)
+      # "ii" = instalado; dpkg-query -W sozinho também aceita um pacote removido com a configuração ("rc")
+      for pacote; do
+        estado=$(dpkg-query -W -f='${db:Status-Abbrev}' -- "$pacote" 2>/dev/null || true)
+        case $estado in ii*) ;; *) printf '%s\n' "$pacote" ;; esac
+      done ;;
+    # -T responde pelas dependências, inclusive as satisfeitas por "provides"; sai com 127 quando falta algo
+    pacman) [ $# -eq 0 ] || pacman -T -- "$@" || true ;;
+  esac
+}
+
+# Instala com sudo no terminal e com pkexec no assistente (PORTBENCH_GUI_AUTH=1).
+setup_instalar() {
+  local familia=$1
+  shift
+  local -a comando
+  case $familia in
+    dnf) comando=("$(command -v dnf)" install -y "$@") ;;
+    # sem terminal no pkexec, o apt não pode perguntar nada (debconf)
+    apt) comando=("$(command -v env)" DEBIAN_FRONTEND=noninteractive "$(command -v sh)" -c \
+                  'apt-get update && apt-get install -y -- "$@"' sh "$@") ;;
+    # -S sem -y: instala as versões da base já sincronizada, as mesmas do resto do sistema. Sincronizar sem atualizar
+    # (-Sy) deixaria o Arch numa atualização parcial, que quebra bibliotecas.
+    pacman) comando=("$(command -v pacman)" -S --needed --noconfirm -- "$@") ;;
+  esac
+  if [ "${PORTBENCH_GUI_AUTH:-}" = 1 ]; then
+    command -v pkexec >/dev/null || die "instale o pkexec (polkit) ou rode ./portbench setup no terminal"
+    pb_admin "Aguardando autorização para instalar os pacotes do sistema"
+    pkexec --disable-internal-agent "${comando[@]}" && return
+  else
+    pb_stage "Instalando os pacotes do sistema"
+    sudo "${comando[@]}" && return
+  fi
+  [ "$familia" = pacman ] && die "o pacman não instalou os pacotes. Se a base de pacotes estiver velha (erro 404), atualize o sistema com sudo pacman -Syu e rode o setup de novo"
+  die "a instalação dos pacotes do sistema falhou"
+}
+
 setup_host() {
-  local mode=${1:-} system="$(uname -s)" id="" dnf="" package support=0
-  local -a packages missing=() components=()
+  local mode=${1:-} system="$(uname -s)" familia="" motivo="" support=0
+  local -a packages=() missing=() components=() necessarios=()
   if [ -r /etc/os-release ]; then
-    id=$( . /etc/os-release; printf '%s' "${ID:-}" )
     system=$( . /etc/os-release; printf '%s' "${PRETTY_NAME:-$system}" )
+    familia=$(setup_familia /etc/os-release)
   fi
-  if [ "$id" = fedora ] && dnf=$(command -v dnf) && command -v rpm >/dev/null; then
+  if [ -z "$familia" ]; then
+    motivo="a preparação automática atende Fedora, Debian, Ubuntu, Arch e derivadas; aqui, instale à mão o que a bancada usa"
+  elif ! setup_gerenciador_ok "$familia"; then
+    motivo="a distro parece da família $familia, mas o gerenciador de pacotes não foi encontrado"
+  else
     support=1
-    mapfile -t packages < <(setup_pacotes_fedora)
+    mapfile -t packages < <(setup_pacotes_"$familia")
     if [ "$mode" = --build ]; then
-      packages+=(git gcc gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make bc bison flex perl
-                 openssl-devel elfutils-libelf-devel podman qemu-user-static)
+      mapfile -t -O "${#packages[@]}" packages < <(setup_pacotes_build "$familia")
     fi
-    for package in "${packages[@]}"; do
-      rpm -q -- "$package" >/dev/null 2>&1 || missing+=("$package")
-    done
-  elif [ "$mode" != --build ] && [ -f "$ROOT/.pacote-sistema" ] && [ "$(cat "$ROOT/.pacote-sistema")" = deb ]; then
-    # O APT instalou os requisitos do pacote. O assistente só prepara os arquivos da bancada.
-    case "$id" in debian|ubuntu) support=1 ;; esac
+    mapfile -t missing < <(setup_faltando "$familia" "${packages[@]}")
   fi
+  [ "$support" = 1 ] || mapfile -t necessarios < <(setup_necessarios)
 
   if [ "$mode" = --estado ]; then
     [ -f "$COMUM/Image-virt" ] || components+=(kernel)
@@ -39,24 +159,24 @@ setup_host() {
     python3 -I -c 'import json, sys
 sys.path.insert(0, sys.argv[1])
 from diagnostico_rede import diagnostico
-system, supported, library, app, count, *items = sys.argv[2:]
-n = int(count)
-print(json.dumps(dict(sistema=system, disponivel=supported == "1", biblioteca=library, aplicativo=app,
-                      redes=diagnostico(), pacotes=items[:n], componentes=items[n:]), ensure_ascii=False))' \
-      "$ROOT/lib" "$system" "$support" "$LIB" "$(app_estado)" "${#missing[@]}" "${missing[@]}" "${components[@]}"
+system, family, reason, supported, library, app, count, ncount, *items = sys.argv[2:]
+n, m = int(count), int(ncount)
+print(json.dumps(dict(sistema=system, familia=family or None, disponivel=supported == "1", motivo=reason or None,
+                      biblioteca=library, aplicativo=app, redes=diagnostico(), pacotes=items[:n],
+                      necessarios=items[n:n + m], componentes=items[n + m:]), ensure_ascii=False))' \
+      "$ROOT/lib" "$system" "$familia" "$motivo" "$support" "$LIB" "$(app_estado)" "${#missing[@]}" \
+      "${#necessarios[@]}" "${missing[@]}" "${necessarios[@]}" "${components[@]}"
     return
   fi
 
-  [ "$support" = 1 ] || die "o setup automático está disponível no Fedora com DNF ou no Debian/Ubuntu com o DEB instalado. Sistema detectado: $system"
+  if [ "$support" != 1 ]; then
+    printf '%s\n' "${necessarios[@]}" | sed 's/^/  - /' >&2
+    die "$motivo. Sistema detectado: $system"
+  fi
   if [ "${#missing[@]}" -gt 0 ]; then
-    if [ "${PORTBENCH_GUI_AUTH:-}" = 1 ]; then
-      command -v pkexec >/dev/null || die "instale o pacote polkit ou rode ./portbench setup no terminal"
-      pb_admin "Aguardando autorização para instalar os pacotes do sistema"
-      pkexec --disable-internal-agent "$dnf" install -y "${missing[@]}"
-    else
-      pb_stage "Instalando os pacotes do sistema"
-      sudo "$dnf" install -y "${missing[@]}"
-    fi
+    # Silverblue, Kinoite, Bazzite...: a raiz é uma imagem, e o dnf/rpm-ostree só muda depois de reiniciar
+    [ -e /run/ostree-booted ] && die "sistema imutável (ostree): instale com rpm-ostree install ${missing[*]} e reinicie, depois rode o setup de novo"
+    setup_instalar "$familia" "${missing[@]}"
   fi
   echo "OK: dependências instaladas"
   python3 -I "$ROOT/lib/diagnostico_rede.py"
