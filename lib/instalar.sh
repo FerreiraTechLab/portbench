@@ -12,7 +12,7 @@
 # As VMs, as pastas das VMs e os componentes (kernel, overlays) ficam onde sempre ficaram: nada disto os toca.
 
 # O que forma o app: a mesma lista para os pacotes do sistema, a AppImage e a instalação a partir do clone.
-PORTBENCH_ARQUIVOS=(portbench LICENSE README.md AGENTS.md gui lib profiles guest examples kernel overlay docs image/icon.png)
+PORTBENCH_ARQUIVOS=(portbench LICENSE README.md AGENTS.md gui lib profiles guest examples kernel overlay libmks docs image/icon.png)
 
 app_base() { printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/portbench-app"; }
 app_bin() { printf '%s\n' "$HOME/.local/bin"; }

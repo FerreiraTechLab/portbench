@@ -35,6 +35,7 @@ cp -a "%{portbench_payload}/." "%{buildroot}/"
 /usr/lib/portbench/kernel
 /usr/lib/portbench/lib
 /usr/lib/portbench/overlay
+/usr/lib/portbench/libmks
 /usr/lib/portbench/profiles
 /usr/bin/portbench
 /usr/share/applications/games.portbench.Bancada.desktop
