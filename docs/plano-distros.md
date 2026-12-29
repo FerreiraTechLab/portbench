@@ -111,9 +111,24 @@ Recomendação: A primeiro (destrava as outras distros sem prometer o que não e
 validação de B.
 
 - [x] Decidir o caminho com o usuário e registrar aqui. (Decidido em 29/12: A agora; B ou C num segundo passo, depois
-  da validação do Épico 5.)
-- [ ] Tornar `Mks` opcional na importação e no `setup --estado` (`tela_embutida: true|false`).
-- [ ] Implementar o caminho escolhido e testá-lo com uma instância de teste da interface (outro `application_id`).
+  da validação do Épico 5. **Revisto no mesmo dia:** a janela separada do QEMU quebra a coerência da interface, então
+  o caminho é B, sem passar por A. A `libmks` é compilada uma vez no Debian 13, a distro com o GTK mais antigo das
+  três; um binário feito contra um GTK 4 mais velho roda nos mais novos.)
+- [x] Compilar a `libmks` no Debian 13 e conferir, no Ubuntu 26.04 e no Arch, que a biblioteca e o typelib carregam
+  pelo PyGObject (`GI_TYPELIB_PATH` e `LD_LIBRARY_PATH`).
+  *Feito em 29/12.* O Fedora não aplica patches à 0.1.5, só recompila. A 0.1.5 original
+  (sha256 `1093b905…41fba0ff`) compila no `debian:trixie` (GTK 4.18, GLib 2.84) com
+  `meson -Dintrospection=enabled -Dtests=false -Ddocs=false -Dvapi=false`. O resultado é `libmks-1.so.0.1.5`
+  (480 KB) e `Mks-1.typelib`. Pede só glibc 2.4 e depende de GTK 4, GLib, cairo e libepoxy, que toda distro com GTK 4
+  tem. Carregou no Ubuntu 26.04 e no Arch, e o `ldd` não acusou falta. No Fedora 45 deste PC, trocada pela do sistema,
+  desenhou a tela de uma VM dArkOS ligada (conferido pelo `/proc/self/maps` e por uma captura do próprio widget).
+  O `GIRepository` 2.0 não existe no PyGObject novo, então o caminho vai por variáveis de ambiente, definidas antes
+  de o Python subir. Atenção: sem `GSK_RENDERER=gl` (a interface já força), a libmks aborta na libepoxy, com
+  qualquer build. Falta testar a entrada (teclado e mouse) e uma GPU fora da Intel.
+- [ ] Componente `libmks` no workflow de release, baixado pelo setup fora do Fedora, com a licença (LGPL-2.1+) e o
+  código-fonte correspondente.
+- [ ] A interface e o assistente carregam a `libmks` do componente quando a do sistema não existe.
+- [ ] Testar com uma instância de teste da interface (outro `application_id`).
 
 **Aceite.** No Ubuntu e no Arch, a interface abre, lista as VMs, liga uma VM com tela e permite jogar; `agente tela`
 funciona.
