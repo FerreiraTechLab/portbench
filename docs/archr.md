@@ -124,10 +124,14 @@ pelo `keyctl` (`CONFIG_CRYPTO_USER_API_HASH`, `_SKCIPHER`, `CONFIG_KEY_DH_OPERAT
 HMAC, CMAC, CBC, ECB), e o kernel genérico não tinha. Ele saía com 1 antes de procurar placa Wi-Fi, o systemd tentava
 5 vezes (`Restart=on-failure`) e cada falha disparava o `archr-error-report`. O aparelho tem essas opções.
 
-Desde 29/12/2026 elas estão em `kernel/virt.config` (todas embutidas; conferido que o `olddefconfig` mantém as 56
-opções em `=y`). Com o kernel novo, o `iwd` deve subir e ficar parado sem placa, como num aparelho sem rede. Vale para
-VMs já criadas no próximo boot, depois de `portbench kernel` (ou de baixar um kernel de uma release com a identidade
-nova); não precisa provisionar de novo.
+Desde 29/12/2026 elas estão em `kernel/virt.config` (todas embutidas). Com o kernel da `v0.1.0-teste4`
+(`1cc05fa37fee`) a criptografia passou: o `iwd` subiu sem a lista de opções faltando e sem reinícios. Mas saiu logo em
+seguida, com sucesso: `Module rfkill failed to start: -2` (sem `/dev/rfkill`, o `CONFIG_RFKILL` era módulo, e o
+portbench não instala módulos), e o daemon inteiro encerra ("D-Bus disconnected, quitting" é só o caminho de saída).
+Como saía com 0, o `Restart=on-failure` já não repetia, e o laço tinha acabado. O `RFKILL` embutido entrou em seguida
+(57 opções em `=y` no `olddefconfig`); com ele, o `iwd` deve ficar ativo e parado sem placa, como num aparelho sem rede.
+Vale para VMs já criadas no próximo boot, depois de baixar o kernel de uma release com a identidade nova; não precisa
+provisionar de novo.
 
 ## Pendências
 
