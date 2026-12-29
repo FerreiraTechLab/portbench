@@ -19,8 +19,8 @@ Pela linha de comando: `gh workflow run release -f tag=v0.1.0`.
 ## O que o workflow faz
 
 1. **checar**: a tag tem formato `vX.Y.Z` e ainda não existe.
-2. **kernel** (x86, compilador cruzado), **overlay** e **extras** (um job por perfil: rocknix, archr, amberelec,
-   knulli), em paralelo: cada um roda o mesmo comando de um PC (`./portbench kernel`, `./portbench overlay [perfil]`,
+2. **kernel** (x86, compilador cruzado), **overlay**, **extras** (um job por perfil: rocknix, archr, amberelec,
+   knulli) e **libmks** (x86, container Debian 13, uns 2 min), em paralelo: cada um roda o mesmo comando de um PC (`./portbench kernel`, `./portbench overlay [perfil]`, `./portbench libmks`,
    com `PORTBENCH_DATA` numa pasta do runner) e confere o resultado com `dist/conferir-build.sh` (kernel ARM64,
    identidade igual à do checkout, `licencas/` presente, todo binário ELF aarch64).
 3. **empacotar**: junta tudo num `comum/`, confere de novo, roda `dist/empacotar.sh` e `dist/fontes.sh`, confere o

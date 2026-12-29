@@ -130,6 +130,18 @@ setup_instalar() {
   die "a instalação dos pacotes do sistema falhou"
 }
 
+# A tela embutida da interface (Épico 3 de docs/plano-distros.md): o Fedora traz a libmks; nas outras famílias, o
+# portbench baixa a sua para a pasta do PC (portbench libmks baixar), onde a interface a procura (gui/libmks_local.py).
+setup_libmks_pasta() {
+  if [ -n "${PORTBENCH_DATA:-}" ]; then echo "$(comum_of "$(realpath -m "$PORTBENCH_DATA")")/libmks"
+  else echo "$PCLIB/comum/libmks"; fi
+}
+setup_precisa_libmks() {
+  python3 -I -c 'import gi; gi.require_version("Mks", "1")' 2>/dev/null && return 1
+  [ -f "$(setup_libmks_pasta)/girepository-1.0/Mks-1.typelib" ] && return 1
+  return 0
+}
+
 setup_host() {
   local mode=${1:-} system="$(uname -s)" familia="" motivo="" support=0
   local -a packages=() missing=() components=() necessarios=()
@@ -154,6 +166,8 @@ setup_host() {
   if [ "$mode" = --estado ]; then
     [ -f "$COMUM/Image-virt" ] || components+=(kernel)
     [ -d "$COMUM/overlay/opt/studio" ] || components+=(overlay)
+    # no Fedora, a libmks vem nos pacotes (talvez ainda não instalados): só as outras famílias a baixam
+    if [ "$support" = 1 ] && [ "$familia" != dnf ] && setup_precisa_libmks; then components+=(libmks); fi
     # shellcheck source=lib/instalar.sh
     . "$ROOT/lib/instalar.sh"
     python3 -I -c 'import json, sys
@@ -187,6 +201,12 @@ print(json.dumps(dict(sistema=system, familia=family or None, disponivel=support
   else
     pb_stage "Preparando o kernel e o overlay comum"
     "$0" baixar kernel overlay --so-faltando
+    if setup_precisa_libmks; then
+      pb_stage "Baixando a tela da interface (libmks)"
+      # sem ela, a CLI e o agente funcionam; só a interface fica sem a tela embutida: não para o setup
+      "$0" libmks baixar --so-faltando \
+        || echo "aviso: a libmks não foi baixada; a interface precisa dela para mostrar a tela da VM (portbench libmks baixar)" >&2
+    fi
   fi
   # A CLI e a interface ficam instaladas para o usuário (~/.local/bin, menu): a próxima vez não depende do clone nem
   # da AppImage. Com um pacote do sistema (RPM/DEB), o instalar_app só avisa que o pacote já cuida disso.

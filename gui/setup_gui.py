@@ -15,6 +15,7 @@ except (ImportError, ValueError):
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
 import desktop  # noqa: E402
+import libmks_local  # noqa: E402
 
 try:
     gi.require_version("Adw", "1")
@@ -136,7 +137,7 @@ class SetupWindow(ApplicationWindow):
             text = f"{count} pacotes serão instalados" if count > 1 else "1 pacote será instalado"
             rows.append(("package-x-generic-symbolic", "Pacotes do sistema", text + ". O sistema pedirá autorização."))
         if state["componentes"]:
-            names = {"kernel": "Kernel", "overlay": "overlay comum"}
+            names = {"kernel": "Kernel", "overlay": "overlay comum", "libmks": "tela da interface (libmks)"}
             text = " e ".join(names[c] for c in state["componentes"])
             rows.append(("folder-download-symbolic", "Componentes da VM", text[0].upper() + text[1:]))
         app = {"falta": "A CLI (portbench no terminal) e o atalho no menu serão instalados para o seu usuário, "
@@ -225,8 +226,12 @@ class SetupWindow(ApplicationWindow):
     def on_action(self, _button):
         if self.ready:
             try:
-                for namespace, version in (("Adw", "1"), ("Mks", "1"), ("Vte", "3.91")):
+                for namespace, version in (("Adw", "1"), ("Vte", "3.91")):
                     gi.require_version(namespace, version)
+                # a do sistema ou a baixada (portbench libmks baixar): a interface a põe no caminho ao abrir
+                namespace, version = "Mks", "1"
+                if not libmks_local.available():
+                    raise ValueError
             except ValueError:
                 self.heading("A interface principal requer mais dependências",
                              f"Falta a biblioteca {namespace} {version}. A CLI está disponível com portbench help.",

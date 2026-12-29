@@ -26,6 +26,10 @@ PORTBENCH = os.path.join(ROOT, "portbench")
 # há contexto EGL ("No provider of eglCreateImageKHR"). Tem que ser definido antes de carregar o GTK.
 os.environ.setdefault("GSK_RENDERER", "gl")
 
+# Sem a libmks do sistema (fora do Fedora), a baixada pelo portbench: pode reiniciar este processo com ela no caminho
+import libmks_local  # noqa: E402
+libmks_local.ensure()
+
 try:
     import gi
     for _ns, _ver in (("Gtk", "4.0"), ("Adw", "1"), ("Mks", "1"), ("Vte", "3.91")):

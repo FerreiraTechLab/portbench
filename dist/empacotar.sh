@@ -1,12 +1,14 @@
 #!/bin/bash
-# dist/empacotar.sh — gera os pacotes da distribuição (kernel, overlay comum e extras) e o manifest.json, no formato
+# dist/empacotar.sh — gera os pacotes da distribuição (kernel, overlay comum, extras e a libmks do PC) e o
+# manifest.json, no formato
 # de docs/formato-pacotes.md, a partir de uma pasta comum/ já compilada (portbench kernel / overlay).
 #
 # uso: dist/empacotar.sh <comum> <saída> [--tag v0.1.0] [--so kernel,overlay,extra-knulli-mesa,...] [--teste]
 #   <comum>   a pasta comum/ de uma pasta das VMs (ex.: ~/.local/share/portbench/comum)
 #   <saída>   onde gravar os .tar.zst, o manifest.json e o SHA256SUMS (criada se não existir)
 #   --tag     a tag da release (padrão: "dev")
-#   --so      só estes componentes (padrão: todos os que existirem em <comum>)
+#   --so      só estes componentes (padrão: todos os que existirem em <comum>): kernel, overlay, extra-<destino>,
+#             libmks
 #   --teste   aceita componente sem identidade gravada ou com identidade diferente da do checkout: grava a do
 #             checkout e marca "test_build": true no manifesto. Só para experimentar o fluxo; uma release de
 #             verdade sai de um build novo, que grava a identidade (overlay/build.sh, kernel/build.sh).
@@ -148,6 +150,19 @@ for c in "$ROOT"/profiles/*/profile.conf; do
     "$t" "$root" "overlay/$dest"
 done
 
+# ---- libmks do PC (portbench libmks): a tela embutida da interface fora do Fedora; binário x86-64 do host ----
+if want libmks && [ -d "$COMUM/libmks/lib" ]; then
+  LID=$("$ROOT/libmks/id.sh")
+  t=$(is_test "$COMUM/libmks/.id" "$LID")
+  id=$(check_id libmks "$COMUM/libmks/.id" "$LID")
+  root="$STAGE/libmks"; mkdir -p "$root"
+  cp -a "$COMUM/libmks" "$root/"
+  echo "$id" > "$root/libmks/.id"
+  [ -f "$root/libmks/licencas/COPYING" ] || die "a libmks não tem licencas/COPYING: recompile (portbench libmks)"
+  GTKMIN=$(. "$ROOT/libmks/versao.conf"; echo "$LIBMKS_GTK_MIN")
+  pack libmks libmks "$id" "{\"arch\": \"x86_64\", \"requires\": {\"gtk_min\": \"$GTKMIN\"}}" "$t" "$root" libmks
+fi
+
 [ -s "$LIST" ] || die "nada para empacotar em $COMUM (kernel e overlay compilados?)"
 
 # ---- manifesto e SHA256SUMS ----
@@ -195,6 +210,8 @@ for c in man["components"]:
                            capture_output=True, text=True).stdout.split()
     if c["type"] == "kernel":
         ok = lambda n: n in ("Image-virt", "Image-virt.id", "Image-virt.licenca.txt")
+    elif c["type"] == "libmks":
+        ok = lambda n: n.rstrip("/") == "libmks" or n.startswith("libmks/")
     elif c["type"] == "overlay":
         ok = lambda n: n == "overlay/.id" or n.split("/")[:2] in (["overlay", "opt"], ["overlay", "usr"], ["overlay", "licencas"]) or n.rstrip("/") == "overlay"
     else:

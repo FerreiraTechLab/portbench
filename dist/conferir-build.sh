@@ -2,7 +2,8 @@
 # dist/conferir-build.sh <comum> — confere um comum/ compilado antes de empacotar (Épico 2 do plano de distribuição):
 #   * o Image-virt é um kernel ARM64 e a identidade gravada é a do checkout (kernel/id.sh);
 #   * o overlay comum e cada extra presente têm a identidade do checkout (overlay/id.sh) e a pasta licencas/;
-#   * todo binário ELF do overlay é aarch64 (um build no container errado sairia x86-64 sem avisar).
+#   * todo binário ELF do overlay é aarch64 (um build no container errado sairia x86-64 sem avisar);
+#   * a libmks do PC, se presente, é x86-64, tem o typelib, a licença e a identidade do checkout (libmks/id.sh).
 # Sai com erro na primeira coisa errada; serve no CI e em casa.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -43,6 +44,17 @@ if [ -d "$C/overlay/usr" ]; then
   check_static "$C/overlay" "$C/overlay/licencas/arquivos.tsv"
   grep '^glibc'$'\t' "$C/overlay/licencas/fontes-debian.tsv" >/dev/null || die "a glibc do studio-pad não está nas fontes"
   ok "overlay comum $(cat "$C/overlay/.id") ($(wc -l < "$C/overlay/licencas/arquivos.tsv") arquivos com origem)"
+fi
+
+if [ -d "$C/libmks/lib" ]; then
+  same_id libmks "$C/libmks/.id" "$("$ROOT/libmks/id.sh")"
+  so=$(find "$C/libmks/lib" -name 'libmks-1.so.*.*' -type f | head -n 1)
+  [ -n "$so" ] || die "libmks sem lib/libmks-1.so.<versão>"
+  file -b "$so" | grep 'ELF 64-bit LSB shared object, x86-64' >/dev/null || die "libmks não é x86-64: $(file -b "$so")"
+  [ -L "$C/libmks/lib/libmks-1.so.0" ] || die "libmks sem o link lib/libmks-1.so.0 (o nome que o typelib procura)"
+  [ -s "$C/libmks/girepository-1.0/Mks-1.typelib" ] || die "libmks sem girepository-1.0/Mks-1.typelib"
+  [ -s "$C/libmks/licencas/COPYING" ] || die "libmks sem licencas/COPYING"
+  ok "libmks $(cat "$C/libmks/.id")"
 fi
 
 for conf in "$ROOT"/profiles/*/profile.conf; do

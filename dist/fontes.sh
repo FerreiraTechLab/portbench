@@ -10,6 +10,8 @@
 #   overlay   os pacotes-fonte do Debian de que saíram os arquivos (licencas/fontes-debian.tsv, gravado no build),
 #   e extras  baixados do snapshot.debian.org na mesma data do build, e a receita (os scripts de overlay/). O que é
 #             compilado aqui (Mesa: MIT; SDL: zlib) fica referenciado pela versão e pelo SHA-256 em fontes.sha256.
+#   libmks    o tarball oficial da libmks (LGPL-2.1-or-later, conferido pelo SHA-256 de libmks/versao.conf) e a
+#             receita (libmks/): o bastante para refazer a biblioteca
 #
 # Baixa bastante coisa (as fontes do LLVM sozinhas passam de 100 MB): rode só ao preparar uma release.
 set -euo pipefail
@@ -69,6 +71,27 @@ sha256sums.asc) com a configuração e os patches de portbench/ (virt.config, pa
 kernel a partir deles. Licença: GPL-2.0 (COPYING dentro do tarball).
 EOF
   mktar kernel "$KID" "$r"
+fi
+
+# ---- libmks do PC ----
+LMID=$(python3 -I -c 'import json,sys; print(next((c["id"] for c in json.load(open(sys.argv[1]))["components"] if c["type"]=="libmks"), ""))' "$OUT/manifest.json")
+if [ -n "$LMID" ] && want libmks; then
+  . "$ROOT/libmks/versao.conf"
+  r="$STAGE/libmks"; mkdir -p "$r/receita/overlay"
+  curl -fsSL -o "$r/libmks-$LIBMKS_VERSION.tar.xz" "$LIBMKS_URL"
+  [ "$(sha256sum "$r/libmks-$LIBMKS_VERSION.tar.xz" | cut -d' ' -f1)" = "$LIBMKS_SHA256" ] \
+    || die "o SHA-256 de libmks-$LIBMKS_VERSION.tar.xz não confere com libmks/versao.conf"
+  cp -a "$ROOT/libmks" "$ROOT/LICENSE" "$r/receita/"
+  cp "$ROOT/overlay/apt-snapshot.sh" "$r/receita/overlay/"
+  [ ! -d "$COMUM/libmks/licencas" ] || cp -a "$COMUM/libmks/licencas" "$r/"
+  cat > "$r/LEIA-ME.txt" <<LEIAME
+Fontes da libmks do portbench (identidade $LMID): libmks $LIBMKS_VERSION do GNOME (libmks-$LIBMKS_VERSION.tar.xz, o
+tarball oficial, sem modificações, conferido pelo SHA-256 de receita/libmks/versao.conf). Licença: LGPL-2.1-or-later
+(COPYING dentro do tarball e em licencas/). receita/libmks/build.sh refaz a biblioteca num container Debian 13 (a
+imagem e o snapshot do apt estão fixados em versao.conf). A receita é do portbench (GPL-2.0-only, receita/LICENSE).
+LEIAME
+  mktar libmks "$LMID" "$r"
+  rm -rf "$r"
 fi
 
 # ---- overlay comum e extras ----

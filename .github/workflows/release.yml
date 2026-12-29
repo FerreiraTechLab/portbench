@@ -1,4 +1,5 @@
-# Release dos componentes prontos (kernel, overlay comum e extras): Épico 2 de docs/plano-distribuicao.md.
+# Release dos componentes prontos (kernel, overlay comum, extras e a libmks do PC): Épico 2 de
+# docs/plano-distribuicao.md e Épico 3 de docs/plano-distros.md.
 # Manual: Actions > release > Run workflow. Compila tudo do zero com os scripts do repositório (os mesmos de
 # "portbench kernel" e "portbench overlay"), confere, empacota (dist/empacotar.sh), junta as fontes (dist/fontes.sh)
 # e só então publica. Se qualquer job falhar, nenhuma release é criada; a release nasce como rascunho e só vira
@@ -155,8 +156,31 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "extra-${{ matrix.perfil }}", path: "extra-${{ matrix.perfil }}.tar.zst", retention-days: 7 }
 
+  libmks:
+    # a tela embutida da interface para as distros sem libmks (binário x86-64 do PC, não da VM); container Debian 13
+    needs: checar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FerreiraTechLab/portbench
+          ref: ${{ needs.checar.outputs.commit }}
+          token: ${{ github.repository == 'FerreiraTechLab/portbench' && github.token || secrets.PORTBENCH_SRC_TOKEN }}
+          persist-credentials: false
+      - name: Podman
+        run: command -v podman >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
+      - name: Compilar (portbench libmks)
+        run: ./portbench libmks
+      - name: Conferir e guardar
+        run: |
+          dist/conferir-build.sh "$PORTBENCH_DATA/comum"
+          tar -C "$PORTBENCH_DATA/comum" --zstd -cf libmks.tar.zst libmks
+      - uses: actions/upload-artifact@v4
+        with: { name: libmks, path: libmks.tar.zst, retention-days: 7 }
+
   empacotar:
-    needs: [checar, kernel, overlay, extras]
+    needs: [checar, kernel, overlay, extras, libmks]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -218,7 +242,7 @@ jobs:
           SRC=$(python3 -I -c 'import json; print(json.load(open("release/manifest.json"))["commit"])')
           R=(--repo "$GITHUB_REPOSITORY")
           gh release create "$TAG" "${R[@]}" --draft --target "$GITHUB_SHA" --title "portbench $TAG" \
-            --notes "Componentes prontos do portbench (kernel, overlay comum e extras), compilados da revisão $SRC de $SRC_REPO. Veja manifest.json e docs/formato-pacotes.md." \
+            --notes "Componentes prontos do portbench (kernel, overlay comum, extras e a libmks do PC), compilados da revisão $SRC de $SRC_REPO. Veja manifest.json e docs/formato-pacotes.md." \
             $([ "$PRE" = true ] && echo --prerelease)
           gh release upload "$TAG" "${R[@]}" release/*
           gh release edit "$TAG" "${R[@]}" --draft=false

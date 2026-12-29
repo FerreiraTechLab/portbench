@@ -27,13 +27,18 @@ C = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(C)
 C.say = lambda msg: None
 IDS = {name: (typ, cid, prof) for name, typ, cid, prof in C.wanted(ROOT)}
+# a libmks é do PC: fora do "tudo" e do wanted(), mas sai nas mesmas releases
+_n, _t, _c, _p = C.libmks_item(ROOT)
+ALL = dict(IDS, **{_n: (_t, _c, _p)})
 
 
 def package(typ, name, cid, text="novo", evil=None):
     """Um .tar.zst com a estrutura do componente; text marca o conteúdo."""
     files = {"kernel": {"Image-virt": text, "Image-virt.licenca.txt": "GPL", "Image-virt.id": cid + "\n"},
              "overlay": {"overlay/opt/studio/bin/studio-pad": text, "overlay/usr/lib/libSDL2.so": text,
-                         "overlay/licencas/arquivos.tsv": "x", "overlay/.id": cid + "\n"}}.get(
+                         "overlay/licencas/arquivos.tsv": "x", "overlay/.id": cid + "\n"},
+             "libmks": {"libmks/lib/libmks-1.so.0.1.5": text, "libmks/girepository-1.0/Mks-1.typelib": text,
+                        "libmks/licencas/COPYING": "LGPL", "libmks/.id": cid + "\n"}}.get(
         typ, {f"overlay/{name}/lib/libgbm.so": text, f"overlay/{name}/.id": cid + "\n"})
     if evil:
         files[evil] = "mal"
@@ -59,7 +64,7 @@ class Server(http.server.ThreadingHTTPServer):
     def release(self, tag, names, text="novo", ids=None, fmt=1, evil=None):
         comps = []
         for n in names:
-            typ, cid, prof = IDS[n]
+            typ, cid, prof = ALL[n]
             cid = (ids or {}).get(n, cid)
             data = package(typ, n, cid, text, evil)
             f = f"{tag}-{n}.tar.zst"
@@ -121,7 +126,7 @@ class Componentes(unittest.TestCase):
             return f.read()
 
     def id(self, name):
-        return C.installed_id(self.comum, IDS[name][0], name)
+        return C.installed_id(self.comum, ALL[name][0], name)
 
     def no_leftovers(self):
         left = [n for n in os.listdir(self.comum) if n.startswith(".") and n != ".portbench-componentes.lock"]
@@ -132,6 +137,24 @@ class Componentes(unittest.TestCase):
         self.baixar("tudo")
         for n, (_t, cid, _p) in IDS.items():
             self.assertEqual(self.id(n), cid)
+        self.no_leftovers()
+
+    def test_libmks_fora_do_tudo(self):
+        self.srv.release("v1", list(ALL))
+        self.baixar("tudo")
+        self.assertIsNone(self.id("libmks"))       # o "tudo" é da pasta das VMs; a libmks é do PC
+        self.baixar("libmks")
+        self.assertEqual(self.id("libmks"), ALL["libmks"][1])
+        self.assertEqual(self.read("libmks/lib/libmks-1.so.0.1.5"), "novo")
+        self.baixar("libmks", so_faltando=True)    # já instalada: fica
+        self.no_leftovers()
+
+    def test_libmks_com_caminho_de_fora(self):
+        self.srv.release("v1", ["libmks"], evil="overlay/usr/lib/libSDL2.so")
+        with self.assertRaises(C.Erro):
+            self.baixar("libmks")
+        self.assertIsNone(self.id("libmks"))
+        self.assertFalse(os.path.exists(os.path.join(self.comum, "overlay")))
         self.no_leftovers()
 
     def test_download_interrompido_e_nova_tentativa(self):

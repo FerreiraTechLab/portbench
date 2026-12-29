@@ -7,7 +7,9 @@ conhecidas. Formato dos pacotes e do manifesto: docs/formato-pacotes.md; release
   componentes.py estado  <raiz> <comum> [--json] [--de FONTE] [--outros comum2:comum3...]
   componentes.py baixar  <raiz> <comum> <alvo>... [--de FONTE] [--mais-nova] [--so-faltando] [--outros ...]
     --so-faltando: só o que não existe (o setup usa: não troca um build local que já funciona)
-    alvo: kernel | overlay | <perfil> (o extra dele) | tudo (kernel, overlay e os extras dos perfis)
+    alvo: kernel | overlay | <perfil> (o extra dele) | tudo (kernel, overlay e os extras dos perfis) | libmks
+    libmks: a tela embutida da interface, do PC e não da VM (portbench libmks baixar passa a pasta do PC como <comum>);
+            fica fora do "tudo" e do estado das pastas das VMs
     FONTE: uma pasta com manifest.json e os pacotes (uma release baixada; serve sem rede) ou owner/repo no GitHub
            (padrão: PORTBENCH_RELEASES, senão FerreiraTechLab/portbench-releases)
 
@@ -83,14 +85,22 @@ def wanted(root):
     return items
 
 
+def libmks_item(root):
+    """(nome, tipo, identidade do checkout, perfil) da libmks do PC (libmks/id.sh)."""
+    out = subprocess.run([os.path.join(root, "libmks/id.sh")], capture_output=True, text=True, check=True).stdout
+    return ("libmks", "libmks", out.strip(), None)
+
+
 def id_file(comum, typ, name):
     return {"kernel": os.path.join(comum, "Image-virt.id"),
-            "overlay": os.path.join(comum, "overlay", ".id")}.get(typ) or os.path.join(comum, "overlay", name, ".id")
+            "overlay": os.path.join(comum, "overlay", ".id"),
+            "libmks": os.path.join(comum, "libmks", ".id")}.get(typ) or os.path.join(comum, "overlay", name, ".id")
 
 
 def present(comum, typ, name):
     return {"kernel": os.path.isfile(os.path.join(comum, "Image-virt")),
-            "overlay": os.path.isdir(os.path.join(comum, "overlay", "usr"))}.get(
+            "overlay": os.path.isdir(os.path.join(comum, "overlay", "usr")),
+            "libmks": os.path.isfile(os.path.join(comum, "libmks", "girepository-1.0", "Mks-1.typelib"))}.get(
         typ, os.path.isdir(os.path.join(comum, "overlay", name)))
 
 
@@ -226,6 +236,8 @@ def layout(typ, name):
         return ["Image-virt", "Image-virt.licenca.txt", "Image-virt.id"]
     if typ == "overlay":
         return ["overlay/opt", "overlay/usr", "overlay/licencas", "overlay/.id"]
+    if typ == "libmks":
+        return ["libmks"]
     return [f"overlay/{name}"]
 
 
@@ -316,7 +328,7 @@ def recover(comum):
                 roll_back(comum, p)
             else:
                 shutil.rmtree(p, ignore_errors=True)      # parou antes de mover qualquer coisa
-        elif n.startswith((".baixando-", ".copiando-", ".lixo-")):
+        elif n.startswith((".baixando-", ".copiando-", ".lixo-", ".libmks-build.", ".libmks-antiga")):
             shutil.rmtree(p, ignore_errors=True)
 
 
@@ -356,9 +368,9 @@ def install(comum, fonte, item, others, newest_ok, only_missing=False):
         return "copiado"
     hit = fonte.find(name, cid, newest_ok)
     if not hit:
+        build = {"kernel": "kernel", "libmks": "libmks"}.get(typ) or "overlay" + (" " + prof if prof else "")
         raise Erro(f"{name}: nenhuma release tem a identidade do checkout ({cid}). Use --mais-nova para a da release "
-                   f"mais nova (feita de outra revisão), ou compile: portbench "
-                   f"{'kernel' if typ == 'kernel' else 'overlay' + (' ' + prof if prof else '')}")
+                   f"mais nova (feita de outra revisão), ou compile: portbench {build}")
     tag, comp, where = hit
     if comp["id"] != cid:
         say(f"aviso: {name}: usando o da release {tag} ({comp['id']}), de antes de mudanças no repositório (o checkout "
@@ -474,10 +486,12 @@ def main(argv):
         for it in items[2:]:
             byname[it[3]] = [it]
             byname[it[0]] = [it]
+        if "libmks" in targets:
+            byname["libmks"] = [libmks_item(root)]
         sel = []
         for t in targets:
             if t not in byname:
-                raise Erro(f"alvo desconhecido: {t} (kernel, overlay, tudo ou um perfil com extra: "
+                raise Erro(f"alvo desconhecido: {t} (kernel, overlay, tudo, libmks ou um perfil com extra: "
                            f"{', '.join(it[3] for it in items[2:])}; os outros perfis só usam o overlay comum)")
             sel += [x for x in byname[t] if x not in sel]
         lk = lock(comum)

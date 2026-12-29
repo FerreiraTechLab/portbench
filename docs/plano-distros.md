@@ -125,9 +125,21 @@ validação de B.
   O `GIRepository` 2.0 não existe no PyGObject novo, então o caminho vai por variáveis de ambiente, definidas antes
   de o Python subir. Atenção: sem `GSK_RENDERER=gl` (a interface já força), a libmks aborta na libepoxy, com
   qualquer build. Falta testar a entrada (teclado e mouse) e uma GPU fora da Intel.
-- [ ] Componente `libmks` no workflow de release, baixado pelo setup fora do Fedora, com a licença (LGPL-2.1+) e o
+- [x] Componente `libmks` no workflow de release, baixado pelo setup fora do Fedora, com a licença (LGPL-2.1+) e o
   código-fonte correspondente.
-- [ ] A interface e o assistente carregam a `libmks` do componente quando a do sistema não existe.
+  *Feito em 29/12.* A receita fica em `libmks/` (`versao.conf`, `build.sh`, `inner.sh`, `id.sh`). Ela usa a imagem
+  amd64 do Debian 13 fixada por digest e o apt no snapshot de 18/12. O comando é `portbench libmks` (compilar) e
+  `portbench libmks baixar`. A biblioteca é do PC: fica em `~/.local/share/portbench/comum/libmks`, fora do `tudo` e
+  do estado das pastas das VMs. Entrou em `componentes.py` (tipo `libmks`), em `empacotar.sh`, `conferir-build.sh` e
+  `fontes.sh` (tarball oficial e receita) e no job `libmks` do `release.yml`. O setup a baixa nas famílias apt e
+  pacman, sem parar se falhar, e o `--estado` a lista em `componentes`. O fluxo inteiro rodou numa pasta descartável:
+  compilar, conferir, empacotar (120 KB), juntar as fontes (140 KB), conferir o `SHA256SUMS` e instalar pela CLI a
+  partir da release local. Num Ubuntu 26.04 em contêiner, o `--estado` pediu a `libmks` e deixou de pedir depois do
+  download. Para valer, falta copiar o `release.yml` para o portbench-releases e publicar uma release.
+- [x] A interface e o assistente carregam a `libmks` do componente quando a do sistema não existe.
+  *Feito:* `gui/libmks_local.py`. A do sistema tem preferência. Sem ela, o processo da interface se reinicia uma vez
+  com `GI_TYPELIB_PATH` e `LD_LIBRARY_PATH` apontando para a local, antes de carregar o GTK. Testado num Ubuntu 26.04
+  em contêiner: o processo reiniciou e carregou a `libmks` da pasta. Sem a pasta, segue sem reiniciar.
 - [ ] Testar com uma instância de teste da interface (outro `application_id`).
 
 **Aceite.** No Ubuntu e no Arch, a interface abre, lista as VMs, liga uma VM com tela e permite jogar; `agente tela`

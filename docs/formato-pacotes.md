@@ -12,10 +12,17 @@ resultado.
 | `kernel` | `Image-virt`, `Image-virt.id` | `kernel/id.sh` | ~12 MB | todos os perfis |
 | `overlay` | `overlay/opt/`, `overlay/usr/`, `overlay/.id` | `overlay/id.sh` | ~44 MB | todos os perfis |
 | `extra-<destino>` | `overlay/<destino>/` (com `.id`) | `overlay/id.sh <perfil>` | 4–6 MB cada | o perfil cujo `OVERLAY_EXTRA` começa por `<destino>` |
+| `libmks` | `libmks/` (`lib/`, `girepository-1.0/`, `licencas/`, `.id`) | `libmks/id.sh` | ~120 KB | a interface, nas distros que não empacotam a `libmks` |
 
 Os extras de hoje, lidos do `OVERLAY_EXTRA` de cada perfil: `rocknix-mesa`, `archr-mesa`, `amber-mesa` e
 `knulli-mesa`. O dArkOS e o muOS só usam o overlay comum. O `opt/portbench-mesa` (Mesa com GLES 1 do dArkOS) faz
 parte do comum, porque o `overlay/build.sh` o compila junto.
+
+**A `libmks` é do PC, não da VM.** É a tela embutida da interface (binário x86-64), compilada no Debian 13 para as
+distros que não a empacotam ([plano-distros.md](plano-distros.md), Épico 3). Fica sempre em `comum/` da pasta do PC
+(`~/.local/share/portbench/comum/libmks`), nunca numa pasta das VMs do pendrive. Por isso fica fora do `tudo` e do
+`portbench componentes`: quem a baixa é o setup (`portbench libmks baixar`), e quem a compila é `portbench libmks`.
+A interface só a usa quando o sistema não tem a sua (`gui/libmks_local.py`).
 
 **Ficam fora de qualquer pacote:** `comum/ssh/` (a chave da bancada, gerada em cada PC), `comum.tar` (o cache das
 pastas exFAT/NTFS) e tudo o que é de uma VM (`disco.qcow2`, `imagem.img`, `vm.conf`, initramfs extraído).
@@ -28,6 +35,9 @@ identidade, e "este pacote serve para o meu checkout" vira comparar dois textos.
 * **kernel**: `kernel/id.sh` (versão, opções do `virt.config` e patches). O build grava em `comum/Image-virt.id`.
 * **overlay comum**: `overlay/id.sh`, que cobre `build.sh`, `inner.sh`, `mesa.sh`, `inner-mesa.sh` e `src/`. O
   build grava em `comum/overlay/.id`.
+* **libmks**: `libmks/id.sh`, que cobre `libmks/versao.conf` (versão, URL e SHA-256 do tarball, imagem amd64 do
+  Debian 13 fixada por digest, data do snapshot do apt), `build.sh`, `inner.sh` e `overlay/apt-snapshot.sh`. O build
+  grava em `comum/libmks/.id`.
 * **extra**: `overlay/id.sh <perfil>`, que cobre o valor de `OVERLAY_EXTRA` (destino, versão do Mesa, prefixo,
   plataformas, base, glvnd, SDL, commit) e os scripts `mesa.sh` e `inner-mesa.sh`. O resto do `profile.conf` não
   entra: mudar um caminho de ports não pede um Mesa novo. O build grava em `comum/overlay/<destino>/.id`.
@@ -118,6 +128,7 @@ Cada release traz um `manifest.json` com todos os pacotes:
 * `requires.glibc_min` vem da base do container (trixie 2.41, bookworm 2.36). O `studio-pad` é estático e não
   conta. Hoje todo CFW suportado atende ao que o seu perfil pede; o campo serve para recusar cedo um caso que não
   atenda.
+* `arch` (só na `libmks`) é a arquitetura do PC (`x86_64`); `requires.gtk_min` é o GTK 4 da base do build (4.18).
 * `profiles` diz quais perfis usam o extra; o portbench também confere pelo `OVERLAY_EXTRA` do checkout.
 
 ## Compatibilidade com o checkout
@@ -173,6 +184,8 @@ essa pasta, e o do kernel leva `Image-virt.licenca.txt`. O `dist/empacotar.sh` r
 
 * **kernel**: o `linux-<versão>.tar.xz` do kernel.org (conferido pelo `sha256sums.asc` dele) e o `kernel/` do
   portbench (`virt.config`, patches, scripts);
+* **libmks**: o tarball oficial (LGPL-2.1-or-later, conferido pelo SHA-256 de `libmks/versao.conf`), as licenças
+  e a receita (`libmks/`), o bastante para refazer a biblioteca;
 * **overlay e extras**: os pacotes-fonte do Debian da lista (`.dsc`, tarball original e diff do Debian), baixados do
   `snapshot.debian.org` na data do build, as licenças e a receita (os scripts de `overlay/`). O Mesa (MIT) e o SDL
   (zlib) ficam referenciados pela versão e pelo SHA-256 de `fontes.sha256`.
