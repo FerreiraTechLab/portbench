@@ -132,7 +132,10 @@ Como saía com 0, o `Restart=on-failure` já não repetia, e o laço tinha acaba
 (`v0.1.0-teste5`, `ce4e7b9faa45`). Com ele, o `rfkill` passou e o `iwd` parou no passo seguinte: `Failed to obtain
 nl80211` e `Module frame_xchg failed to start: -5`, porque o `CFG80211` também era módulo (o "Found nl80211 interface"
 do `-d` enganava). O `CFG80211` embutido entrou depois (58 opções em `=y` no `olddefconfig`, identidade
-`f3ef43aa92ac`); com ele, o `iwd` deve ficar ativo e parado sem placa, como num aparelho sem rede.
+`f3ef43aa92ac`, na `v0.1.0-teste6`). Testado em 30/12/2026 com o artefato do workflow: o `iwd` ficou `active`, com
+`NRestarts=0` e o `iwctl` respondendo, e o boot terminou (`degraded` só pelo `archr-modules-firewall`, sem relação).
+Sobrou um aviso, `MD4 support not found, skipping` (o EAP-MSCHAPv2 do Wi-Fi corporativo); o `CRYPTO_MD4` embutido
+entrou em seguida (59 opções, identidade `216f4d890249`, ainda sem release).
 Vale para VMs já criadas no próximo boot, depois de baixar o kernel de uma release com a identidade nova; não precisa
 provisionar de novo.
 
